@@ -495,7 +495,7 @@ def everywhere(state: str) -> dict[str, str]:
     )
 
 
-ASKED = "pr list --state open --limit 500 --json headRefName,isDraft,number,url"
+ASKED = "api --paginate repos/{owner}/{repo}/pulls?state=open&per_page=100"
 
 
 # What a pull request makes of a task is decided in `domain/tasks.py`, and

@@ -80,7 +80,7 @@ def everything(root, gh) -> tuple:
 
 
 def opened(gh) -> list[list[str]]:
-    return [call for call in calls(gh) if call[:2] == ["pr", "create"]]
+    return [call for call in calls(gh) if call[:3] == ["api", "-X", "POST"]]
 
 
 def failed(done, *words: str) -> None:
@@ -210,12 +210,15 @@ def test_a_start_moves_the_checkout_to_a_branch_from_the_remotes_main_and_opens_
     assert upstream.strip() == f"origin/{branch}"
     assert held_pulls(gh) == [pull_row(branch, 1, draft=True)]
     (create,) = opened(gh)
-    asked = dict(zip(create[3::2], create[4::2], strict=True))
-    assert create[2] == "--draft"
-    assert (asked["--base"], asked["--head"]) == ("main", branch)
-    assert asked["--title"] == "Task: the panel"
-    assert "`intent/claims/tasks/02-panel/task.md`" in asked["--body"]
-    assert "- claims.R2" in asked["--body"]
+    assert create[3] == "repos/{owner}/{repo}/pulls"
+    flags, fields = create[4::2], create[5::2]
+    asked = dict(field.split("=", 1) for field in fields)
+    assert set(flags) <= {"-f", "-F"}
+    assert ("-F", "draft=true") in zip(flags, fields, strict=True)
+    assert (asked["base"], asked["head"]) == ("main", branch)
+    assert asked["title"] == "Task: the panel"
+    assert "`intent/claims/tasks/02-panel/task.md`" in asked["body"]
+    assert "- claims.R2" in asked["body"]
 
     # The push is the claim: another clone reads the task as claimed.
     shown = json.loads(run("task", "show", PANEL, "--json", "--root", other).stdout)
