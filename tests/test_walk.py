@@ -108,8 +108,9 @@ def test_an_intent_goes_from_a_spec_to_built(repository, tmp_path_factory, monke
         )
         for draft, state in (("true", "claimed"), ("false", "in review")):
             row = (
-                '{"headRefName": "task/claims/01-endpoint", '
-                f'"isDraft": {draft}, "number": 4, "url": "https://example.invalid/4"}}'
+                '{"head": {"ref": "task/claims/01-endpoint"}, '
+                f'"draft": {draft}, "number": 4, '
+                '"html_url": "https://example.invalid/4"}'
             )
             files.write_program(folder / "gh", f"#!/bin/sh\necho '[{row}]'\n")
             assert task_states(repository)["claims/01-endpoint"] == state

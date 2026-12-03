@@ -1,5 +1,6 @@
 """What is read from GitHub, and the stand-in for `gh` the other tests use."""
 
+import json
 import subprocess
 
 import pytest
@@ -24,10 +25,21 @@ def stand_in(gh, *args: str, input: str | None = None):
     )
 
 
+ROUTE = "repos/{owner}/{repo}/pulls"
+LIST = ("api", "--paginate", f"{ROUTE}?state=open&per_page=100")
+
+
+def create(branch: str, *fields: str, draft: bool = True) -> tuple[str, ...]:
+    """Give the call that opens a pull request for a branch through REST."""
+    kept = [word for field in fields for word in ("-f", field)]
+    typed = ("-F", "draft=true") if draft else ()
+    return ("api", "-X", "POST", ROUTE, "-f", f"head={branch}", *kept, *typed)
+
+
 def test_open_pull_requests_are_read_through_gh(
     repository, tmp_path_factory, monkeypatch
 ):
-    rows = '[{"headRefName": "task/claims/01-a"}, {"headRefName": "spec/x"}]'
+    rows = '[{"head": {"ref": "task/claims/01-a"}}, {"head": {"ref": "spec/x"}}]'
     fake_gh(tmp_path_factory.mktemp("bin"), monkeypatch, f"echo '{rows}'")
     assert github.program(repository) == "gh"
     assert github.open_pulls(repository) == (
@@ -53,8 +65,29 @@ def test_gh_is_asked_for_the_open_pull_requests_with_their_draft_and_link(
     fake_gh(folder, monkeypatch, f'echo "$*" > {folder}/asked\necho "[]"')
     assert github.open_pulls(repository) == ()
     assert (folder / "asked").read_text().strip() == (
-        "pr list --state open --limit 500 --json headRefName,isDraft,number,url"
+        "api --paginate repos/{owner}/{repo}/pulls?state=open&per_page=100"
     )
+
+
+def test_pages_printed_one_after_another_are_all_read(
+    repository, tmp_path_factory, monkeypatch
+):
+    # gh 2.89.0 prints every page of `--paginate` as one array. A gh that prints
+    # each page as an array of its own, back to back, is read as well.
+    first = ", ".join(f'{{"head": {{"ref": "b/{n}"}}}}' for n in range(100))
+    printed = f'[{first}][{{"head": {{"ref": "b/100"}}}}]\n[]'
+    fake_gh(tmp_path_factory.mktemp("bin"), monkeypatch, f"echo '{printed}'")
+    listed = github.open_pulls(repository)
+    assert listed is not None
+    assert [row[0] for row in listed] == [f"b/{n}" for n in range(101)]
+
+
+@pytest.mark.parametrize("printed", ["[][", "[] {}", '[] "b/1"', "[] x"])
+def test_pages_with_anything_but_an_array_after_them_are_no_answer(
+    repository, tmp_path_factory, monkeypatch, printed
+):
+    fake_gh(tmp_path_factory.mktemp("bin"), monkeypatch, f"echo '{printed}'")
+    assert github.open_pulls(repository) is None
 
 
 def test_each_open_pull_request_is_a_branch_a_number_a_link_and_draft_or_not(
@@ -70,13 +103,13 @@ def test_each_open_pull_request_is_a_branch_a_number_a_link_and_draft_or_not(
 def test_the_program_the_key_names_is_run_in_place_of_gh(
     remote, gh, tmp_path_factory, monkeypatch
 ):
-    rows = '[{"headRefName": "from/the/path"}]'
+    rows = '[{"head": {"ref": "from/the/path"}}]'
     fake_gh(tmp_path_factory.mktemp("bin"), monkeypatch, f"echo '{rows}'")
     write_pulls(gh, pull_row(DRAFT, 1, draft=True))
 
     assert github.program(remote) == str(gh.program)
     assert [row[0] for row in github.open_pulls(remote)] == [DRAFT]
-    assert calls(gh)[-1][:2] == ["pr", "list"]
+    assert calls(gh)[-1][:2] == ["api", "--paginate"]
 
     run_git(remote, "config", "--unset", "asdlc.gh")
     assert [row[0] for row in github.open_pulls(remote)] == ["from/the/path"]
@@ -91,7 +124,13 @@ def test_a_program_the_key_names_that_is_missing_or_cannot_run_is_no_answer(remo
 
 @pytest.mark.parametrize(
     "printed",
-    ["not json", '{"headRefName": "a"}', '[{"number": 3}]', '["task/claims/01-a"]'],
+    [
+        "not json",
+        '{"head": {"ref": "a"}}',
+        '[{"number": 3}]',
+        '[{"head": "a"}]',
+        '["task/claims/01-a"]',
+    ],
 )
 def test_an_answer_that_is_not_the_list_asked_for_is_no_answer(
     repository, tmp_path_factory, monkeypatch, printed
@@ -102,27 +141,27 @@ def test_an_answer_that_is_not_the_list_asked_for_is_no_answer(
 
 def test_the_stand_in_leaves_the_clones_working_tree_clean(remote, gh):
     assert github.open_pulls(remote) == ()
-    stand_in(gh, "pr", "create", "--draft", "--head", DRAFT)
+    stand_in(gh, *create(DRAFT))
     assert run_git(remote, "status", "--porcelain") == ""
     for kept in (gh.program, gh.pulls, gh.calls, gh.fail):
         assert files.inside(kept, remote) is None
 
 
-def test_the_stand_in_opens_a_draft_and_prints_its_link(remote, gh):
-    opened = stand_in(
-        gh,
-        *("pr", "create", "--draft", "--base", "main", "--head", DRAFT),
-        *("--title", "Task: the endpoint", "--body", "Builds\tthe task.\n\nR1\\R2\n"),
-    )
-    assert (opened.returncode, opened.stdout) == (0, "https://example.invalid/pull/1\n")
+def test_the_stand_in_opens_a_draft_and_prints_it_as_rest_does(remote, gh):
+    body = "body=Builds\tthe task.\n\nR1\\R2\n"
+    opened = stand_in(gh, *create(DRAFT, "base=main", "title=Task: the endpoint", body))
+    assert opened.returncode == 0
+    assert json.loads(opened.stdout) == pull_row(DRAFT, 1, draft=True)
     assert held_pulls(gh) == [pull_row(DRAFT, 1, draft=True)]
-    assert github.open_pulls(remote) == ((DRAFT, 1, opened.stdout.strip(), True),)
+    assert github.open_pulls(remote) == (
+        (DRAFT, 1, "https://example.invalid/pull/1", True),
+    )
 
-    second = stand_in(gh, "pr", "create", "--base", "main", "--head", READY)
-    assert second.stdout == "https://example.invalid/pull/2\n"
+    second = stand_in(gh, *create(READY, "base=main", draft=False))
+    assert json.loads(second.stdout)["html_url"] == "https://example.invalid/pull/2"
     assert held_pulls(gh) == [pull_row(DRAFT, 1, draft=True), pull_row(READY, 2)]
 
-    again = stand_in(gh, "pr", "create", "--draft", "--head", DRAFT)
+    again = stand_in(gh, *create(DRAFT))
     assert (again.returncode, "already open" in again.stderr) == (1, True)
     assert len(held_pulls(gh)) == 2
 
@@ -155,43 +194,52 @@ def test_the_stand_in_takes_a_comment_from_stdin(gh):
 
 def test_the_stand_in_records_each_call_on_one_line_with_its_arguments_as_given(gh):
     body = "Builds\tthe task.\n\nR1\\R2\\n\n"
-    stand_in(gh, "pr", "list", "--state", "open")
-    stand_in(
-        gh, "pr", "create", "--draft", "--head", DRAFT, "--title", "", "--body", body
-    )
+    stand_in(gh, *LIST)
+    stand_in(gh, *create(DRAFT, "title=", f"body={body}"))
     stand_in(gh, "pr", "ready", "1")
 
     assert gh.calls.read_text().count("\n") == 3
     assert calls(gh) == [
-        ["pr", "list", "--state", "open"],
-        ["pr", "create", "--draft", "--head", DRAFT, "--title", "", "--body", body],
+        list(LIST),
+        list(create(DRAFT, "title=", f"body={body}")),
         ["pr", "ready", "1"],
     ]
 
 
-@pytest.mark.parametrize("subcommand", ["list", "create", "comment", "ready"])
-def test_the_stand_in_fails_on_the_one_subcommand_it_is_told_to(gh, subcommand):
+@pytest.mark.parametrize("named", ["list", "create", "comment", "ready"])
+def test_the_stand_in_fails_on_the_one_call_it_is_told_to(gh, named):
     write_pulls(gh, pull_row(READY, 1, draft=True))
     asked = {
-        "list": ("pr", "list"),
-        "create": ("pr", "create", "--draft", "--head", DRAFT),
+        "list": LIST,
+        "create": create(DRAFT),
         "comment": ("pr", "comment", "1", "--body-file", "-"),
         "ready": ("pr", "ready", "1"),
     }
-    gh.fail.write_text(f"{subcommand}\n")
+    gh.fail.write_text(f"{named}\n")
 
     for name, args in asked.items():
         done = stand_in(gh, *args, input="a comment")
-        assert (done.returncode != 0) is (name == subcommand), name
-        assert ("told to fail" in done.stderr) is (name == subcommand), name
-    assert [call[1] for call in calls(gh)] == list(asked)
+        assert (done.returncode != 0) is (name == named), name
+        assert ("told to fail" in done.stderr) is (name == named), name
+    taken = zip(calls(gh), asked.values(), strict=True)
+    assert [tuple(call[: len(args)]) for call, args in taken] == list(asked.values())
 
     gh.fail.unlink()
-    assert stand_in(gh, *asked[subcommand], input="").returncode == 0
+    assert stand_in(gh, *asked[named], input="").returncode == 0
 
 
 def test_the_stand_in_answers_nothing_it_was_not_built_for(gh):
-    for args in (("pr", "merge", "1"), ("auth", "status"), ("pr",), ()):
+    for args in (
+        ("pr", "merge", "1"),
+        ("pr", "list"),
+        ("pr", "create", "--draft", "--head", DRAFT),
+        ("api", ROUTE),
+        ("api", "--paginate", "--slurp", f"{ROUTE}?state=open&per_page=100"),
+        ("api", "-X", "PATCH", f"{ROUTE}/1"),
+        ("auth", "status"),
+        ("pr",),
+        (),
+    ):
         done = stand_in(gh, *args)
         assert (done.returncode, done.stdout) == (1, ""), args
     assert held_pulls(gh) == []
@@ -209,8 +257,9 @@ def test_a_draft_is_opened_against_main_and_its_link_is_what_comes_back(remote, 
     assert held_pulls(gh) == [pull_row(DRAFT, 1, draft=True)]
     assert calls(gh) == [
         [
-            *("pr", "create", "--draft", "--base", "main", "--head", DRAFT),
-            *("--title", "Task: the endpoint", "--body", body),
+            *("api", "-X", "POST", ROUTE),
+            *("-f", "title=Task: the endpoint", "-f", f"head={DRAFT}"),
+            *("-f", "base=main", "-f", f"body={body}", "-F", "draft=true"),
         ]
     ]
 
@@ -227,10 +276,13 @@ def test_a_draft_that_cannot_be_opened_gives_what_the_program_said(remote, gh):
     assert "could not be run" in missing.err
 
 
+@pytest.mark.parametrize(
+    "printed", ["", "not json", "[]", '{"number": 1}', '{"html_url": ""}']
+)
 def test_a_program_that_opens_a_draft_and_prints_no_link_did_not_open_one(
-    repository, tmp_path_factory, monkeypatch
+    repository, tmp_path_factory, monkeypatch, printed
 ):
-    fake_gh(tmp_path_factory.mktemp("bin"), monkeypatch, "exit 0")
+    fake_gh(tmp_path_factory.mktemp("bin"), monkeypatch, f"printf '%s' '{printed}'")
     opened = github.open_draft(repository, DRAFT, "Task: the endpoint", "a body")
     assert (opened.ok, opened.out, "no link" in opened.err) == (False, "", True)
 
