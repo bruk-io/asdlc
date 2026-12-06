@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +21,24 @@ def pytest_xdist_auto_num_workers() -> int:
     takes 8 seconds with 8 workers and 14 with 28.
     """
     return min(os.cpu_count() or 1, 8)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_background_git() -> Iterator[None]:
+    """Stop git maintaining a repository in the background after a commit.
+
+    Git runs `maintenance run --auto` detached after a commit, so it can still be
+    writing to a template's .git while a test copies it, and the copy fails on a
+    lock file that vanished mid-copy. The environment reaches every git a test
+    starts, asdlc's own included.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        settings = {"maintenance.auto": "false", "gc.auto": "0"}
+        patch.setenv("GIT_CONFIG_COUNT", str(len(settings)))
+        for index, (key, value) in enumerate(settings.items()):
+            patch.setenv(f"GIT_CONFIG_KEY_{index}", key)
+            patch.setenv(f"GIT_CONFIG_VALUE_{index}", value)
+        yield
 
 
 def git(root: Path, *args: str) -> str:
