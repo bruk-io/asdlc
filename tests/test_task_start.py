@@ -465,11 +465,6 @@ def resume(root, id: str = ENDPOINT, *flags: str):
     return start(root, id, "--resume", *flags)
 
 
-def asked(gh) -> list[str]:
-    """Give the subcommand of each call the stand-in took."""
-    return [call[1] for call in calls(gh)]
-
-
 def subjects(root) -> list[str]:
     """Give the subjects of what the checkout has and the remote's main lacks."""
     return git(root, "log", "--reverse", "--format=%s", "origin/main..HEAD").split(
@@ -541,7 +536,9 @@ def test_a_resume_in_a_clone_with_no_branch_for_the_task_makes_one_from_the_remo
     assert (remote / "api" / "status.py").read_text() == WORK["api/status.py"]
     assert commit(remote, "main") == main
     # It has a draft already, so none is opened and none is changed.
-    assert asked(gh) == ["list"]
+    assert calls(gh) == [
+        ["api", "--paginate", "repos/{owner}/{repo}/pulls?state=open&per_page=100"]
+    ]
 
 
 def test_a_branch_left_by_a_start_that_was_cut_short_is_replaced_by_the_remotes(
@@ -581,7 +578,9 @@ def test_a_resume_from_the_tasks_own_branch_leaves_the_checkout_there(remote, gh
     assert json.loads(done.stdout) == {"branch": BRANCH, "pull_request": LINK}
     assert (on(other), commit(other)) == (BRANCH, here)
     assert git(other, "status", "--porcelain") == ""
-    assert asked(gh) == ["list"]
+    assert calls(gh) == [
+        ["api", "--paginate", "repos/{owner}/{repo}/pulls?state=open&per_page=100"]
+    ]
 
 
 def test_a_started_task_that_lost_its_pull_request_gets_a_draft_opened(remote, gh):
@@ -593,10 +592,13 @@ def test_a_started_task_that_lost_its_pull_request_gets_a_draft_opened(remote, g
     assert done.stdout == f"{BRANCH}\t{LINK}\n"
     assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
     (create,) = opened(gh)
-    wanted = dict(zip(create[3::2], create[4::2], strict=True))
-    assert create[2] == "--draft"
-    assert (wanted["--base"], wanted["--head"]) == ("main", BRANCH)
-    assert wanted["--title"] == "Task: the endpoint"
+    assert create[3] == "repos/{owner}/{repo}/pulls"
+    flags, fields = create[4::2], create[5::2]
+    wanted = dict(field.split("=", 1) for field in fields)
+    assert set(flags) <= {"-f", "-F"}
+    assert ("-F", "draft=true") in zip(flags, fields, strict=True)
+    assert (wanted["base"], wanted["head"]) == ("main", BRANCH)
+    assert wanted["title"] == "Task: the endpoint"
 
 
 def test_a_pull_request_that_was_ready_is_made_a_draft_again(remote, gh):
@@ -728,7 +730,10 @@ def test_a_resume_that_is_refused_says_why_and_changes_nothing(remote, gh):
     failed(resume(remote, PANEL), f"cannot resume {PANEL}: it is not started")
 
     assert (everything(remote, gh), everything(tree, gh)) == before
-    assert asked(gh) == ["list", "list"]
+    assert calls(gh) == [
+        ["api", "--paginate", "repos/{owner}/{repo}/pulls?state=open&per_page=100"],
+        ["api", "--paginate", "repos/{owner}/{repo}/pulls?state=open&per_page=100"],
+    ]
 
 
 @pytest.mark.parametrize(
