@@ -160,21 +160,25 @@ def remote(remote_template: Path, tmp_path_factory: pytest.TempPathFactory) -> P
     return base / "clone"
 
 
-# A stand-in for `gh`, as a shell script: it answers the `pr` calls asdlc makes
-# and no others. It is plain sh with sed, grep and sort, so that a copy can go
-# into an eval case's scaffold, where no Python can be started.
+# A stand-in for `gh`, as a shell script: it answers the calls asdlc makes and no
+# others. Those are two REST calls through `gh api`, one that lists the open pull
+# requests and one that opens one, and `pr ready` and `pr comment`. It is plain sh
+# with sed, grep and sort, so that a copy can go into an eval case's scaffold,
+# where no Python can be started.
 GH_STAND_IN = r"""#!/bin/sh
 # A stand-in for gh. Its files are beside it:
-#   pulls.json  the open pull requests, as a JSON array with one row to a line
+#   pulls.json  the open pull requests, as a JSON array with one row to a line,
+#               each row in the shape GitHub's REST API gives one
 #   calls       one line for each call: its arguments, tab-separated, and for a
 #               comment read from stdin, the comment as one more field
-#   fail        when it holds the name of a subcommand (list, create, comment
-#               or ready), that subcommand fails
+#   fail        when it holds the name of a call (list, create, comment or
+#               ready), that call fails
 case $0 in
 */*) here=${0%/*} ;;
 *) here=. ;;
 esac
 pulls="$here/pulls.json"
+route='repos/{owner}/{repo}/pulls'
 tab=$(printf '\t')
 newline='
 '
@@ -226,58 +230,81 @@ if [ "$1 $2" = "pr comment" ]; then
 fi
 printf '%s\n' "$line" >>"$here/calls"
 
-if [ -f "$here/fail" ] && [ "$(cat "$here/fail")" = "$2" ]; then
-    refuse "told to fail on $2"
+# Name the call: an `api` call by its method and route, a `pr` call by its
+# subcommand. What a call does not use is left empty.
+call=
+method=GET
+path=
+head=
+draft=false
+if [ "$1" = api ]; then
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        -X)
+            method=$2
+            shift
+            ;;
+        -f | -F)
+            case "$2" in
+            head=*) head=${2#head=} ;;
+            draft=*) draft=${2#draft=} ;;
+            esac
+            shift
+            ;;
+        --paginate) ;;
+        -*) refuse "no answer for the flag $1" ;;
+        *) path=$1 ;;
+        esac
+        shift
+    done
+    case "$method $path" in
+    "GET $route?state=open&per_page=100") call=list ;;
+    "POST $route") call=create ;;
+    *) refuse "no answer for: api -X $method $path" ;;
+    esac
+elif [ "$1" = pr ]; then
+    case "$2" in
+    comment | ready) call=$2 ;;
+    esac
 fi
-[ "$1" = pr ] || refuse "no answer for: $*"
+[ -n "$call" ] || refuse "no answer for: $*"
 
-case "$2" in
+if [ -f "$here/fail" ] && [ "$(cat "$here/fail")" = "$call" ]; then
+    refuse "told to fail on $call"
+fi
+
+case "$call" in
 list)
     cat "$pulls"
     ;;
 create)
-    shift 2
-    draft=false
-    head=
-    while [ $# -gt 0 ]; do
-        case "$1" in
-        --draft) draft=true ;;
-        --head)
-            head=$2
-            shift
-            ;;
-        --base | --title | --body) shift ;;
-        esac
-        shift
-    done
-    [ -n "$head" ] || refuse "pr create needs --head"
-    if rows | grep -F -q "\"headRefName\": \"$head\""; then
+    [ -n "$head" ] || refuse "a pull request needs head"
+    if rows | grep -F -q "\"head\": {\"ref\": \"$head\"}"; then
         refuse "a pull request for $head is already open"
     fi
     last=$(rows | sed -n 's/.*"number": \([0-9][0-9]*\).*/\1/p' | sort -n | tail -1)
     number=$((${last:-0} + 1))
     link="https://example.invalid/pull/$number"
+    row=$(printf '{"head": {"ref": "%s"}, "draft": %s, ' "$head" "$draft")
+    row="$row$(printf '"number": %s, "html_url": "%s"}' "$number" "$link")"
     {
         rows
-        printf '{"headRefName": "%s", "isDraft": %s, "number": %s, "url": "%s"}\n' \
-            "$head" "$draft" "$number" "$link"
+        printf '%s\n' "$row"
     } | save
-    printf '%s\n' "$link"
+    printf '%s\n' "$row"
     ;;
 comment | ready)
     number=$3
     mine="\"number\": ${number}[,}]"
     rows | grep -q "$mine" || refuse "no open pull request $number"
-    if [ "$2" = ready ]; then
+    if [ "$call" = ready ]; then
         draft=false
         case " $* " in
         *" --undo "*) draft=true ;;
         esac
-        rows | sed -e "/$mine/s/\"isDraft\": [a-z]*/\"isDraft\": $draft/" | save
+        rows | sed -e "/$mine/s/\"draft\": [a-z]*/\"draft\": $draft/" | save
     fi
-    ;;
-*)
-    refuse "no answer for: $*"
     ;;
 esac
 """
@@ -290,13 +317,13 @@ class Gh:
     program: Path
     pulls: Path  # the open pull requests, as JSON
     calls: Path  # one line for each call it took
-    fail: Path  # names the subcommand that is to fail, when there is one
+    fail: Path  # names the call that is to fail, when there is one
 
 
 def pull_row(branch: str, number: int, draft: bool = False) -> dict[str, object]:
-    """Give an open pull request as `gh pr list --json` gives one."""
+    """Give an open pull request as GitHub's REST API gives one, in part."""
     link = f"https://example.invalid/pull/{number}"
-    return {"headRefName": branch, "isDraft": draft, "number": number, "url": link}
+    return {"head": {"ref": branch}, "draft": draft, "number": number, "html_url": link}
 
 
 def write_pulls(gh: Gh, *rows: dict[str, object]) -> None:
