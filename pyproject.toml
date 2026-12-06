@@ -1,6 +1,6 @@
 [project]
 name = "asdlc"
-version = "2.0.0.dev0"
+version = "2.0.1.dev0"
 description = "Anthropic's AI-native SDLC playbook as a Claude Code plugin: intents, specs, plans and tasks as files in git, each accepted by merging it."
 readme = "README.md"
 license = "MIT"
