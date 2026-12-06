@@ -28,7 +28,11 @@ def program(path: Path, text: str) -> Path:
 
 
 def install(plugin: Path, home: Path, path: str, session: str = "s1"):
-    """Run the script as a session start would, with every folder under `home`."""
+    """Run the script as a session start would, with every folder under `home`.
+
+    The stand-in `git` answers `ls-remote` with the commit in `home/main`, and
+    fails, as git does offline, when there is none.
+    """
     (home / "tmp").mkdir(exist_ok=True)
     env = os.environ | {
         "CLAUDE_PLUGIN_ROOT": str(plugin),
@@ -37,6 +41,7 @@ def install(plugin: Path, home: Path, path: str, session: str = "s1"):
         "TMPDIR": str(home / "tmp"),
         "PATH": path,
         "UV_LOG": str(home / "uv.log"),
+        "MAIN": str(home / "main"),
     }
     return subprocess.run(
         [str(plugin / "scripts" / "install")],
@@ -113,12 +118,31 @@ fi
 """
 
 
+GIT = """#!/bin/sh
+# Answers `git ls-remote <repository> <ref>` with the commit in $MAIN, if any.
+[ "$1" = ls-remote ] && [ -s "$MAIN" ] || exit 128
+printf '%s\\trefs/heads/%s\\n' "$(cat "$MAIN")" "$3"
+"""
+
+FIRST = "1" * 40
+SECOND = "2" * 40
+
+
+def main_at(home: Path, commit: str | None) -> None:
+    """Move main to `commit`, or make the repository unreachable with None."""
+    (home / "main").unlink(missing_ok=True)
+    if commit is not None:
+        (home / "main").write_text(commit)
+
+
 @pytest.fixture
 def installed(tmp_path: Path) -> tuple[Path, Path, str]:
-    """A copy of the plugin's folder alone, as an installed plugin is, and a uv."""
+    """A copy of the plugin's folder alone, as installed, with a uv and a git."""
     plugin = tmp_path / "cache" / "asdlc"
     shutil.copytree(PLUGIN, plugin)
     program(tmp_path / "stand-in" / "uv", STAND_IN)
+    program(tmp_path / "stand-in" / "git", GIT)
+    main_at(tmp_path, FIRST)
     return plugin, tmp_path, f"{tmp_path / 'stand-in'}:{SYSTEM}"
 
 
@@ -128,16 +152,16 @@ def installs(home: Path) -> list[str]:
     return [line for line in lines if line.startswith("pip install")]
 
 
-def test_an_installed_plugin_fetches_the_repository_once_for_a_version(installed):
+def test_an_installed_plugin_fetches_the_commit_main_names_once(installed):
     plugin, home, path = installed
     wanted = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
 
     first = install(plugin, home, path)
     assert (first.returncode, first.stdout) == (0, ""), first.stderr
     assert len(installs(home)) == 1
-    assert installs(home)[0].endswith("git+https://github.com/bruk-io/asdlc@main")
+    assert installs(home)[0].endswith(f"git+https://github.com/bruk-io/asdlc@{FIRST}")
     stamp = home / "data" / "asdlc" / "installed"
-    assert stamp.read_text().strip() == wanted["version"]
+    assert stamp.read_text().strip() == f"{wanted['version']} {FIRST}"
 
     again = install(plugin, home, path, session="s2")
     assert again.returncode == 0, again.stderr
@@ -151,6 +175,40 @@ def test_an_installed_plugin_installs_again_when_its_version_moves(installed):
     (home / "data" / "asdlc" / "installed").write_text("0.0.1\n")
 
     assert install(plugin, home, path).returncode == 0
+    assert len(installs(home)) == 2
+
+
+def test_an_installed_plugin_installs_again_when_main_moves(installed):
+    """A merge to main reaches the next session without the version moving."""
+    plugin, home, path = installed
+    install(plugin, home, path)
+    main_at(home, SECOND)
+
+    assert install(plugin, home, path, session="s2").returncode == 0
+    assert len(installs(home)) == 2
+    assert installs(home)[1].endswith(f"@{SECOND}")
+
+
+def test_an_install_is_kept_when_the_repository_cannot_be_reached(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    main_at(home, None)
+
+    kept = install(plugin, home, path, session="s2")
+    assert (kept.returncode, kept.stdout) == (0, ""), kept.stderr
+    assert len(installs(home)) == 1
+    assert (home / "tmp" / "asdlc-s2" / "bin" / "asdlc").exists()
+
+
+def test_with_no_install_and_no_repository_it_tries_the_branch(installed):
+    """The install then fails or not as uv does; the next session reached fixes it."""
+    plugin, home, path = installed
+    main_at(home, None)
+
+    assert install(plugin, home, path).returncode == 0
+    assert installs(home)[0].endswith("git+https://github.com/bruk-io/asdlc@main")
+    main_at(home, FIRST)
+    assert install(plugin, home, path, session="s2").returncode == 0
     assert len(installs(home)) == 2
 
 

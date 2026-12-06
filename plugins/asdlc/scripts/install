@@ -43,7 +43,10 @@ lock="$data/lock"
 
 # In a checkout the working tree is the source, and it changes without its version
 # changing, so it is installed every time. An installed plugin is installed once for
-# each version of plugin.json.
+# each version of plugin.json and each commit `ref` names: `ref` is a branch until a
+# release, and the branch moves without the version moving. It installs that commit,
+# so the stamp says what is installed. When git cannot reach the repository, an
+# install already there is kept.
 root="$(cd "$plugin/../.." 2>/dev/null && pwd)"
 checkout=""
 if [ -f "$root/pyproject.toml" ] && [ -d "$root/src/asdlc" ]; then
@@ -51,10 +54,16 @@ if [ -f "$root/pyproject.toml" ] && [ -d "$root/src/asdlc" ]; then
     source="$data/source"
     wanted=""
 else
-    source="git+$repository@$ref"
-    wanted="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
         "$plugin/.claude-plugin/plugin.json" | head -n 1)"
-    [ -n "$wanted" ] || fail "$plugin/.claude-plugin/plugin.json names no version"
+    [ -n "$version" ] || fail "$plugin/.claude-plugin/plugin.json names no version"
+    commit="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$repository" "$ref" 2>/dev/null |
+        sed -n 's/^\([0-9a-f]\{40,64\}\)[[:space:]].*/\1/p' | head -n 1)"
+    source="git+$repository@${commit:-$ref}"
+    wanted="$version${commit:+ $commit}"
+    if [ -z "$commit" ] && [ -x "$venv/bin/asdlc" ] && [ -s "$stamp" ]; then
+        wanted="$(cat "$stamp")"
+    fi
 fi
 
 mkdir -p "$data" || fail "Could not make $data"
