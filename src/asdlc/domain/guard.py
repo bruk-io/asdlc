@@ -10,6 +10,8 @@ else. The branch name says what a branch is for:
     tasks/<slug>          adds the task.md files; the plan must be on main
     task/<slug>/<task>    builds one task; its task.md must be on main
     change/<slug>         builds a small intent, plan.md first; the spec must be on main
+    archive/<slug>        retires documents on main, moving them out of intent/ or
+                          deleting them; it adds none
 
 `prerequisite` says what a branch waits for, and is asked when the branch is made.
 `rule` says whether a branch may change one file. It is asked before each push and
@@ -147,12 +149,27 @@ def rule(branch: str, path: str, on_main: frozenset[str]) -> Ruling:
                 f"a change adds its plan and its code. {path} is another document, "
                 "and changes on a branch of its own",
             )
+        case ["archive", *_]:
+            if not _document(path):
+                return _allow(path)
+            if path in on_main:
+                return Ruling(
+                    path,
+                    Verdict.MARK,
+                    f"{path} is accepted work, and this branch archives it. That is "
+                    "allowed and counted: say why in the pull request",
+                )
+            return _deny(
+                path,
+                f"an archive branch retires documents that are on main. {path} is "
+                "not, so it is added on a branch named for what it adds",
+            )
     if _document(path) and any(_document(known) for known in on_main):
         return _deny(
             path,
             "documents change on a branch named for what it adds: intent/<slug>, "
-            f"spec/<slug>, plan/<slug> or tasks/<slug>. The branch '{branch}' is "
-            "none of them",
+            "spec/<slug>, plan/<slug> or tasks/<slug>, or archive/<slug> to "
+            f"retire them. The branch '{branch}' is none of them",
         )
     return _allow(path)
 

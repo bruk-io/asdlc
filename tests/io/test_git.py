@@ -54,6 +54,19 @@ def test_changes_are_read_from_a_named_branch_not_only_the_current_one(repositor
     assert git.changed_since(repository, "main", "spec/claims") == ("app.py",)
 
 
+def test_a_moved_document_is_listed_where_it_left_as_well_as_where_it_went(
+    repository,
+):
+    run_git(repository, "switch", "-q", "-c", "archive/claims")
+    (repository / "archive").mkdir()
+    run_git(repository, "mv", "intent", "archive/intent")
+    run_git(repository, "commit", "-q", "-m", "archive")
+    assert git.changed_since(repository, "main") == (
+        "archive/intent/claims/intent.md",
+        "intent/claims/intent.md",
+    )
+
+
 def test_a_program_is_written_where_git_runs_hooks_from(repository):
     hook = git.hooks_folder(repository) / "pre-push"
     assert hook.parent == repository / ".git" / "hooks"

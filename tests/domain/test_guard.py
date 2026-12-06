@@ -101,6 +101,38 @@ def test_any_other_branch_leaves_documents_alone():
     ruling = rule("fix-typo", "intent/claims/spec.md", ON_MAIN)
     assert ruling.verdict is Verdict.DENY
     assert "intent/<slug>, spec/<slug>, plan/<slug> or tasks/<slug>" in ruling.reason
+    assert "archive/<slug>" in ruling.reason
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["intent/claims/spec.md", "intent/claims/tasks/02-panel/task.md"],
+)
+def test_an_archive_branch_retires_accepted_work_and_it_is_marked(path):
+    ruling = rule("archive/claims", path, ON_MAIN)
+    assert ruling.verdict is Verdict.MARK
+    assert "archives it" in ruling.reason
+
+
+@pytest.mark.parametrize(
+    "path", ["archive/intent/claims/spec.md", "README.md", "src/app.py"]
+)
+def test_an_archive_branch_changes_anything_outside_intent(path):
+    assert verdict("archive/claims", path) is Verdict.ALLOW
+
+
+def test_an_archive_branch_cannot_add_a_document():
+    ruling = rule("archive/claims", "intent/new/intent.md", ON_MAIN)
+    assert ruling.verdict is Verdict.DENY
+    assert "retires documents that are on main" in ruling.reason
+
+
+def test_an_archive_branch_may_retire_several_intents_at_once():
+    paths = ["intent/claims/spec.md", "intent/small/spec.md", "archive/x.md"]
+    assert [r.verdict for r in guard("archive/old-work", paths, ON_MAIN)] == [
+        Verdict.MARK,
+        Verdict.MARK,
+    ]
 
 
 def test_a_repository_with_no_documents_on_main_is_not_guarded():
@@ -126,6 +158,7 @@ def test_guard_returns_only_what_is_not_freely_allowed():
         ("tasks/new", "intent/new/plan.md"),
         ("task/new/01-a", "intent/new/tasks/01-a/task.md"),
         ("change/new", "intent/new/spec.md"),
+        ("archive/old", None),
         ("fix-typo", None),
     ],
 )

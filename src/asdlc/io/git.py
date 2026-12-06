@@ -215,7 +215,9 @@ def has_branch(root: Path, branch: str) -> bool:
 
 def changed_since(root: Path, ref: str, branch: str = "HEAD") -> tuple[str, ...]:
     """List the files a branch changed since it left `ref`."""
-    listed = _git(root, "diff", "--name-only", f"{ref}...{branch}") or ""
+    listed = (
+        _git(root, "diff", "--name-only", "--no-renames", f"{ref}...{branch}") or ""
+    )
     return tuple(line for line in listed.split("\n") if line)
 
 
