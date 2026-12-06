@@ -40,7 +40,7 @@ def test_help_works_on_the_program_and_on_any_command(help_flag):
 
 def test_version_prints_the_version_alone():
     done = run("version")
-    assert (done.exit_code, done.stdout.strip()) == (0, "2.0.0.dev0")
+    assert (done.exit_code, done.stdout.strip()) == (0, "2.0.1.dev0")
 
 
 def test_document_check_prints_nothing_when_clean(example):

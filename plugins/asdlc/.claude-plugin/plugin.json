@@ -1,6 +1,6 @@
 {
   "name": "asdlc",
-  "version": "2.0.0-dev",
+  "version": "2.0.1-dev",
   "description": "Anthropic's AI-native SDLC playbook as a Claude Code plugin: intents, specs, plans and tasks as files in git, each accepted by merging it.",
   "author": {
     "name": "Bruk Habtu"
