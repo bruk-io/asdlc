@@ -13,7 +13,15 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
-from tests.conftest import calls, commit_files, git, held_pulls, second_clone
+from tests.conftest import (
+    calls,
+    commit_files,
+    git,
+    held_pulls,
+    pull_row,
+    second_clone,
+    write_pulls,
+)
 
 ENDPOINT = "claims/01-endpoint"
 BRANCH = f"task/{ENDPOINT}"
@@ -488,3 +496,115 @@ def test_a_comment_too_long_from_the_files_left_is_still_posted(started, gh):
 
     assert stop(started).exit_code == 1
     assert len(comments(gh)[0]) < 65_536
+
+
+PANEL = "claims/02-panel"
+PANEL_PLAN = {"intent/claims/tasks/02-panel/plan.md": "# Plan\n"}
+
+
+def replan(root) -> None:
+    """Commit a change to the intent's plan and nothing else."""
+    plan = root / "intent" / "claims" / "plan.md"
+    commit_files(root, {"intent/claims/plan.md": plan.read_text() + "\nMore.\n"}, "p")
+
+
+def stop_panel(root):
+    return run("task", "stop", PANEL, "--root", root)
+
+
+@pytest.fixture
+def panel(remote, gh):
+    """A clone on the branch of a started task of size 8."""
+    done = run("task", "start", PANEL, "--root", remote)
+    assert done.exit_code == 0, done.output
+    return remote
+
+
+def test_a_plan_changed_alone_and_not_pushed_is_refused(started, gh):
+    build(started, status="ok = True\n")
+    replan(started)
+    checks_on_main(started, "echo moved\n")
+    before, mine = theirs(started), head(started)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert "changes the intent's plan.md" in done.stderr
+    assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
+
+
+def test_the_same_commit_already_pushed_gives_a_draft_that_says_why(started, gh):
+    build(started, status="ok = True\n")
+    replan(started)
+    git(started, "push", "-q", "origin", BRANCH)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert done.stdout == f"{LINK}\tdraft\n"
+    assert "changes the intent's plan.md" in comments(gh)[0]
+
+
+@pytest.mark.parametrize("pushed", [False, True])
+def test_code_first_on_a_task_of_size_8_is_held_back(panel, gh, pushed):
+    build(panel, panel="ok = True\n")
+    if pushed:
+        git(panel, "push", "-q", "origin", f"task/{PANEL}")
+
+    done = stop_panel(panel)
+
+    assert done.exit_code == 1, done.output
+    assert bool(comments(gh)) is pushed
+    assert held_pulls(gh)[0]["draft"] is True
+
+
+def test_a_plan_alone_is_pushed_for_a_person_and_no_check_is_run(panel, gh):
+    checks_on_main(panel, "touch ran\n")
+    commit_files(panel, PANEL_PLAN, "plan")
+
+    first = stop_panel(panel)
+    commit_files(panel, {next(iter(PANEL_PLAN)): "# Plan\nRevised.\n"}, "revise")
+    second = stop_panel(panel)
+
+    for done in (first, second):
+        assert done.exit_code == 0, done.output
+        assert done.stdout == f"{LINK}\tplan\n"
+    assert not (panel / "ran").exists()
+    assert theirs(panel, f"task/{PANEL}") == head(panel)
+    assert len(comments(gh)) == 2
+    assert held_pulls(gh)[0]["draft"] is True
+
+
+def test_a_merge_of_main_between_the_plan_and_the_code_is_passed_over(panel, gh):
+    commit_files(panel, PANEL_PLAN, "plan")
+    checks_on_main(panel, "echo moved\n")
+    assert stop_panel(panel).exit_code == 0
+    build(panel, panel="ok = True\n")
+
+    done = stop_panel(panel)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{LINK}\tready\n"
+
+
+def test_code_added_in_a_merge_commit_is_checked(panel, gh):
+    commit_files(panel, PANEL_PLAN, "plan")
+    checks_on_main(panel, "touch ran\n")
+    git(panel, "fetch", "-q")
+    git(panel, "merge", "-q", "--no-commit", "--no-ff", "origin/main")
+    commit_files(panel, {"ui/panel.py": "ok = True\n"}, "merge")
+
+    done = stop_panel(panel)
+
+    assert "plan\n" not in done.stdout, done.output
+    assert (panel / "ran").exists()
+
+
+def test_a_plan_alone_on_a_ready_pull_request_makes_it_a_draft(panel, gh):
+    commit_files(panel, PANEL_PLAN, "plan")
+    write_pulls(gh, pull_row(f"task/{PANEL}", 1, draft=False))
+
+    done = stop_panel(panel)
+
+    assert done.stdout == f"{LINK}\tplan\n", done.output
+    assert held_pulls(gh)[0]["draft"] is True

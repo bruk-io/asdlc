@@ -420,7 +420,8 @@ def commits(root: Path, span: str) -> tuple[tuple[str, str, tuple[str, ...]], ..
     listed = _git(
         root,
         *("-c", "core.quotePath=false", "log", "--reverse", "--topo-order"),
-        *("--no-merges", "--name-only", "--format=%x1e%H%x1f%s", span),
+        *("--no-merges", "--no-renames", "--name-only"),
+        *("--format=%x1e%H%x1f%s", span),
     )
     found = []
     for record in (listed or "").split("\x1e")[1:]:

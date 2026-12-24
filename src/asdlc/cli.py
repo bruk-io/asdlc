@@ -825,6 +825,7 @@ def _comment(
     left: tuple[str, ...],
     marks: tuple[str, ...],
     message: str,
+    broken: tuple[str, ...],
 ) -> str:
     """Word the comment with local paths replaced and the outputs cut to fit."""
     main, home = str(git.main_checkout(root)), Path.home()
@@ -843,11 +844,56 @@ def _comment(
             (line, status, out)
             for (line, status, _), out in zip(results, printed, strict=True)
         ]
-        return pull.comment(commit, rows, left, marked, message)
+        return pull.comment(commit, rows, left, marked, message, broken)
 
     # The rest of the comment is measured first; the outputs get what is left.
     room = build.ROOM - len(worded([""] * len(outputs)))
     return build.held(worded(build.fitted(outputs, room)))
+
+
+def _push(root: Path, branch: str, commit: str, expected: str) -> None:
+    """Push a task's branch, leased on the commit the remote's was read at."""
+    lost = build.dropped(branch, git.lacks(root, commit, expected))
+    if lost is not None:
+        raise _fail(lost, FAILED)
+    pushed = git.push(root, branch, commit, expected)
+    refused = build.untaken(pushed.out, branch, pushed.ok, pushed.err)
+    if refused is not None:
+        raise _fail(refused, FAILED)
+
+
+def _faults(
+    root: Path, task: Task, expected: str
+) -> tuple[tuple[build.Commit, ...], tuple[str, ...]]:
+    """Give the branch's commits, and those at fault that the remote has already.
+
+    One at fault that is not on the remote yet can still be made again, so it is
+    refused here.
+    """
+    span = f"{git.REMOTE_MAIN}..HEAD"
+    made = tuple(build.Commit(*row) for row in git.commits(root, span))
+    local = {row[0] for row in git.commits(root, f"{expected}..HEAD")}
+    found = build.faults(task.size, made, task.slug, task.name)
+    refused = [build.named(one) for one in found if one.commit.id in local]
+    if refused:
+        raise _fail(
+            f"cannot stop {task.id}: {'; '.join(refused)}. Make the commit again",
+            FAILED,
+        )
+    return made, tuple(map(build.named, found))
+
+
+def _stopped(options: Options, link: str, word: str) -> None:
+    """Print what `task stop` made of a pull request."""
+    _emit(
+        output.single(
+            text=f"{link}\t{word}",
+            identifier=link,
+            document={"pull_request": link, "outcome": word},
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 def _mark(root: Path, theirs: Pull, outcome: build.Outcome) -> None:
@@ -887,7 +933,8 @@ def task_stop(options: Options, id: str, message: str) -> None:
     nothing uncommitted. The remote's branch and main are merged in first. The
     checks are the lines of .asdlc/checks on the remote's main. What they printed
     is added to the pull request as a comment. Prints the link and `ready` or
-    `draft`, and exits 1 for a draft.
+    `draft`, and exits 1 for a draft. For a task of size 8 whose branch holds
+    only its plan, no check is run and it prints `plan`.
     """
     _, name = _split(id)
     if name is None:
@@ -912,21 +959,34 @@ def task_stop(options: Options, id: str, message: str) -> None:
     expected = git.commit_at(root, f"refs/remotes/origin/{branch}")
     _merge_in(options, root, branch, expected, f"the remote's '{branch}'")
     marks = _guarded(options, root, branch)
+    made, broken = _faults(root, decided.task, expected)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
     commit = git.head(root)
+    changed_files = git.changed_since(root, git.REMOTE_MAIN)
+    task_ = decided.task
+    if build.plan_only(task_.size, made, changed_files, task_.slug, task_.name):
+        _push(root, branch, commit, expected)
+        added = github.comment(root, theirs.number, pull.plan_comment(commit, message))
+        # A plan is there to be read, so one marked ready by hand is a draft again.
+        _mark(root, theirs, build.Outcome.DRAFT)
+        if not added.ok:
+            if added.err:
+                click.echo(added.err, err=True)
+            raise _fail(
+                f"the comment could not be added to {theirs.link}. The branch is "
+                "pushed",
+                FAILED,
+            )
+        _stopped(options, theirs.link, "plan")
+        return
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
     left = git.uncommitted(root)
-    changed = build.moved(commit, git.head(root)) or build.dropped(
-        branch, git.lacks(root, commit, expected)
-    )
+    changed = build.moved(commit, git.head(root))
     if changed is not None:
         raise _fail(changed, FAILED)
-    pushed = git.push(root, branch, commit, expected)
-    refused = build.untaken(pushed.out, branch, pushed.ok, pushed.err)
-    if refused is not None:
-        raise _fail(refused, FAILED)
-    outcome = build.outcome([status for _, status, _ in results], left)
-    body = _comment(root, commit, results, left, marks, message)
+    _push(root, branch, commit, expected)
+    outcome = build.outcome([status for _, status, _ in results], left, broken)
+    body = _comment(root, commit, results, left, marks, message, broken)
     added = github.comment(root, theirs.number, body)
     if not added.ok:
         if added.err:
@@ -938,15 +998,7 @@ def task_stop(options: Options, id: str, message: str) -> None:
             FAILED,
         )
     _mark(root, theirs, outcome)
-    _emit(
-        output.single(
-            text=f"{theirs.link}\t{outcome}",
-            identifier=theirs.link,
-            document={"pull_request": theirs.link, "outcome": str(outcome)},
-            as_json=options.json,
-            quiet=options.quiet,
-        )
-    )
+    _stopped(options, theirs.link, str(outcome))
     if outcome is build.Outcome.DRAFT:
         raise click.exceptions.Exit(FAILED)
 

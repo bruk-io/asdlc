@@ -90,6 +90,14 @@ class Start:
 
 
 @dataclass(frozen=True)
+class Fault:
+    """A commit on a task's branch that breaks a rule `task stop` holds it to."""
+
+    commit: Commit
+    rule: str  # reads after the commit's name
+
+
+@dataclass(frozen=True)
 class Stoppable:
     """What `task stop` goes on with, once nothing stands in its way."""
 
@@ -599,3 +607,66 @@ def held(comment: str) -> str:
     note = "\n\n[the middle of this comment is cut]\n\n"
     half = (ROOM - len(note)) // 2
     return comment[:half] + note + comment[-half:]
+
+
+def _after_start(commits: Sequence[Commit], id: str) -> tuple[Commit, ...]:
+    """Give a branch's commits without the empty one that records its start."""
+    subject = start_subject(id)
+    return tuple(one for one in commits if one.files or one.subject != subject)
+
+
+def _own_plan(slug: str, task: str) -> tuple[str, ...]:
+    return (f"intent/{slug}/tasks/{task}/plan.md",)
+
+
+def plan_only(
+    size: str,
+    commits: Sequence[Commit],
+    changed: Sequence[str],
+    slug: str,
+    task: str,
+) -> bool:
+    """Say whether a task of size 8 has only its plan on its branch so far.
+
+    `commits` are those the branch has and main lacks, oldest first, without
+    merge commits, and `changed` the files the branch changes against main, which
+    holds what a merge commit added too. However many commits there are: a plan
+    revised after a person read it is still only a plan.
+    """
+    work = _after_start(commits, f"{slug}/{task}")
+    plan = _own_plan(slug, task)
+    only = tuple(changed) == plan and all(one.files == plan for one in work)
+    return size == "8" and bool(work) and only
+
+
+def faults(
+    size: str, commits: Sequence[Commit], slug: str, task: str
+) -> tuple[Fault, ...]:
+    """List the commits that break a rule about what a commit may hold.
+
+    The intent's plan changes only in a commit with code, and a task of size 8
+    starts with a commit of its own plan alone. `commits` are as `plan_only` has
+    them.
+    """
+    work = _after_start(commits, f"{slug}/{task}")
+    found = []
+    if size == "8" and work and work[0].files != _own_plan(slug, task):
+        rule = (
+            "is the first after the start of a task of size 8, and is not its own "
+            "plan alone"
+        )
+        found.append(Fault(work[0], rule))
+    for one in work:
+        alone = all(path.startswith("intent/") for path in one.files)
+        if f"intent/{slug}/plan.md" in one.files and alone:
+            rule = (
+                "changes the intent's plan.md and no file outside intent/, and the "
+                "plan changes in the commit that departs from it"
+            )
+            found.append(Fault(one, rule))
+    return tuple(found)
+
+
+def named(fault: Fault) -> str:
+    """Name a commit at fault with the rule it breaks."""
+    return f"commit {fault.commit.id[:7]} '{fault.commit.subject}' {fault.rule}"
