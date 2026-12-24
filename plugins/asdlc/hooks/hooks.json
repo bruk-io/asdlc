@@ -1,5 +1,5 @@
 {
-  "description": "asdlc: install the command when a session starts, lint a document as soon as Claude writes it, and guard a branch before Claude pushes it",
+  "description": "asdlc: install the command when a session starts, lint a document as soon as Claude writes it, guard a branch before Claude pushes it, and record a person's grant to merge",
   "hooks": {
     "SessionStart": [
       {
@@ -8,6 +8,16 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/install\"",
             "timeout": 300
+          }
+        ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so a grant was not removed. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run revoke",
+            "timeout": 60
           }
         ]
       }
@@ -38,6 +48,29 @@
           {
             "type": "command",
             "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so the linter did not run. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run lint",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "^asdlc:allow-merge$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so no grant was recorded. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run grant",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so a grant was not removed. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run revoke",
             "timeout": 60
           }
         ]

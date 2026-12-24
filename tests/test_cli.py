@@ -256,7 +256,10 @@ def test_the_lint_hook_stays_out_of_a_folder_that_is_not_a_repository(
 
 def test_a_hook_that_matches_nothing_is_status_3():
     done = run("hook", "run", "nothing", input="{}")
-    assert (done.exit_code, "The hooks are: guard, lint" in done.stderr) == (3, True)
+    assert (
+        done.exit_code,
+        "The hooks are: grant, guard, lint, revoke" in done.stderr,
+    ) == (3, True)
     done = run("hook", "new", "nothing")
     assert (done.exit_code, "The git hooks are: pre-push" in done.stderr) == (3, True)
 
@@ -539,3 +542,29 @@ def test_with_a_gh_that_fails_the_tasks_are_listed_and_none_is_in_review(remote,
         ("ready", None),
     ]
     assert "listed no pull requests, so no task reads as in review" in listed.stderr
+
+
+def _typed(command: str) -> str:
+    return json.dumps(
+        {
+            "hook_event_name": "UserPromptExpansion",
+            "session_id": "s1",
+            "command_name": command,
+        }
+    )
+
+
+def test_typing_the_command_grants_its_session_until_it_ends(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path))
+    grant = tmp_path / "asdlc" / "grants" / "s1"
+
+    CliRunner().invoke(cli, ["hook", "run", "grant"], input=_typed("asdlc:other"))
+    assert not grant.exists()
+
+    typed = _typed("asdlc:allow-merge")
+    done = CliRunner().invoke(cli, ["hook", "run", "grant"], input=typed)
+    assert (done.exit_code, done.stdout, grant.is_file()) == (0, "", True)
+
+    ended = json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1"})
+    done = CliRunner().invoke(cli, ["hook", "run", "revoke"], input=ended)
+    assert (done.exit_code, grant.exists()) == (0, False)
