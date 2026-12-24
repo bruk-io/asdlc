@@ -62,3 +62,14 @@ def test_the_comment_names_the_files_the_checks_left():
     body = pull.comment("abc", [("x", 0, "")], ("api/a.py", "new.txt"))
 
     assert body.endswith("changed or untracked:\n\n```\napi/a.py\nnew.txt\n```\n")
+
+
+def test_the_comment_gives_each_marked_file_its_messages_and_then_the_message():
+    body = pull.comment(
+        "abc", [("x", 0, "")], (), [("intent/a/plan.md", ["why"])], "could not finish"
+    )
+
+    assert body.endswith(
+        "This branch changes `intent/a/plan.md`, which is accepted work:\n\n"
+        "```\nwhy\n```\n\ncould not finish\n"
+    )

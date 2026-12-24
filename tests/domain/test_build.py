@@ -14,8 +14,11 @@ from asdlc.domain.build import (
     answer,
     check_lines,
     claimed,
+    clipped,
     dropped,
+    fitted,
     has_start,
+    held,
     leftover,
     lost_claim,
     moved,
@@ -23,6 +26,7 @@ from asdlc.domain.build import (
     outcome,
     refusal,
     resume,
+    stand_ins,
     start,
     start_subject,
     stop,
@@ -775,3 +779,51 @@ def test_the_pull_request_is_changed_only_to_match_the_outcome(result, draft, ex
 def test_a_branch_that_lost_the_remotes_commit_is_not_pushed():
     assert dropped(BRANCH, False) is None
     assert "would write over it" in dropped(BRANCH, True)
+
+
+def test_the_longest_path_is_replaced_first():
+    text = "/h/repo/.claude/worktrees/x/a.py /h/repo/b /h/c"
+    said = stand_ins(text, "/h/repo/.claude/worktrees/x", "/h/repo", "/h")
+
+    assert said == "<checkout>/a.py <repository>/b ~/c"
+
+
+def test_in_the_main_checkout_it_is_the_checkout_and_no_repository():
+    assert stand_ins("/h/repo/a /h", "/h/repo", "/h/repo", "/h") == "<checkout>/a ~"
+
+
+def test_a_home_that_is_the_root_folder_replaces_nothing():
+    assert stand_ins("/a/b", "/x", "/x", "/") == "/a/b"
+
+
+def test_outputs_that_fit_are_kept_whole():
+    assert fitted(["a\n", "b\n"], 100) == ("a\n", "b\n")
+
+
+def test_a_long_output_is_cut_from_the_top_on_a_line_and_a_short_one_kept():
+    long = "".join(f"line {n}\n" for n in range(100))
+    short, cut = fitted(["ok\n", long], 80)
+
+    assert short == "ok\n"
+    assert cut.endswith("line 98\nline 99\n")
+    note, _, rest = cut.partition("\n")
+    assert note == f"[{100 - len(rest.splitlines())} lines cut]"
+    assert len(short) + len(cut) <= 80
+
+
+def test_one_line_longer_than_its_room_is_cut_whole():
+    assert fitted(["x" * 500], 100) == ("[1 lines cut]\n",)
+
+
+def test_a_long_commit_message_is_cut_from_its_end():
+    assert clipped("why\n") == "why"
+    cut = clipped("a" + "b" * 3000)
+    assert (len(cut), cut[0], cut[-5:]) == (2000, "a", "[cut]")
+
+
+def test_a_comment_too_long_in_any_way_keeps_its_start_and_its_end():
+    assert held("short") == "short"
+    cut = held("a" + "x" * 100_000 + "z")
+
+    assert (len(cut) <= 60_000, cut[0], cut[-1]) == (True, "a", "z")
+    assert "the middle of this comment is cut" in cut

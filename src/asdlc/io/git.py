@@ -366,6 +366,23 @@ def push(root: Path, branch: str, commit: str, expected: str) -> Ran:
     return Ran(done.returncode == 0, done.stdout, done.stderr.strip())
 
 
+def messages(root: Path, span: str, path: str) -> tuple[str, ...]:
+    """Give the message of each commit in a range that changed a path, oldest first.
+
+    Merge commits are left out.
+    """
+    listed = _git(
+        root, "log", "--reverse", "--no-merges", "--format=%B%x00", span, "--", path
+    )
+    return tuple(part.strip() for part in (listed or "").split("\0") if part.strip())
+
+
+def main_checkout(root: Path) -> Path:
+    """Give the root of the main checkout, which `root` is or is a worktree of."""
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common.strip()).parent if common else root
+
+
 def commit_at(root: Path, ref: str) -> str:
     """Give the commit a ref names; empty when there is no such ref."""
     return (_git(root, "rev-parse", "--verify", "--quiet", ref) or "").strip()

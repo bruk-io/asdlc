@@ -37,12 +37,18 @@ def _fenced(text: str) -> str:
 
 
 def comment(
-    commit: str, results: Sequence[tuple[str, int, str]], left: Sequence[str]
+    commit: str,
+    results: Sequence[tuple[str, int, str]],
+    left: Sequence[str],
+    marked: Sequence[tuple[str, Sequence[str]]] = (),
+    message: str = "",
 ) -> str:
     """Word the comment `task stop` adds: what the checks did, and on which commit.
 
     Each result is `(command line, exit status, what it printed)`. `left` are the
-    files the checks left changed or untracked.
+    files the checks left changed or untracked. `marked` holds each file the
+    guard marked, with the messages of the commits that changed it, and `message`
+    is what `--message` gave.
     """
     parts = [f"`asdlc task stop` ran the checks on {commit}."]
     for line, status, printed in results:
@@ -50,4 +56,9 @@ def comment(
     if left:
         files = "\n".join(left)
         parts += ["The checks left these files changed or untracked:", _fenced(files)]
+    for path, messages in marked:
+        parts.append(f"This branch changes `{path}`, which is accepted work:")
+        parts += [_fenced(each) for each in messages]
+    if message:
+        parts.append(message)
     return "\n\n".join(parts) + "\n"
