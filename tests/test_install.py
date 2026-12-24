@@ -27,7 +27,7 @@ def program(path: Path, text: str) -> Path:
     return path
 
 
-def install(plugin: Path, home: Path, path: str, session: str = "s1"):
+def install(plugin: Path, home: Path, path: str, session: str = "s1", *args: str):
     """Run the script as a session start would, with every folder under `home`.
 
     The stand-in `git` answers `ls-remote` with the commit in `home/main`, and
@@ -44,7 +44,7 @@ def install(plugin: Path, home: Path, path: str, session: str = "s1"):
         "MAIN": str(home / "main"),
     }
     return subprocess.run(
-        [str(plugin / "scripts" / "install")],
+        [str(plugin / "scripts" / "install"), *args],
         input=json.dumps({"session_id": session, "source": "startup"}),
         env=env,
         capture_output=True,
@@ -233,3 +233,34 @@ def test_without_uv_it_says_why_and_puts_nothing_on_stdout(installed):
     assert (done.returncode, done.stdout) == (1, "")
     assert "uv is not installed" in done.stderr
     assert "its lint and its guard will not run" in done.stderr
+
+
+def test_after_clear_the_new_session_gets_a_copy_with_nothing_installed(tmp_path):
+    """No uv and no git on PATH: restoring fetches and installs nothing."""
+    venv = tmp_path / "data" / "asdlc" / "venv"
+    program(venv / "bin" / "asdlc", "#!/bin/sh\n")
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s2", "restore")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert (tmp_path / "tmp" / "asdlc-s2" / "bin" / "asdlc").exists()
+    assert "asdlc-s2/bin" in (tmp_path / "env").read_text()
+
+
+def test_after_clear_with_nothing_installed_it_says_so(tmp_path):
+    done = install(PLUGIN, tmp_path, SYSTEM, "s2", "restore")
+
+    assert done.returncode == 1
+    assert "Nothing is installed" in done.stderr
+
+
+def test_the_install_runs_on_startup_resume_and_fork_and_not_on_clear_or_compact():
+    registered = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())
+    started = registered["hooks"]["SessionStart"]
+    runs = {
+        entry["matcher"]: entry["hooks"][0]["command"].partition("/scripts/")[2]
+        for entry in started
+        if "scripts/install" in entry["hooks"][0]["command"]
+    }
+
+    assert runs == {"startup|resume|fork": 'install"', "clear": 'install" restore'}

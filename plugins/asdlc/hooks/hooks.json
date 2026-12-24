@@ -3,10 +3,21 @@
   "hooks": {
     "SessionStart": [
       {
+        "matcher": "startup|resume|fork",
         "hooks": [
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/install\"",
+            "timeout": 300
+          }
+        ]
+      },
+      {
+        "matcher": "clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/install\" restore",
             "timeout": 300
           }
         ]
