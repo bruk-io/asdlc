@@ -2,7 +2,7 @@
 
 import pytest
 
-from asdlc.domain.merge import Act, act
+from asdlc.domain.merge import Act, Checkout, Refusal, Why, act, refusal
 from asdlc.domain.merge import acts as line_acts
 from asdlc.domain.shell import parts
 
@@ -86,7 +86,7 @@ def test_a_session_started_with_the_grant_command_is_its_own_act():
 
 def along(line: str, branch: str = "task/x") -> set[Act]:
     found = parts(line)
-    return set(line_acts(found, {part.folder: (branch, "") for part in found}))
+    return set(line_acts(found, {p.folder: Checkout("/r", branch, "") for p in found}))
 
 
 @pytest.mark.parametrize(
@@ -151,3 +151,52 @@ def test_a_push_behind_a_timeout():
 )
 def test_what_only_looks_like_it(line):
     assert along(line) == set()
+
+
+@pytest.mark.parametrize(
+    ("done", "granted", "agent", "why"),
+    [
+        ((Act.MERGE,), False, "", Why.NO_GRANT),
+        ((Act.PUSH,), True, "a1", Why.SUBAGENT),
+        ((Act.GRANT,), True, "", Why.TYPED_ONLY),
+    ],
+)
+def test_why_a_call_is_refused(done, granted, agent, why):
+    assert refusal(done, granted, agent) == Refusal(done[0], why)
+
+
+def test_the_main_agent_with_a_grant_may_merge_and_push():
+    assert refusal((Act.MERGE, Act.PUSH), True, "") is None
+    assert refusal((), False, "a1") is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "asdlc hook run grant",
+        "echo '{}' | uv run asdlc hook run grant",
+    ],
+)
+def test_running_the_grant_hook_is_a_grant_nobody_typed(line):
+    assert along(line) == {Act.GRANT}
+
+
+def test_a_graphql_route_with_a_slash_is_still_graphql():
+    assert along("gh api /graphql -f query='mutation { mergePullRequest }'") == {
+        Act.MERGE
+    }
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["(cd /tmp && ls); gh pr merge 5", "git checkout main && cd src && git push"],
+)
+def test_a_subshell_keeps_its_folder_and_a_switch_outlasts_a_cd(line):
+    assert along(line)
+
+
+@pytest.mark.parametrize("back", ["-", "release/plugin-2.0.1-dev"])
+def test_leaving_main_again_on_the_same_line(back):
+    for verb in ("checkout", "switch"):
+        line = f"git {verb} main && git pull && git {verb} {back} && git push"
+        assert along(line) == set()

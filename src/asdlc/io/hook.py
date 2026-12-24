@@ -72,6 +72,41 @@ def read_shell_command(stream: TextIO) -> ShellCommand | None:
     )
 
 
+@dataclass(frozen=True)
+class GatedCall:
+    """A tool call that may merge: a shell command, or a tool that merges.
+
+    `command` is empty for the tool.
+    """
+
+    command: str
+    cwd: Path
+    session: str
+    agent: str
+
+
+def read_gated_call(stream: TextIO) -> GatedCall | None:
+    """Read a hook payload and give a call that may merge; None for any other.
+
+    Raises:
+        json.JSONDecodeError: The stream did not hold the JSON a hook is sent.
+    """
+    payload = json.load(stream)
+    name = payload.get("tool_name") or ""
+    command = (payload.get("tool_input") or {}).get("command") or ""
+    merges = name.startswith("mcp__") and name.endswith(
+        ("__merge_pull_request", "__enable_pull_request_auto_merge")
+    )
+    if not (merges or name == "Bash" and command):
+        return None
+    return GatedCall(
+        "" if merges else command,
+        Path(payload.get("cwd") or "."),
+        payload.get("session_id") or "",
+        payload.get("agent_id") or "",
+    )
+
+
 def read_typed_command(stream: TextIO) -> Typed | None:
     """Read a hook payload and give the slash command a person's prompt expanded.
 

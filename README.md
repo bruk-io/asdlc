@@ -124,13 +124,21 @@ Two rules about commits hold a pull request back: the intent's `plan.md` changes
 
 One checkout holds one task at a time. To build tasks side by side, give each a session of its own in a worktree of its own, started with `claude --worktree <name>`, and run `asdlc task start` there.
 
+## Who may merge
+
+In a repository with `intent/` on its `main`, Claude cannot merge a pull request or push to `main` until a person allows it. To allow it, type `/asdlc:allow-merge` in the session. The grant lasts until the session ends, and covers the session's main agent only: never a subagent, and never another session. Claude cannot type it: the command is one the model cannot run.
+
+What is refused without it: `gh pr merge`, a `gh api` call to a merge route or a GraphQL merge, a GitHub MCP tool that merges, a `git push` that would move `main`, and a command that would record a grant itself. When the hook cannot run, a command that mentions a merge or a push is refused too.
+
+This stops accidents, and is no sandbox. It judges the command it is shown, so a script, an alias or `bash -c` gets past it, and it knows nothing of what happens outside Claude Code. Require a pull request on `main` in the repository's settings to cover the rest. It needs Claude Code 2.1.295 or later: an older one lets a command through when the hook fails.
+
 ## Install
 
 ```
 /plugin install asdlc --marketplace bruk-io/asdlc
 ```
 
-When a session starts, the plugin installs the `asdlc` command with uv and puts it first on the session's `PATH`. uv fetches Python 3.15, click and the command itself from this repository the first time, and again when the plugin's version changes. Two more Claude Code hooks call that command: lint after Claude writes a document, and the guard before Claude runs `git push`. If the install fails, the session says why, and so does each hook when it cannot run.
+When a session starts, the plugin installs the `asdlc` command with uv and puts it first on the session's `PATH`. uv fetches Python 3.15, click and the command itself from this repository the first time, and again when the plugin's version changes. More Claude Code hooks call that command: lint after Claude writes a document, the guard before Claude runs `git push`, and the ones under [Who may merge](#who-may-merge). If the install fails, the session says why, and so does each hook when it cannot run.
 
 The Claude Code hooks cover agents. To cover pushes you make by hand as well, install the command for your own terminal and add the git hook:
 
@@ -160,6 +168,7 @@ The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` read
 | After Claude writes a document | Lint, as a Claude Code hook | The model fixes it in the same turn |
 | Ending work on a task (`asdlc task stop`) | The guard, then the checks in `.asdlc/checks` on `main` | A pull request is marked ready only when they passed and no commit breaks a rule. `plan` means only a task's plan is there, to be read |
 | Before Claude runs `git push` | The guard, as a Claude Code hook | Sees every committed change however it was written, and tells Claude which files and why |
+| Before Claude runs a command that merges or moves `main` | The merge gate, as a Claude Code hook | Only a person's typed command lets it through |
 | Before a push by hand | The guard, as a git `pre-push` hook, if you install it | Covers people |
 | On the pull request | Lint and the guard | The one that cannot be skipped. Not set up yet |
 

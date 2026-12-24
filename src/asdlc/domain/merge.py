@@ -6,7 +6,9 @@ it: the hooks built on it stop accidents, and are no sandbox.
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
+from typing import NamedTuple
 
 from asdlc.domain.shell import Part
 
@@ -19,13 +21,14 @@ class Act(StrEnum):
 
     MERGE = "merges a pull request or a branch"
     PUSH = "would move main"
-    GRANT = "starts a session with the grant command typed for it"
+    GRANT = "records a grant no person typed"
 
 
 _ROUTE = re.compile(r"repos/.+/(pulls/[^/]+/merge|merges|git/refs/heads/main)$")
 _MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge", "mergeBranch")
 # Options of `git push` that take the word after them.
 _PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
+_FILE = re.compile(r"\.[A-Za-z]*$")
 _GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")
 
 
@@ -56,7 +59,7 @@ def _gh_merges(words: Sequence[str]) -> bool:
         return after[:1] == ["merge"] and not harmless & set(after)
     if rest[:1] != ["api"]:
         return False
-    if "graphql" in rest:
+    if any(word.strip("/") == "graphql" for word in rest):
         return any(name in word for word in rest for name in _MUTATIONS)
     routes = (word.partition("?")[0].strip("/") for word in rest[1:])
     return any(map(_ROUTE.search, routes)) and _method(rest) != "GET"
@@ -94,6 +97,15 @@ def _push_moves(args: Sequence[str], branch: str, destination: str) -> bool:
     return (destination or branch) == MAIN
 
 
+def _runs_grant_hook(words: Sequence[str]) -> bool:
+    """Say whether a command runs the hook that records a grant."""
+    names = [word.rpartition("/")[2] for word in words]
+    return any(
+        names[at : at + 4] == ["asdlc", "hook", "run", "grant"]
+        for at in range(len(names))
+    )
+
+
 def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
     """Say what one command does that needs a grant; None when it does nothing such.
 
@@ -108,11 +120,44 @@ def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
         return Act.MERGE
     if program == "claude" and any(GRANT_COMMAND in word for word in args):
         return Act.GRANT
+    if _runs_grant_hook(words):
+        return Act.GRANT
     if program != "git":
         return None
     rest = _after_options(args, _GIT_VALUES)
     if rest[:1] == ["push"] and _push_moves(rest[1:], branch, destination):
         return Act.PUSH
+    return None
+
+
+class Why(StrEnum):
+    """Why a command is refused."""
+
+    NO_GRANT = "no grant"
+    SUBAGENT = "a subagent"
+    TYPED_ONLY = "typed only"
+
+
+@dataclass(frozen=True)
+class Refusal:
+    act: Act
+    why: Why
+
+
+def refusal(done: Sequence[Act], granted: bool, agent: str) -> Refusal | None:
+    """Say why a call that does these things is refused; None when it is not.
+
+    `granted` says whether a person typed the grant command in this session, and
+    `agent` is a subagent's id, empty for the main agent. Nothing grants the
+    recording of a grant: only the person's typing does that.
+    """
+    for one in done:
+        if one is Act.GRANT:
+            return Refusal(one, Why.TYPED_ONLY)
+        if agent:
+            return Refusal(one, Why.SUBAGENT)
+        if not granted:
+            return Refusal(one, Why.NO_GRANT)
     return None
 
 
@@ -127,28 +172,36 @@ def _switched(words: Sequence[str]) -> str:
     for at, word in enumerate(args[:-1]):
         if word in ("-c", "-C", "-b", "-B", "--create", "--orphan"):
             return args[at + 1]
-    named = [word for word in args if not word.startswith("-")]
+    named = [word for word in args if word == "-" or not word.startswith("-")]
     if len(named) != 1:
         return ""
-    # `checkout` takes files too, and a file's name usually has a dot.
-    return "" if verb == ["checkout"] and "." in named[0] else named[0]
+    # `checkout` takes files too, and a file's name usually ends in an extension.
+    return "" if verb == ["checkout"] and _FILE.search(named[0]) else named[0]
 
 
-def acts(
-    found: Sequence[Part], where: Mapping[str, tuple[str, str]]
-) -> tuple[Act, ...]:
+class Checkout(NamedTuple):
+    """The repository a command runs in, and where that checkout stands."""
+
+    root: str
+    branch: str
+    destination: str  # where a push with no refspec goes; empty when unknown
+
+
+def acts(found: Sequence[Part], where: Mapping[str, Checkout]) -> tuple[Act, ...]:
     """Say what a line's commands do that needs a grant, in order.
 
-    `where` gives, for each folder a command runs in, the branch checked out
-    there and where a push with no refspec goes. A branch switched to along the
-    line is followed, as `cd` is.
+    `where` gives the checkout of each folder a command runs in. A branch
+    switched to along the line is followed, in every folder of its repository.
     """
-    now = dict(where)
+    now = {at.root: (at.branch, at.destination) for at in where.values()}
+    before: dict[str, str] = {}
     done = []
     for part in found:
-        branch, destination = now.get(part.folder, ("", ""))
+        root = where[part.folder].root if part.folder in where else ""
+        branch, destination = now.get(root, ("", ""))
         if one := act(part.words, branch, destination):
             done.append(one)
         if to := _switched(list(part.words)):
-            now[part.folder] = (to, "")
+            to = before.get(root, "") if to == "-" else to
+            before[root], now[root] = branch, (to, "")
     return tuple(done)
