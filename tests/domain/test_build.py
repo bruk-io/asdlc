@@ -16,6 +16,7 @@ from asdlc.domain.build import (
     claimed,
     clipped,
     dropped,
+    faults,
     fitted,
     has_start,
     held,
@@ -23,7 +24,9 @@ from asdlc.domain.build import (
     lost_claim,
     moved,
     must_mark,
+    named,
     outcome,
+    plan_only,
     refusal,
     resume,
     stand_ins,
@@ -827,3 +830,49 @@ def test_a_comment_too_long_in_any_way_keeps_its_start_and_its_end():
 
     assert (len(cut) <= 60_000, cut[0], cut[-1]) == (True, "a", "z")
     assert "the middle of this comment is cut" in cut
+
+
+OWN_PLAN = Commit("c3", "plan the panel", ("intent/claims/tasks/02-panel/plan.md",))
+CODE = Commit("d4", "the panel", ("ui/panel.py",))
+INTENT_PLAN = Commit("e5", "replan", ("intent/claims/plan.md",))
+WITH_CODE = Commit("f6", "depart", ("intent/claims/plan.md", "ui/panel.py"))
+BEGUN = Commit("a1", "Start task claims/02-panel", ())
+
+
+def at_fault(size: str, *commits: Commit) -> list[Commit]:
+    return [one.commit for one in faults(size, commits, "claims", "02-panel")]
+
+
+@pytest.mark.parametrize(
+    ("size", "commits", "expected"),
+    [
+        ("2", (BEGUN, CODE), []),
+        ("2", (BEGUN, WITH_CODE), []),
+        ("2", (BEGUN, CODE, INTENT_PLAN), [INTENT_PLAN]),
+        ("8", (BEGUN, OWN_PLAN, CODE), []),
+        ("8", (BEGUN, CODE, OWN_PLAN), [CODE]),
+        ("8", (BEGUN,), []),
+    ],
+)
+def test_the_commits_that_break_a_rule(size, commits, expected):
+    assert at_fault(size, *commits) == expected
+
+
+@pytest.mark.parametrize(
+    ("size", "commits", "expected"),
+    [
+        ("8", (BEGUN, OWN_PLAN), True),
+        ("8", (BEGUN, OWN_PLAN, OWN_PLAN), True),
+        ("8", (BEGUN, OWN_PLAN, CODE), False),
+        ("8", (BEGUN,), False),
+        ("2", (BEGUN, OWN_PLAN), False),
+    ],
+)
+def test_a_branch_that_holds_only_the_tasks_plan(size, commits, expected):
+    assert plan_only(size, commits, "claims", "02-panel") is expected
+
+
+def test_a_commit_at_fault_is_named_with_its_rule():
+    [fault] = faults("2", (INTENT_PLAN,), "claims", "02-panel")
+
+    assert named(fault).startswith("commit e5 'replan' changes the intent's plan.md")

@@ -42,13 +42,14 @@ def comment(
     left: Sequence[str],
     marked: Sequence[tuple[str, Sequence[str]]] = (),
     message: str = "",
+    faults: Sequence[str] = (),
 ) -> str:
     """Word the comment `task stop` adds: what the checks did, and on which commit.
 
     Each result is `(command line, exit status, what it printed)`. `left` are the
     files the checks left changed or untracked. `marked` holds each file the
     guard marked, with the messages of the commits that changed it, and `message`
-    is what `--message` gave.
+    is what `--message` gave. `faults` names each commit that breaks a rule.
     """
     parts = [f"`asdlc task stop` ran the checks on {commit}."]
     for line, status, printed in results:
@@ -59,6 +60,20 @@ def comment(
     for path, messages in marked:
         parts.append(f"This branch changes `{path}`, which is accepted work:")
         parts += [_fenced(each) for each in messages]
+    if faults:
+        broken = "\n".join(faults)
+        parts += ["This stays a draft, because of these commits:", _fenced(broken)]
+    if message:
+        parts.append(message)
+    return "\n\n".join(parts) + "\n"
+
+
+def plan_comment(commit: str, message: str = "") -> str:
+    """Word the comment for a branch that holds only a task's plan."""
+    parts = [
+        f"`asdlc task stop` ran no check. At {commit} this branch holds only the "
+        "task's plan, which is there to be read before any code is written."
+    ]
     if message:
         parts.append(message)
     return "\n\n".join(parts) + "\n"

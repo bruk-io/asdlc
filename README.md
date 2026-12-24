@@ -120,6 +120,8 @@ The checks are the command lines in `.asdlc/checks` on the remote's `main`, one 
 
 `asdlc task stop <slug>/<task>` ends a piece of work on a started task, run in the checkout that is on its branch with nothing uncommitted. It merges the remote's branch for the task and then the remote's `main`, refuses a file the guard denies, runs every line of the checks, pushes, and adds what they printed to the pull request as a comment. The pull request is marked ready when every check passed and the checks changed no file, and is a draft otherwise. It prints the link and `ready` or `draft`, and exits 1 for a draft. In the output, the checkout, the main checkout and the home folder are written `<checkout>`, `<repository>` and `~`, and an output too long for the comment is cut from the top. `--message` adds text of your own.
 
+Two rules about commits hold a pull request back: the intent's `plan.md` changes only in a commit that has code too, and a task of size 8 starts with a commit of its own `plan.md` alone. A commit that breaks one is refused while it is not pushed, and leaves a draft once it is. While such a task's branch holds only its plan, `task stop` runs no check and prints `plan`, for a person to read the plan.
+
 One checkout holds one task at a time. To build tasks side by side, give each a session of its own in a worktree of its own, started with `claude --worktree <name>`, and run `asdlc task start` there.
 
 ## Install
@@ -156,7 +158,7 @@ The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` read
 |---|---|---|
 | Starting a branch (`asdlc branch new`) | The prerequisite check | Stops work before it begins on a document that is not merged |
 | After Claude writes a document | Lint, as a Claude Code hook | The model fixes it in the same turn |
-| Ending work on a task (`asdlc task stop`) | The guard, then the checks in `.asdlc/checks` on `main` | A pull request is marked ready only when they passed |
+| Ending work on a task (`asdlc task stop`) | The guard, then the checks in `.asdlc/checks` on `main` | A pull request is marked ready only when they passed and no commit breaks a rule. `plan` means only a task's plan is there, to be read |
 | Before Claude runs `git push` | The guard, as a Claude Code hook | Sees every committed change however it was written, and tells Claude which files and why |
 | Before a push by hand | The guard, as a git `pre-push` hook, if you install it | Covers people |
 | On the pull request | Lint and the guard | The one that cannot be skipped. Not set up yet |
