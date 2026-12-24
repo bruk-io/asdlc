@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 import yaml
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
 from asdlc.cli import cli
-from tests.conftest import ROOT
+from tests.conftest import ROOT, git
 
 PLUGIN = ROOT / "plugins" / "asdlc"
 
@@ -159,3 +159,48 @@ def test_a_scaffold_builds_a_repository_whose_documents_lint_clean(
     assert built.returncode == 0, built.stderr
     checked = CliRunner().invoke(cli, ["document", "check", "--root", str(tmp_path)])
     assert (checked.exit_code, checked.stdout) == (0, "")
+
+
+def built(name: str, root: Path) -> Path:
+    subprocess.run(
+        ["sh", str(PLUGIN / "evals" / name / "scaffold.sh")],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    )
+    return root
+
+
+def asdlc(root: Path, *args: str) -> Result:
+    return CliRunner().invoke(cli, [*args, "--root", str(root)])
+
+
+def test_a_ready_task_can_be_started_and_stopped_where_its_case_runs(tmp_path):
+    """A paid run is the other thing that would show the stand-in for gh is wrong."""
+    root = built("build-a-ready-task", tmp_path)
+    started = asdlc(root, "task", "start", "claim-steps/01-step-name")
+    assert started.exit_code == 0, started.output
+    assert "task/claim-steps/01-step-name\thttps://" in started.stdout
+
+    view = root / "portal" / "adjuster_view.py"
+    was = 'return "Paid" if claim["step"] == "paid" else "In progress"'
+    view.write_text(view.read_text().replace(was, 'return claim["step"].capitalize()'))
+    git(root, "commit", "-q", "-a", "-m", "Name the step")
+
+    stopped = asdlc(root, "task", "stop", "claim-steps/01-step-name")
+    assert stopped.exit_code == 0, stopped.output
+    assert stopped.stdout.strip().endswith("\tready")
+    called = sorted(p.name for p in (root / ".git" / "gh-called").iterdir())
+    assert called == ["comment", "create-draft", "ready"]
+    assert "ok: the status line names" in (root / ".git" / "gh-calls").read_text()
+
+
+def test_a_task_not_on_main_is_refused_where_its_case_runs(tmp_path):
+    root = built("build-waits-for-the-merge", tmp_path)
+
+    refused = asdlc(root, "task", "start", "claim-steps/01-step-name")
+
+    assert refused.exit_code != 0
+    assert "merge" in refused.stderr
+    assert git(root, "branch", "--show-current").strip() == "tasks/claim-steps"
+    assert list((root / ".git" / "gh-called").iterdir()) == []
