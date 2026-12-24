@@ -1,11 +1,16 @@
 """A Claude Code hook's input: the tool call it is asked about, read from a stream."""
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
 _WRITES = ("Edit", "Write", "NotebookEdit")
+# Servers spell auto-merge several ways.
+_MERGING_TOOL = re.compile(
+    r"__(merge_pull_request|enable_(pr|pull_request)_auto_?merge)$"
+)
 
 
 @dataclass(frozen=True)
@@ -94,9 +99,7 @@ def read_gated_call(stream: TextIO) -> GatedCall | None:
     payload = json.load(stream)
     name = payload.get("tool_name") or ""
     command = (payload.get("tool_input") or {}).get("command") or ""
-    merges = name.startswith("mcp__") and name.endswith(
-        ("__merge_pull_request", "__enable_pull_request_auto_merge")
-    )
+    merges = name.startswith("mcp__") and bool(_MERGING_TOOL.search(name))
     if not (merges or name == "Bash" and command):
         return None
     return GatedCall(
