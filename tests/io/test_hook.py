@@ -123,8 +123,9 @@ def test_a_typed_plugin_command_is_read_by_its_full_name():
     A headless run whose prompt is the command counts as typed, so an agent with
     a shell can start one. A scheduled task's prompt holding the command fired
     `UserPromptSubmit` and no expansion, though the model could then load the
-    command's text through the Skill tool. A prompt that only mentioned the
-    command fired no expansion.
+    command's text through the Skill tool. A typed `/loop` expanded as `loop`,
+    and each of its iterations fired `UserPromptSubmit` and no expansion. A
+    prompt that only mentioned the command fired no expansion.
     """
     assert read_typed_command(expansion()) == Typed("probe:allow", "s1")
 
@@ -135,7 +136,8 @@ def test_a_submitted_prompt_is_not_a_typed_command():
     `/clear` ended the session, so a new `session_id` followed it, and
     compaction did not. After `/clear` a variable that a `startup|resume|fork`
     `SessionStart` hook had written to `CLAUDE_ENV_FILE` was gone, and a
-    `clear|compact` hook writing it again brought it back.
+    `clear|compact` hook writing it again brought it back. After compaction with
+    no such hook the variable was still there.
     """
     submitted = sent(
         hook_event_name="UserPromptSubmit", session_id="s1", prompt="/probe:allow"

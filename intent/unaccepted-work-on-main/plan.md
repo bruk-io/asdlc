@@ -74,7 +74,7 @@ On 2026-12-24, on Claude Code 2.1.358. The records are in `tests/io/test_hook.py
 
 - Step 3: a scheduled prompt fires no expansion, but the model can then load the command's text. The skill's text claims no grant.
 - Step 4: `claude -p` with the command as its prompt counts as typed, so the merge gate refuses a command line that runs `claude` with the grant command in it.
-- Step 6: `PATH` is lost after `/clear` under the new matcher. A second `SessionStart` entry for `clear|compact` copies the installed command for the new session, installing nothing, and puts it on `PATH`.
+- Step 6: `PATH` is lost after `/clear` under the new matcher. It survives compaction. A second `SessionStart` entry for `clear` copies the installed command for the new session, installing nothing, and puts it on `PATH`.
 
 ## Risks
 
