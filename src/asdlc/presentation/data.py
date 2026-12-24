@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.guard import Ruling
+from asdlc.domain.measures import Measure
 from asdlc.domain.requirements import Requirement
 from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
@@ -61,4 +62,19 @@ def intent(found: Intent) -> dict[str, object]:
         "parent": found.parent or None,
         "stage": found.stage,
         "tasks": [{"id": t.id, "state": t.state} for t in found.tasks],
+    }
+
+
+def measure(found: Measure) -> dict[str, object]:
+    i = found.indicator
+    return {
+        "name": i.name,
+        "stage": i.stage,
+        "kind": i.kind,
+        "title": i.title,
+        "value": found.value,
+        "unit": found.unit,
+        "count": len(found.basis),
+        "note": found.note,
+        "stand_in": i.stand_in,
     }

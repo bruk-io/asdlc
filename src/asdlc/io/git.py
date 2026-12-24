@@ -437,6 +437,27 @@ def commits(root: Path, span: str) -> tuple[tuple[str, str, tuple[str, ...]], ..
     return tuple(found)
 
 
+def history(root: Path, ref: str) -> tuple[tuple[str, int, str, tuple[str, ...]], ...]:
+    """Give every commit a ref holds that is not a merge, oldest first.
+
+    Each is `(id, when it was written in seconds, subject, the files it changed)`.
+    A commit always comes after the commits it was made on top of.
+    """
+    listed = _git(
+        root,
+        *("-c", "core.quotePath=false", "log", "--reverse", "--topo-order"),
+        *("--no-merges", "--no-renames", "--name-only"),
+        *("--format=%x1e%H%x1f%at%x1f%s", ref),
+    )
+    found = []
+    for record in (listed or "").split("\x1e")[1:]:
+        head, _, rest = record.partition("\n")
+        id, when, subject = head.split("\x1f", 2)
+        files = tuple(line for line in rest.split("\n") if line)
+        found.append((id, int(when), subject, files))
+    return tuple(found)
+
+
 def merge(root: Path, ref: str) -> bool:
     """Merge a ref into the checkout's branch; False when it did not merge cleanly.
 

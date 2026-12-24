@@ -534,3 +534,13 @@ def test_where_a_bare_push_goes_is_the_upstream_git_would_push_to(remote):
     run_git(remote, "config", "push.default", "upstream")
     run_git(remote, "branch", "-q", "--set-upstream-to=origin/main")
     assert git.push_destination(remote) == "main"
+
+
+def test_history_gives_each_commit_with_its_time_and_files_oldest_first(repository):
+    commit_files(repository, {"a b.md": "x"}, "add it")
+
+    first, last = git.history(repository, "main")
+
+    assert (first[2], first[3]) == ("intent", ("intent/claims/intent.md",))
+    assert last[3] == ("a b.md",)
+    assert 0 < first[1] <= last[1]

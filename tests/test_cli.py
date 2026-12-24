@@ -611,3 +611,16 @@ def test_nothing_is_refused_where_main_has_no_intent(tmp_path, monkeypatch):
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "first")
 
     assert _merge_hook(_bash("gh pr merge 5 && git push origin main", tmp_path)) == ""
+
+
+def test_measure_list_gives_a_line_for_every_indicator(repository):
+    done = run("measure", "list", "--root", repository)
+
+    lines = done.stdout.splitlines()
+    assert (done.exit_code, len(lines)) == (0, 32)
+    assert all(line.count("\t") == 6 for line in lines)
+    assert any(line.startswith("dora\tdeploy\tlagging\t-\t0\t") for line in lines)
+
+
+def test_measure_list_outside_a_repository_is_status_4(tmp_path):
+    assert run("measure", "list", "--root", tmp_path).exit_code == 4

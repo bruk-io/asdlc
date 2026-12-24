@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.guard import Ruling
+from asdlc.domain.measures import Measure, Unit
 from asdlc.domain.requirements import Requirement, Standing
 from asdlc.domain.tasks import Intent, Task
 
@@ -92,3 +93,35 @@ def error(message: str) -> str:
 
 def warning(message: str) -> str:
     return f"Warning: {message}"
+
+
+def amount(value: float | None, unit: Unit) -> str:
+    """Word a measure's value: a duration in the largest unit that fits it."""
+    if value is None:
+        return "-"
+    if unit is Unit.SHARE:
+        return f"{value:.0%}"
+    if unit is Unit.CHANGES:
+        return f"{value:g}"
+    for size, name in ((86400, "d"), (3600, "h"), (60, "m")):
+        if value >= size:
+            return f"{value / size:.1f}{name}"
+    return f"{value:.0f}s"
+
+
+def measure_line(measure: Measure) -> str:
+    i = measure.indicator
+    said = [measure.note]
+    if i.stand_in:
+        said.append(f"stand-in: {i.stand_in}")
+    return "\t".join(
+        (
+            i.name,
+            i.stage,
+            i.kind,
+            amount(measure.value, measure.unit),
+            str(len(measure.basis)),
+            "; ".join(filter(None, said)),
+            i.title,
+        )
+    )

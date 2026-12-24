@@ -23,6 +23,7 @@ from asdlc.domain import build, scaffold
 from asdlc.domain.documents import Document, Finding, Kind, Mark, step_delivers
 from asdlc.domain.guard import Verdict, guard, waiting
 from asdlc.domain.lint import library
+from asdlc.domain.measures import Commit, measures
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
 from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
 from asdlc.domain.shell import parts, push_folder
@@ -493,6 +494,36 @@ def cli() -> None:
 def show_version() -> None:
     """Print the version."""
     click.echo(package_version("asdlc"))
+
+
+@cli.group(context_settings=_SETTINGS)
+def measure() -> None:
+    """One of the course's indicators of whether the work goes well."""
+
+
+@measure.command("list", context_settings=_SETTINGS)
+@universal
+def measure_list(options: Options) -> None:
+    """List the indicators: name, stage, kind, value, count, note, title.
+
+    Values are worked out from the commits on main as last fetched. The count is
+    how many changes a value is from.
+    """
+    root = git.repository(options.root)
+    ref = git.base(root) if root else None
+    if root is None or ref is None:
+        raise _fail("no repository with a main to measure", NO_REPOSITORY)
+    found = measures([Commit(*row) for row in git.history(root, ref)])
+    _emit(
+        output.listing(
+            found,
+            line=text.measure_line,
+            identifier=lambda m: m.indicator.name,
+            document=data.measure,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 @cli.group(context_settings=_SETTINGS)
