@@ -4,7 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from asdlc.io.hook import FileWrite, ShellCommand, read_file_write, read_shell_command
+from asdlc.io.hook import (
+    FileWrite,
+    ShellCommand,
+    Typed,
+    read_file_write,
+    read_shell_command,
+    read_typed_command,
+)
 
 
 def stream(**payload: object) -> io.StringIO:
@@ -58,3 +65,80 @@ def test_a_shell_call_gives_its_command_and_folder():
 )
 def test_any_other_call_is_not_a_shell_command(payload):
     assert read_shell_command(stream(**payload)) is None
+
+
+# The inputs below are shaped as Claude Code 2.1.358 sent them on 2026-12-24, to a
+# throwaway plugin whose hooks logged them. Fields nothing reads are left out.
+
+
+def sent(**payload: object) -> io.StringIO:
+    return io.StringIO(json.dumps(payload))
+
+
+def call(**more: object) -> io.StringIO:
+    return sent(
+        hook_event_name="PreToolUse",
+        session_id="s1",
+        cwd="/work",
+        tool_name="Bash",
+        tool_input={"command": "echo main"},
+        **more,
+    )
+
+
+def test_the_main_agents_call_has_its_session_and_no_agent():
+    """A main agent's `PreToolUse` carried no `agent_id`."""
+    assert read_shell_command(call()) == ShellCommand(
+        "echo main", Path("/work"), "s1", ""
+    )
+
+
+@pytest.mark.parametrize("kind", ["general-purpose", "workflow-subagent"])
+def test_a_subagents_call_names_its_agent_and_shares_the_session(kind):
+    """A subagent's and a Workflow agent's calls both fired `PreToolUse`.
+
+    Each carried `agent_id` and `agent_type`, and the main session's
+    `session_id`.
+    """
+    read = read_shell_command(call(agent_id="a9f8", agent_type=kind))
+
+    assert (read.session, read.agent) == ("s1", "a9f8")
+
+
+def expansion(**more: object) -> io.StringIO:
+    return sent(
+        hook_event_name="UserPromptExpansion",
+        session_id="s1",
+        expansion_type="slash_command",
+        command_name="probe:allow",
+        command_source="plugin",
+        prompt="/probe:allow",
+        **more,
+    )
+
+
+def test_a_typed_plugin_command_is_read_by_its_full_name():
+    """Typing a plugin command fired `UserPromptExpansion`, and so did `claude -p`.
+
+    A headless run whose prompt is the command counts as typed, so an agent with
+    a shell can start one. A scheduled task's prompt holding the command fired
+    `UserPromptSubmit` and no expansion, though the model could then load the
+    command's text through the Skill tool. A prompt that only mentioned the
+    command fired no expansion.
+    """
+    assert read_typed_command(expansion()) == Typed("probe:allow", "s1")
+
+
+def test_a_submitted_prompt_is_not_a_typed_command():
+    """`UserPromptSubmit` also fired for a subagent's report and a task notice.
+
+    `/clear` ended the session, so a new `session_id` followed it, and
+    compaction did not. After `/clear` a variable that a `startup|resume|fork`
+    `SessionStart` hook had written to `CLAUDE_ENV_FILE` was gone, and a
+    `clear|compact` hook writing it again brought it back.
+    """
+    submitted = sent(
+        hook_event_name="UserPromptSubmit", session_id="s1", prompt="/probe:allow"
+    )
+
+    assert read_typed_command(submitted) is None

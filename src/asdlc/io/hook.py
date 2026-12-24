@@ -34,10 +34,24 @@ def read_file_write(stream: TextIO) -> FileWrite | None:
 
 @dataclass(frozen=True)
 class ShellCommand:
-    """A tool call that runs a shell command, and the folder it runs in."""
+    """A tool call that runs a shell command, and the folder it runs in.
+
+    `session` is shared by a session's main agent and its subagents. `agent` is
+    a subagent's id, and empty for the main agent.
+    """
 
     text: str
     cwd: Path
+    session: str = ""
+    agent: str = ""
+
+
+@dataclass(frozen=True)
+class Typed:
+    """A slash command a prompt expanded, and the session it was in."""
+
+    command: str
+    session: str
 
 
 def read_shell_command(stream: TextIO) -> ShellCommand | None:
@@ -50,4 +64,25 @@ def read_shell_command(stream: TextIO) -> ShellCommand | None:
     command = (payload.get("tool_input") or {}).get("command")
     if payload.get("tool_name") != "Bash" or not command:
         return None
-    return ShellCommand(command, Path(payload.get("cwd") or "."))
+    return ShellCommand(
+        command,
+        Path(payload.get("cwd") or "."),
+        payload.get("session_id") or "",
+        payload.get("agent_id") or "",
+    )
+
+
+def read_typed_command(stream: TextIO) -> Typed | None:
+    """Read a hook payload and give the slash command a person's prompt expanded.
+
+    None for any other event. Only `UserPromptExpansion` is read:
+    `UserPromptSubmit` fires for prompts no person typed.
+
+    Raises:
+        json.JSONDecodeError: The stream did not hold the JSON a hook is sent.
+    """
+    payload = json.load(stream)
+    command = payload.get("command_name")
+    if payload.get("hook_event_name") != "UserPromptExpansion" or not command:
+        return None
+    return Typed(command, payload.get("session_id") or "")
