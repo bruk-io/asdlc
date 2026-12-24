@@ -9,6 +9,14 @@ _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _GIT_OPTIONS_WITH_A_VALUE = ("-c", "--git-dir", "--work-tree", "--namespace")
 _HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 _BREAKS = frozenset("();&|\n")
+_REDIRECTS = frozenset("<>")
+# A command that runs another: its options that take a value, and how many
+# words of its own come before the one it runs.
+_WRAPPERS = {
+    "timeout": (("-s", "--signal", "-k", "--kill-after"), 1),
+    "xargs": (("-I", "-n", "-P", "-L", "-d"), 0),
+    "sudo": (("-u", "-g"), 0),
+}
 # Words that come before the command they run.
 _BEFORE = frozenset({"!", "{", "command", "do", "else", "env", "exec", "if"})
 _BEFORE_TOO = frozenset({"nohup", "then", "time", "until", "while"})
@@ -91,26 +99,65 @@ def _commands(command: str) -> list[list[str]]:
     except ValueError:  # a quote left open: split crudely rather than see nothing
         return [part.split() for part in _SEPARATORS.split(command)]
     found: list[list[str]] = [[]]
+    target = False
     for token in tokens:
-        if token and set(token) <= _BREAKS:
+        operator = bool(token) and set(token) <= _BREAKS | _REDIRECTS
+        if operator and not set(token) & set("()") and set(token) & set("<>"):
+            # `2>&1` and `>file` are not words of the command.
+            if found[-1] and found[-1][-1].isdigit():
+                found[-1].pop()
+            target = True
+        elif operator:
             found.append([])
+            target = False
+        elif target:
+            target = False
         else:
             found[-1].append(token)
     return found
+
+
+def _substituted(word: str) -> list[str]:
+    """Give the command inside each `$(...)` of a word the shell kept whole."""
+    inside, at = [], word.find("$(")
+    while at >= 0:
+        depth, end = 1, at + 2
+        while end < len(word) and depth:
+            depth += {"(": 1, ")": -1}.get(word[end], 0)
+            end += 1
+        inside.append(word[at + 2 : end - 1 if not depth else end])
+        at = word.find("$(", end)
+    return inside
+
+
+def _unwrapped(words: list[str]) -> list[str]:
+    """Drop what comes before the program a command runs."""
+    while words:
+        if _ASSIGNMENT.match(words[0]) or words[0] in _BEFORE | _BEFORE_TOO:
+            words = words[1:]
+        elif words[0] in _WRAPPERS:
+            values, skip = _WRAPPERS[words[0]]
+            at = 1
+            while at < len(words) and words[at].startswith("-"):
+                at += 2 if words[at] in values else 1
+            words = words[at + skip :]
+        else:
+            break
+    return words
 
 
 def _joined(folder: str, more: str) -> str:
     return more if more.startswith(("/", "~")) or not folder else f"{folder}/{more}"
 
 
-def parts(command: str) -> tuple[Part, ...]:
+def parts(command: str, folder: str = "") -> tuple[Part, ...]:
     """Give each command in a line, with the folder it runs in."""
-    found, folder = [], ""
+    found: list[Part] = []
     for words in _commands(_as_read(command)):
-        while words and (
-            _ASSIGNMENT.match(words[0]) or words[0] in _BEFORE | _BEFORE_TOO
-        ):
-            words = words[1:]
+        for word in words:
+            for inner in _substituted(word):
+                found.extend(parts(inner, folder))
+        words = _unwrapped(words)
         if not words:
             continue
         if words[0] == "cd" and len(words) > 1:

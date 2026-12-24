@@ -3,6 +3,7 @@
 import pytest
 
 from asdlc.domain.merge import Act, act
+from asdlc.domain.merge import acts as line_acts
 from asdlc.domain.shell import parts
 
 
@@ -81,3 +82,72 @@ def test_what_needs_no_grant(line):
 
 def test_a_session_started_with_the_grant_command_is_its_own_act():
     assert acts("claude -p '/asdlc:allow-merge then merge 5'") == {Act.GRANT}
+
+
+def along(line: str, branch: str = "task/x") -> set[Act]:
+    found = parts(line)
+    return set(line_acts(found, {part.folder: (branch, "") for part in found}))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push 2>&1",
+        "git push origin 2>&1 | tail -5",
+        "git push >/dev/null",
+        "git push --force-with-lease 2>&1",
+        "git push origin $(git branch --show-current)",
+        'git push origin "$(git branch --show-current)"',
+    ],
+)
+def test_a_redirect_or_a_substitution_hides_no_push_from_main(line):
+    assert along(line, branch="main") == {Act.PUSH}
+    assert along(line) == set()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git switch main && git push",
+        "git checkout main && git merge task/x && git push",
+        "git checkout main && git merge task/x && git push origin HEAD",
+    ],
+)
+def test_a_branch_switched_to_is_followed(line):
+    assert along(line) == {Act.PUSH}
+
+
+def test_leaving_main_and_checking_out_a_file_are_followed_too():
+    assert along("git switch -c task/y && git push", branch="main") == set()
+    assert along("git checkout task/y && git push", branch="main") == set()
+    assert along("git checkout README.md && git push", branch="main") == {Act.PUSH}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'gh api -X PUT "repos/$REPO/pulls/$N/merge"',
+        'out="$(gh pr merge 5 2>&1)"',
+        "echo 5 | xargs gh pr merge",
+        "diff <(gh pr merge 5) x",
+    ],
+)
+def test_a_merge_inside_something_else(line):
+    assert along(line) == {Act.MERGE}
+
+
+def test_a_push_behind_a_timeout():
+    assert along("timeout 60 git push origin main") == {Act.PUSH}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "gh pr merge --help",
+        "gh pr merge 5 --disable-auto",
+        "git push --dry-run origin main",
+        "gh api repos/o/r/issues/1/comments -f body='mergePullRequest failed'",
+    ],
+)
+def test_what_only_looks_like_it(line):
+    assert along(line) == set()

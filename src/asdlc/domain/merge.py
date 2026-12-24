@@ -5,8 +5,10 @@ it: the hooks built on it stop accidents, and are no sandbox.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
+
+from asdlc.domain.shell import Part
 
 MAIN = "main"
 GRANT_COMMAND = "asdlc:allow-merge"
@@ -20,9 +22,7 @@ class Act(StrEnum):
     GRANT = "starts a session with the grant command typed for it"
 
 
-_ROUTE = re.compile(
-    r"repos/[^/]+/[^/]+/(pulls/[^/]+/merge|merges|git/refs/heads/main)$"
-)
+_ROUTE = re.compile(r"repos/.+/(pulls/[^/]+/merge|merges|git/refs/heads/main)$")
 _MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge", "mergeBranch")
 # Options of `git push` that take the word after them.
 _PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
@@ -51,11 +51,13 @@ def _method(words: Sequence[str]) -> str:
 def _gh_merges(words: Sequence[str]) -> bool:
     rest = _after_options(words, ("-R", "--repo"))
     if rest[:1] == ["pr"]:
-        return _after_options(rest[1:], ("-R", "--repo"))[:1] == ["merge"]
+        after = _after_options(rest[1:], ("-R", "--repo"))
+        harmless = {"--help", "-h", "--disable-auto"}
+        return after[:1] == ["merge"] and not harmless & set(after)
     if rest[:1] != ["api"]:
         return False
-    if any(name in word for word in rest for name in _MUTATIONS):
-        return True
+    if "graphql" in rest:
+        return any(name in word for word in rest for name in _MUTATIONS)
     routes = (word.partition("?")[0].strip("/") for word in rest[1:])
     return any(map(_ROUTE.search, routes)) and _method(rest) != "GET"
 
@@ -64,7 +66,8 @@ def _names_main(refspec: str, branch: str) -> bool:
     """Say whether a refspec's destination is `main`."""
     source, colon, target = refspec.removeprefix("+").partition(":")
     name = target if colon else source
-    name = branch if name in ("HEAD", "@") else name
+    # A variable or a substitution is taken for the branch it usually names.
+    name = branch if name in ("HEAD", "@") or "$" in name else name
     name = name.removeprefix("refs/").removeprefix("heads/")
     return name == MAIN or name == "*"
 
@@ -79,6 +82,8 @@ def _push_moves(args: Sequence[str], branch: str, destination: str) -> bool:
             flags.append(word)
         else:
             positional.append(word)
+    if "--dry-run" in flags or "-n" in flags:
+        return False
     if "--all" in flags or "--mirror" in flags or "--branches" in flags:
         return True
     refspecs = positional[1:]  # the first is the remote
@@ -109,3 +114,41 @@ def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
     if rest[:1] == ["push"] and _push_moves(rest[1:], branch, destination):
         return Act.PUSH
     return None
+
+
+def _switched(words: Sequence[str]) -> str:
+    """Give the branch a `git switch` or `checkout` leaves; empty when unknown."""
+    if words[:1] != ["git"]:
+        return ""
+    rest = _after_options(words[1:], _GIT_VALUES)
+    verb, args = rest[:1], rest[1:]
+    if verb not in (["switch"], ["checkout"]) or "--" in args:
+        return ""
+    for at, word in enumerate(args[:-1]):
+        if word in ("-c", "-C", "-b", "-B", "--create", "--orphan"):
+            return args[at + 1]
+    named = [word for word in args if not word.startswith("-")]
+    if len(named) != 1:
+        return ""
+    # `checkout` takes files too, and a file's name usually has a dot.
+    return "" if verb == ["checkout"] and "." in named[0] else named[0]
+
+
+def acts(
+    found: Sequence[Part], where: Mapping[str, tuple[str, str]]
+) -> tuple[Act, ...]:
+    """Say what a line's commands do that needs a grant, in order.
+
+    `where` gives, for each folder a command runs in, the branch checked out
+    there and where a push with no refspec goes. A branch switched to along the
+    line is followed, as `cd` is.
+    """
+    now = dict(where)
+    done = []
+    for part in found:
+        branch, destination = now.get(part.folder, ("", ""))
+        if one := act(part.words, branch, destination):
+            done.append(one)
+        if to := _switched(list(part.words)):
+            now[part.folder] = (to, "")
+    return tuple(done)
