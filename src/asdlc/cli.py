@@ -34,7 +34,7 @@ from asdlc.domain.tasks import (
     stated,
     tasks,
 )
-from asdlc.io import files, git, github
+from asdlc.io import checks, files, git, github
 from asdlc.io.hook import read_file_write, read_shell_command
 from asdlc.presentation import data, output, pull, text
 from asdlc.presentation import hook as hook_text
@@ -771,6 +771,133 @@ def task_start(options: Options, id: str, resume: bool) -> None:
             quiet=options.quiet,
         )
     )
+
+
+def _merge_in(options: Options, root: Path, branch: str, ref: str, name: str) -> None:
+    """Merge a ref the branch lacks. A merge that does not end cleanly is left.
+
+    A push under a lease can write over the remote, so a merge that git calls
+    clean has to have brought the ref in: `--no-commit` and `--squash` in git's
+    configuration both exit 0 without doing so.
+    """
+    if not git.lacks(root, "HEAD", ref):
+        return
+    merged = git.merge(root, ref)
+    if merged and not git.lacks(root, "HEAD", ref):
+        return
+    if merged or not git.merging(root):
+        raise _fail(f"git would not merge {name} into '{branch}'", FAILED)
+    left = git.conflicts(root)
+    _conflicts(options, left)
+    raise _fail(build.unmerged(branch, left, found=False, source=name), FAILED)
+
+
+def _guarded(options: Options, root: Path, branch: str) -> None:
+    """Refuse a branch that changes nothing, or a file the guard denies."""
+    changed = git.changed_since(root, git.REMOTE_MAIN)
+    if not changed:
+        raise _fail(f"'{branch}' changes no file, so there is nothing to stop", FAILED)
+    found = guard(branch, changed, git.documents_on(root, git.REMOTE_MAIN))
+    denied = tuple(ruling for ruling in found if ruling.verdict is Verdict.DENY)
+    if not denied:
+        return
+    for ruling in denied:
+        click.echo(text.ruling_line(ruling))
+    raise _fail(
+        f"the guard denies what '{branch}' changes, so it is not pushed", FAILED
+    )
+
+
+def _mark(root: Path, theirs: Pull, outcome: build.Outcome) -> None:
+    """Make the pull request ready or a draft, when it is not that already."""
+    draft = outcome is build.Outcome.DRAFT
+    # Read again: the checks can take minutes, and a person can change it.
+    listed = _pulls(root) or ()
+    now = next((one for one in listed if one.number == theirs.number), None)
+    if not build.must_mark(outcome, now):
+        if now is None:
+            raise _fail(
+                f"the pull request {theirs.link} could not be read again, so it "
+                "is not marked ready",
+                FAILED,
+            )
+        return
+    done_ = github.set_ready(root, theirs.number, ready=not draft)
+    if done_.ok:
+        return
+    if done_.err:
+        click.echo(done_.err, err=True)
+    what = "made a draft again" if draft else "marked ready"
+    raise _fail(
+        f"the pull request {theirs.link} could not be {what}. Do that on GitHub",
+        FAILED,
+    )
+
+
+@task.command("stop", context_settings=_SETTINGS)
+@click.argument("id")
+@universal
+def task_stop(options: Options, id: str) -> None:
+    """Run the checks on a started task, push it, and mark it ready or draft.
+
+    The target is <slug>/<task>, and the checkout has to be on its branch with
+    nothing uncommitted. The remote's branch and main are merged in first. The
+    checks are the lines of .asdlc/checks on the remote's main. What they printed
+    is added to the pull request as a comment. Prints the link and `ready` or
+    `draft`, and exits 1 for a draft.
+    """
+    _, name = _split(id)
+    if name is None:
+        raise click.UsageError("a task is named <slug>/<task>")
+    root = _top(options)
+    _fetched(options, must=True)
+    found = read_start(root, id)
+    documents, findings = library(found.texts)
+    _warn_of(findings)
+    decided = build.stop(id, found, documents)
+    if isinstance(decided, build.Refused):
+        _conflicts(options, decided.files)
+        raise _fail(decided.reason, _STOPS[decided.stop])
+    branch, theirs = decided.task.branch, decided.pull
+    # Read once, and merged by its id: a fetch from elsewhere in the clone can
+    # move the remote's branch, and the push below is leased on this commit.
+    expected = git.commit_at(root, f"refs/remotes/origin/{branch}")
+    _merge_in(options, root, branch, expected, f"the remote's '{branch}'")
+    _guarded(options, root, branch)
+    _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
+    commit = git.head(root)
+    results = tuple((line, *checks.run(line, root)) for line in decided.checks)
+    left = git.uncommitted(root)
+    changed = build.moved(commit, git.head(root))
+    if changed is not None:
+        raise _fail(changed, FAILED)
+    pushed = git.push(root, branch, commit, expected)
+    refused = build.untaken(pushed.out, branch, pushed.ok, pushed.err)
+    if refused is not None:
+        raise _fail(refused, FAILED)
+    outcome = build.outcome([status for _, status, _ in results], left)
+    added = github.comment(root, theirs.number, pull.comment(commit, results, left))
+    if not added.ok:
+        if added.err:
+            click.echo(added.err, err=True)
+        if outcome is build.Outcome.DRAFT:
+            _mark(root, theirs, outcome)
+        raise _fail(
+            f"the comment could not be added to {theirs.link}. The branch is pushed",
+            FAILED,
+        )
+    _mark(root, theirs, outcome)
+    _emit(
+        output.single(
+            text=f"{theirs.link}\t{outcome}",
+            identifier=theirs.link,
+            document={"pull_request": theirs.link, "outcome": str(outcome)},
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+    if outcome is build.Outcome.DRAFT:
+        raise click.exceptions.Exit(FAILED)
 
 
 @task.command("new", context_settings=_SETTINGS)

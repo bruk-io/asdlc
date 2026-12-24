@@ -2,8 +2,8 @@
 
 Nothing here touches git or GitHub. The facts are handed over as plain data,
 once, in a `Found`. The functions here decide from it, and whoever called them
-does what they answer. A start and a resume read the same facts, and each has
-one function that decides: `start` and `resume`.
+does what they answer. A start, a resume and a stop read the same facts, and each has
+one function that decides: `start`, `resume` and `stop`.
 """
 
 from collections.abc import Mapping, Sequence
@@ -81,6 +81,22 @@ class Start:
     task: Task
     reuse: bool  # switch to the branch a start that was cut short left
     started: bool  # that branch has its start commit already
+
+
+@dataclass(frozen=True)
+class Stoppable:
+    """What `task stop` goes on with, once nothing stands in its way."""
+
+    task: Task
+    pull: Pull  # the task's open pull request
+    checks: tuple[str, ...]  # the command lines to run, from the remote's main
+
+
+class Outcome(StrEnum):
+    """What `task stop` makes of a pull request."""
+
+    READY = "ready"
+    DRAFT = "draft"
 
 
 @dataclass(frozen=True)
@@ -182,16 +198,21 @@ def has_start(commits: Sequence[Commit], id: str) -> bool:
     return first is not None and first.subject == start_subject(id) and not first.files
 
 
-def unmerged(branch: str, files: Sequence[str], *, found: bool) -> str:
+def unmerged(
+    branch: str, files: Sequence[str], *, found: bool, source: str = ""
+) -> str:
     """Say what is to be done about a merge on a task's branch that is not committed.
 
     `files` are those still in conflict. `found` says the merge was in progress
-    when the command was run, and is not one the command has just made.
+    when the command was run, and is not one the command has just made. `source`
+    names what that one merged, and is the remote's branch for the task when not
+    given.
     """
     what = (
         f"a merge is in progress on '{branch}'"
         if found
-        else f"the remote's '{branch}' did not merge into the local branch cleanly"
+        else f"{source or f"the remote's '{branch}'"} did not merge into the "
+        "local branch cleanly"
     )
     if not files:
         return (
@@ -387,3 +408,108 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
         pull=next((pull for pull in found.pulls or () if pull.branch == branch), None),
         merge=found.behind and not replace,
     )
+
+
+def stop(id: str, found: Found, documents: Sequence[Document]) -> Stoppable | Refused:
+    """Decide whether `asdlc task stop` can go on with a task, or why it cannot.
+
+    `found` is what a start reads too, and `documents` are `found.texts`, parsed.
+    The task has to be on the remote's main, started, and the one the checkout is
+    on, with nothing uncommitted and checks to run.
+    """
+    if not found.remote:
+        return Refused("this repository has no remote named 'origin'")
+    if not found.main:
+        return Refused("the remote has no main branch", Stop.NO_MAIN)
+    known = stated(documents, found.branches, found.pulls or (), found.merges)
+    task = next((task for task in known if task.id == id), None)
+    if task is None:
+        return Refused(
+            f"no task '{id}' on the remote's main. List them: asdlc task list",
+            Stop.NO_TASK,
+        )
+    refused = f"cannot stop {id}: "
+    if found.pulls is None:
+        return Refused(
+            refused + "this repository's pull requests could not be listed. Is gh "
+            "installed and signed in, and is 'origin' on GitHub?"
+        )
+    branch = branch_of(id)
+    pull = next((pull for pull in found.pulls if pull.branch == branch), None)
+    if pull is None and task.state is State.DONE:
+        return Refused(refused + "it is done: its branch was merged")
+    if branch not in found.branches:
+        return Refused(refused + _not_started(id))
+    if pull is None:
+        return Refused(
+            f"{refused}it has no open pull request. "
+            f"`asdlc task start --resume {id}` opens one"
+        )
+    if found.on != branch:
+        where = f"on '{found.on}'" if found.on else "on no branch"
+        return Refused(f"{refused}this checkout is {where}, not on '{branch}'")
+    if found.merging:
+        reason = unmerged(branch, found.conflicts, found=True)
+        return Refused(reason, files=found.conflicts)
+    dirty = _dirty(found)
+    if dirty is not None:
+        return dirty
+    lines = check_lines(found.checks)
+    if not lines:
+        return Refused(
+            f"{refused}the remote's main has no checks: {CHECKS} holds no command "
+            "line there"
+        )
+    return Stoppable(task, pull, lines)
+
+
+def outcome(
+    statuses: Sequence[int], left: Sequence[str], faults: Sequence[str] = ()
+) -> Outcome:
+    """Say whether the pull request is ready for review or stays a draft.
+
+    It is ready when every check exited 0, the checks left no file changed or
+    untracked, and nothing is at fault.
+    """
+    failed = any(statuses) or left or faults
+    return Outcome.DRAFT if failed else Outcome.READY
+
+
+def untaken(porcelain: str, branch: str, taken: bool, said: str) -> str | None:
+    """Say why a push of a task's branch was not taken; None when it was.
+
+    `porcelain` is what `git push --porcelain` printed, `taken` whether git
+    exited 0, and `said` what it printed on stderr.
+    """
+    if taken and answer(porcelain, branch) not in ("", "!"):
+        return None
+    lines = porcelain.splitlines()
+    theirs = next((line for line in lines if line.startswith("!")), "")
+    moved = ("(stale info)", "(fetch first)", "(non-fast-forward)")
+    if any(why in theirs for why in moved):
+        return (
+            f"the remote's '{branch}' changed while the checks ran, so "
+            "nothing was pushed or posted. Run this again"
+        )
+    reason = said or theirs.rpartition("\t")[2] or "git gave no reason"
+    return f"the push of '{branch}' was not taken: {reason}"
+
+
+def moved(before: str, after: str) -> str | None:
+    """Say why checks run on `before` do not count when the branch is at `after`."""
+    if before == after:
+        return None
+    return (
+        "a commit was made while the checks ran, so what they checked is not the "
+        "branch. Nothing was pushed or posted. Run this again"
+    )
+
+
+def must_mark(outcome: Outcome, now: Pull | None) -> bool:
+    """Say whether the pull request's state has to be changed to match an outcome.
+
+    `now` is the pull request as it is listed at this moment, and None when it
+    could not be read. Then it is made a draft to be safe, and never ready.
+    """
+    draft = outcome is Outcome.DRAFT
+    return draft if now is None else now.draft != draft

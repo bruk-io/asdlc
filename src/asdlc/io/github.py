@@ -1,9 +1,10 @@
 """What GitHub knows and git does not: the open pull requests, and their branches.
 
 Everything here goes through one program: the one the git config key `asdlc.gh`
-names, and `gh` when the key is not set. Listing and opening pull requests use
-GitHub's REST API, through `gh api`, because a Claude Code remote session lets
-REST through and not GraphQL, which `gh pr list` and `gh pr create` use.
+names, and `gh` when the key is not set. Listing and opening pull requests, and
+commenting on one, use GitHub's REST API, through `gh api`, because a Claude
+Code remote session lets REST through and not GraphQL, which `gh pr list` and
+`gh pr create` use.
 
 GitHub opens a draft pull request on a branch whose only commit is empty: tried
 on 2026-11-18, with pull request #101.
@@ -27,11 +28,13 @@ def program(root: Path) -> str:
     return git.setting(root, "asdlc.gh") or "gh"
 
 
-def _run(root: Path, *args: str) -> Ran:
+def _run(root: Path, *args: str, stdin: str | None = None) -> Ran:
     """Run the program in the repository, and give how it ended."""
     try:
         named = program(root)
-        done = subprocess.run([named, *args], capture_output=True, text=True, cwd=root)
+        done = subprocess.run(
+            [named, *args], capture_output=True, text=True, cwd=root, input=stdin
+        )
     except OSError as problem:
         return Ran(False, "", f"the program for GitHub could not be run: {problem}")
     return Ran(done.returncode == 0, done.stdout, done.stderr.strip())
@@ -137,6 +140,17 @@ def open_draft(root: Path, branch: str, title: str, body: str) -> Ran:
     if not link:
         return Ran(False, "", f"{program(root)} opened it and printed no link")
     return Ran(True, link, ran.err)
+
+
+def comment(root: Path, number: int, body: str) -> Ran:
+    """Add a comment to a pull request.
+
+    GitHub's REST API takes a pull request's comments on the issue of the same
+    number. `body=@-` has the program read the body from stdin, so a long one is
+    not an argument.
+    """
+    route = f"repos/{{owner}}/{{repo}}/issues/{number}/comments"
+    return _run(root, "api", "-X", "POST", route, "-F", "body=@-", stdin=body)
 
 
 def set_ready(root: Path, number: int, ready: bool) -> Ran:

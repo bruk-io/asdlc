@@ -70,6 +70,7 @@ The grammar is the one steg's command uses: a singular noun, a verb from a close
 | `asdlc task new` | `<slug>/<task>` | Cuts a task from a plan step. `--step`, `--size`, `--depends`; what it delivers is copied from the step |
 | `asdlc task list`, `task show` | An intent's slug, or none; `<slug>/<task>` | The tasks and their state: waiting, ready, claimed, in review, done |
 | `asdlc task start` | `<slug>/<task>` | Starts a ready task: moves the checkout it is run in to the task's branch, pushes it, and opens a draft pull request. `--resume` picks up a task that is started already |
+| `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
 | `asdlc requirement list` | none | The requirements in force. `--all` adds replaced and retired ones |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
@@ -115,7 +116,9 @@ When two clones start one task at the same moment, one push makes the branch and
 
 `asdlc task start --resume <slug>/<task>` picks up a task that is started already, from this clone or another. It moves the checkout to the task's branch as the remote has it, opens a draft pull request when the branch has none, and makes one that was ready a draft again. A local branch with work on it is kept, and the remote's branch is merged into it. When that merge conflicts, the command prints the files in conflict, exits 1 and leaves the merge as git left it: resolve them, commit the merge, and run it again.
 
-The checks are the command lines in `.asdlc/checks` on the remote's `main`, one to a line, with `#` for a comment. They are what a task has to pass before its pull request is marked ready. In this repository the file holds one line, `just check`. No command runs them yet, but no task is started without them.
+The checks are the command lines in `.asdlc/checks` on the remote's `main`, one to a line, with `#` for a comment. They are what a task has to pass before its pull request is marked ready. In this repository the file holds one line, `just check`. `asdlc task stop` runs them, and no task is started without them.
+
+`asdlc task stop <slug>/<task>` ends a piece of work on a started task, run in the checkout that is on its branch with nothing uncommitted. It merges the remote's branch for the task and then the remote's `main`, refuses a file the guard denies, runs every line of the checks, pushes, and adds what they printed to the pull request as a comment. The pull request is marked ready when every check passed and the checks changed no file, and is a draft otherwise. It prints the link and `ready` or `draft`, and exits 1 for a draft. The comment holds the output as printed, local paths included.
 
 One checkout holds one task at a time. To build tasks side by side, give each a session of its own in a worktree of its own, started with `claude --worktree <name>`, and run `asdlc task start` there.
 
@@ -153,6 +156,7 @@ The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` read
 |---|---|---|
 | Starting a branch (`asdlc branch new`) | The prerequisite check | Stops work before it begins on a document that is not merged |
 | After Claude writes a document | Lint, as a Claude Code hook | The model fixes it in the same turn |
+| Ending work on a task (`asdlc task stop`) | The guard, then the checks in `.asdlc/checks` on `main` | A pull request is marked ready only when they passed |
 | Before Claude runs `git push` | The guard, as a Claude Code hook | Sees every committed change however it was written, and tells Claude which files and why |
 | Before a push by hand | The guard, as a git `pre-push` hook, if you install it | Covers people |
 | On the pull request | Lint and the guard | The one that cannot be skipped. Not set up yet |
@@ -167,7 +171,7 @@ Built: the document format and its lint, scaffold commands for each document, ta
 
 Not built yet:
 
-- **The other skills.** Sizing and cutting tasks is a skill now. `asdlc task start` starts a task. The rest of building one is still done by hand: nothing runs the checks or ends the task yet, and there is no skill for it.
+- **The other skills.** Sizing and cutting tasks is a skill now. `asdlc task start` starts a task. `asdlc task stop` runs the checks and ends it. There is no skill for building one yet.
 - **The measures.** Nothing reads merge commits or pull requests yet.
 - **Making CI required.** `.github/workflows/ci.yml` runs lint, the tests and the guard on every pull request, but branch protection and `CODEOWNERS` are not set up, so nothing yet stops a merge.
 - **Commit order.** The guard judges which files a branch changed, not that a plan was committed before the code.
