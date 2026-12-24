@@ -827,8 +827,11 @@ def _comment(
     message: str,
 ) -> str:
     """Word the comment with local paths replaced and the outputs cut to fit."""
-    paths = str(root), str(git.main_checkout(root)), str(Path.home())
-    outputs = [build.stand_ins(printed, *paths) for _, _, printed in results]
+    main, home = str(git.main_checkout(root)), Path.home()
+    outputs = [printed for _, _, printed in results]
+    # The home folder as it is named, and where that leads when it is a symlink.
+    for spelled in (str(home), str(home.resolve())):
+        outputs = [build.stand_ins(out, str(root), main, spelled) for out in outputs]
     span = f"{git.REMOTE_MAIN}..{commit}"
     marked = tuple(
         (path, tuple(map(build.clipped, git.messages(root, span, path))))
@@ -843,7 +846,8 @@ def _comment(
         return pull.comment(commit, rows, left, marked, message)
 
     # The rest of the comment is measured first; the outputs get what is left.
-    return worded(build.fitted(outputs, build.ROOM - len(worded([""] * len(outputs)))))
+    room = build.ROOM - len(worded([""] * len(outputs)))
+    return build.held(worded(build.fitted(outputs, room)))
 
 
 def _mark(root: Path, theirs: Pull, outcome: build.Outcome) -> None:

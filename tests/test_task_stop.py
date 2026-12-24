@@ -462,3 +462,29 @@ def test_a_message_that_is_too_long_is_bad_usage_and_nothing_is_done(started, gh
 
     assert done.exit_code == 2, done.output
     assert (theirs(started), comments(gh)) == (before, [])
+
+
+def test_a_home_that_is_a_symlink_is_replaced_under_both_names(
+    started, gh, tmp_path, monkeypatch
+):
+    real = tmp_path.resolve() / "real"
+    real.mkdir()
+    link = tmp_path.resolve() / "link"
+    link.symlink_to(real)
+    monkeypatch.setenv("HOME", str(link))
+    checks_on_main(started, f'echo "$HOME/a"; echo {real}/b\n')
+    build(started, status="ok = True\n")
+
+    assert stop(started).exit_code == 0
+    assert "\n~/a\n~/b\n" in comments(gh)[0]
+
+
+def test_a_comment_too_long_from_the_files_left_is_still_posted(started, gh):
+    checks_on_main(
+        started,
+        "i=0; while [ $i -lt 2000 ]; do touch a-long-name-$i; i=$((i+1)); done\n",
+    )
+    build(started, status="ok = True\n")
+
+    assert stop(started).exit_code == 1
+    assert len(comments(gh)[0]) < 65_536

@@ -584,3 +584,18 @@ def clipped(message: str) -> str:
     if len(message) <= COMMIT_LIMIT:
         return message
     return f"{message[: COMMIT_LIMIT - 6]} [cut]"
+
+
+def held(comment: str) -> str:
+    """Hold a whole comment to ROOM, by cutting its middle when it is longer.
+
+    Cutting the outputs does not bound what else a comment holds: the files the
+    checks left, the number of commit messages, or a fence as long as a run of
+    backticks in an output. A comment GitHub refuses would keep a pull request
+    from ever being marked ready.
+    """
+    if len(comment) <= ROOM:
+        return comment
+    note = "\n\n[the middle of this comment is cut]\n\n"
+    half = (ROOM - len(note)) // 2
+    return comment[:half] + note + comment[-half:]

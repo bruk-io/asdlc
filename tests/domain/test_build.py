@@ -18,6 +18,7 @@ from asdlc.domain.build import (
     dropped,
     fitted,
     has_start,
+    held,
     leftover,
     lost_claim,
     moved,
@@ -818,3 +819,11 @@ def test_a_long_commit_message_is_cut_from_its_end():
     assert clipped("why\n") == "why"
     cut = clipped("a" + "b" * 3000)
     assert (len(cut), cut[0], cut[-5:]) == (2000, "a", "[cut]")
+
+
+def test_a_comment_too_long_in_any_way_keeps_its_start_and_its_end():
+    assert held("short") == "short"
+    cut = held("a" + "x" * 100_000 + "z")
+
+    assert (len(cut) <= 60_000, cut[0], cut[-1]) == (True, "a", "z")
+    assert "the middle of this comment is cut" in cut
