@@ -481,14 +481,35 @@ def untaken(porcelain: str, branch: str, taken: bool, said: str) -> str | None:
     `porcelain` is what `git push --porcelain` printed, `taken` whether git
     exited 0, and `said` what it printed on stderr.
     """
-    if taken and answer(porcelain, branch) != "!":
+    if taken and answer(porcelain, branch) not in ("", "!"):
         return None
     lines = porcelain.splitlines()
     theirs = next((line for line in lines if line.startswith("!")), "")
-    if "(fetch first)" in theirs or "(non-fast-forward)" in theirs:
+    moved = ("(stale info)", "(fetch first)", "(non-fast-forward)")
+    if any(why in theirs for why in moved):
         return (
-            f"the remote's '{branch}' gained a commit while the checks ran, so "
+            f"the remote's '{branch}' changed while the checks ran, so "
             "nothing was pushed or posted. Run this again"
         )
     reason = said or theirs.rpartition("\t")[2] or "git gave no reason"
     return f"the push of '{branch}' was not taken: {reason}"
+
+
+def moved(before: str, after: str) -> str | None:
+    """Say why checks run on `before` do not count when the branch is at `after`."""
+    if before == after:
+        return None
+    return (
+        "a commit was made while the checks ran, so what they checked is not the "
+        "branch. Nothing was pushed or posted. Run this again"
+    )
+
+
+def must_mark(outcome: Outcome, now: Pull | None) -> bool:
+    """Say whether the pull request's state has to be changed to match an outcome.
+
+    `now` is the pull request as it is listed at this moment, and None when it
+    could not be read. Then it is made a draft to be safe, and never ready.
+    """
+    draft = outcome is Outcome.DRAFT
+    return draft if now is None else now.draft != draft

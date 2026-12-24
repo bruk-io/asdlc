@@ -116,6 +116,8 @@ def test_a_check_that_leaves_a_file_leaves_a_draft_that_names_it(started, gh, li
 
     assert done.exit_code == 1, done.output
     assert "changed or untracked" in comments(gh)[0]
+    named = "stray" if "stray" in line else "api/status.py"
+    assert f"\n{named}\n" in comments(gh)[0].split("changed or untracked")[1]
 
 
 def test_main_and_the_remotes_branch_are_merged_in_before_the_checks(started, gh):
@@ -195,7 +197,7 @@ def test_a_commit_that_arrives_during_the_checks_stops_the_push(started, gh):
     done = stop(started)
 
     assert done.exit_code == 1, done.output
-    assert "gained a commit" in done.stderr
+    assert "changed while the checks ran" in done.stderr
     assert comments(gh) == []
 
 
@@ -240,3 +242,78 @@ def test_a_root_below_the_top_is_bad_usage(started, gh):
     build(started, status="ok = True\n")
 
     assert stop(started / "api").exit_code == 2
+
+
+def test_a_branch_set_to_push_to_main_is_still_pushed_to_itself(started, gh):
+    git(started, "config", "push.default", "upstream")
+    git(started, "branch", "--set-upstream-to=origin/main")
+    build(started, status="ok = True\n")
+    main = theirs(started, "main")
+
+    done = stop(started)
+
+    assert done.exit_code == 0, done.output
+    assert (theirs(started, "main"), theirs(started)) == (main, head(started))
+
+
+def test_a_commit_made_while_the_checks_run_is_not_pushed(started, gh):
+    checks_on_main(started, "git commit -q --allow-empty -m late\n")
+    build(started, status="ok = True\n")
+    before = theirs(started)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert "a commit was made" in done.stderr
+    assert (theirs(started), comments(gh)) == (before, [])
+
+
+def test_a_branch_deleted_while_the_checks_run_is_not_brought_back(started, gh):
+    origin = started.parent / "origin.git"
+    checks_on_main(started, f"git -C {origin} update-ref -d refs/heads/{BRANCH}\n")
+    build(started, status="ok = True\n")
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert git(origin, "branch", "--list", BRANCH) == ""
+    assert comments(gh) == []
+
+
+def test_one_marked_ready_while_a_failing_check_ran_is_made_a_draft(started, gh):
+    checks_on_main(started, f"{gh.program} pr ready 1\nfalse\n")
+    build(started, status="ok = True\n")
+
+    assert stop(started).exit_code == 1
+    assert held_pulls(gh)[0]["draft"] is True
+
+
+def test_a_task_that_is_not_on_main_matches_nothing(started, gh):
+    done = run("task", "stop", "claims/09-none", "--root", started)
+
+    assert done.exit_code == 3, done.output
+
+
+def test_a_fetch_that_fails_stops_it(started, gh):
+    build(started, status="ok = True\n")
+    git(started, "remote", "set-url", "origin", str(started.parent / "gone"))
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert "could not fetch" in done.stderr
+    assert comments(gh) == []
+
+
+def test_a_check_that_fetches_cannot_let_the_push_write_over_a_new_commit(started, gh):
+    other = second_clone(started)
+    git(other, "switch", "-q", BRANCH)
+    git(other, "commit", "-q", "--allow-empty", "-m", "late")
+    checks_on_main(started, f"git -C {other} push -q origin; git fetch -q\n")
+    build(started, status="ok = True\n")
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert theirs(started) == head(other)
+    assert comments(gh) == []

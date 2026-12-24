@@ -17,6 +17,8 @@ from asdlc.domain.build import (
     has_start,
     leftover,
     lost_claim,
+    moved,
+    must_mark,
     outcome,
     refusal,
     resume,
@@ -729,10 +731,10 @@ def test_a_push_that_was_taken_has_no_reason():
     assert untaken(pushed(" ", "a1..b2"), BRANCH, True, "") is None
 
 
-@pytest.mark.parametrize("why", ["fetch first", "non-fast-forward"])
+@pytest.mark.parametrize("why", ["fetch first", "non-fast-forward", "stale info"])
 def test_a_push_refused_for_a_commit_the_checkout_lacks_says_to_run_again(why):
     reason = untaken(pushed("!", f"[rejected] ({why})"), BRANCH, False, "failed")
-    assert "gained a commit" in reason
+    assert "changed while the checks ran" in reason
     assert "Run this again" in reason
 
 
@@ -741,3 +743,29 @@ def test_a_push_refused_for_anything_else_gives_gits_reason():
     assert said.endswith("was not taken: hook said no")
     silent = untaken(pushed("!", "[remote rejected] (no)"), BRANCH, True, "")
     assert silent.endswith("[remote rejected] (no)")
+
+
+def test_a_push_that_answered_nothing_for_the_branch_was_not_taken():
+    assert untaken("To x\nDone\n", BRANCH, True, "") is not None
+
+
+def test_checks_count_only_when_the_branch_did_not_move_under_them():
+    assert moved("a1", "a1") is None
+    assert "a commit was made" in moved("a1", "b2")
+
+
+@pytest.mark.parametrize(
+    ("result", "draft", "expected"),
+    [
+        (Outcome.READY, True, True),
+        (Outcome.READY, False, False),
+        (Outcome.DRAFT, False, True),
+        (Outcome.DRAFT, True, False),
+        (Outcome.READY, None, False),
+        (Outcome.DRAFT, None, True),
+    ],
+)
+def test_the_pull_request_is_changed_only_to_match_the_outcome(result, draft, expected):
+    now = None if draft is None else Pull(BRANCH, 7, LINK, draft)
+
+    assert must_mark(result, now) is expected

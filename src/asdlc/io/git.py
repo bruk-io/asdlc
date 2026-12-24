@@ -345,19 +345,30 @@ def push_claim(root: Path, branch: str) -> Ran:
     return Ran(done.returncode == 0, done.stdout, done.stderr)
 
 
-def push(root: Path, branch: str) -> Ran:
-    """Push a branch to the remote; `out` is what `git push --porcelain` printed.
+def push(root: Path, branch: str, commit: str, expected: str) -> Ran:
+    """Push one commit to a branch, while the remote still has it at `expected`.
 
-    Git is told not to ask for credentials.
+    `out` is what `git push --porcelain` printed. The destination is named in
+    full, so no configuration can send the commit to another branch. The lease
+    refuses a branch that has moved or been deleted since it was read. Git is
+    told not to ask for credentials.
     """
+    target = f"refs/heads/{branch}"
+    lease = f"--force-with-lease={target}:{expected}"
+    refspec = f"{commit}:{target}"
     done = subprocess.run(
-        ["git", "-C", str(root), "push", "--porcelain", "origin", branch],
+        ["git", "-C", str(root), "push", "--porcelain", lease, "origin", refspec],
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     )
     return Ran(done.returncode == 0, done.stdout, done.stderr.strip())
+
+
+def commit_at(root: Path, ref: str) -> str:
+    """Give the commit a ref names; empty when there is no such ref."""
+    return (_git(root, "rev-parse", "--verify", "--quiet", ref) or "").strip()
 
 
 def head(root: Path) -> str:

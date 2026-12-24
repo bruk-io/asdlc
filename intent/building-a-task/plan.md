@@ -268,6 +268,8 @@ Needs step 2: the task's branch, the checks file and the pull request are what `
 
 **`src/asdlc/io/git.py`** gains: `push(root, branch)`, which is `git push --porcelain origin <branch>` and says whether the push was taken, and when it was not, whether that was for a commit the checkout lacks, with git's own reason; any `!` on the branch's line is a push that was not taken; `messages(root, range, path)`, the message of each commit in a range that changed a path; and `main_checkout(root)`, the root of the main checkout, from `git rev-parse --path-format=absolute --git-common-dir`.
 
+As step 4 was built, on 2026-12-24, after a review: `push` sends the commit the checks ran on to the branch named in full, with a lease on the commit the remote's branch was fetched at, so no configuration can send it elsewhere, a commit made during the checks is not pushed, and a deleted branch is not brought back. A commit made during the checks exits 1 with nothing pushed. The pull request is listed again before it is marked.
+
 **`src/asdlc/io/github.py`** gains `comment(root, number, body)`, which is `api -X POST repos/{owner}/{repo}/issues/<number>/comments -F body=@-` with the body on stdin.
 
 This was `pr comment <number> --body-file -` until the step was built, on 2026-12-24. That command goes through GraphQL, which a Claude Code remote session does not let through (the `remote-session-task-start` intent). The stand-in for `gh` answers the REST call and no longer answers `pr comment`. For the same reason step 12 calls `set_ready` only when the pull request is not already in the state `outcome` asks for, since that one has no REST route.

@@ -803,7 +803,16 @@ def _guarded(options: Options, root: Path, branch: str) -> None:
 def _mark(root: Path, theirs: Pull, outcome: build.Outcome) -> None:
     """Make the pull request ready or a draft, when it is not that already."""
     draft = outcome is build.Outcome.DRAFT
-    if theirs.draft == draft:
+    # Read again: the checks can take minutes, and a person can change it.
+    listed = _pulls(root) or ()
+    now = next((one for one in listed if one.number == theirs.number), None)
+    if not build.must_mark(outcome, now):
+        if now is None:
+            raise _fail(
+                f"the pull request {theirs.link} could not be read again, so it "
+                "is not marked ready",
+                FAILED,
+            )
         return
     done_ = github.set_ready(root, theirs.number, ready=not draft)
     if done_.ok:
@@ -846,10 +855,14 @@ def task_stop(options: Options, id: str) -> None:
     _merge_in(options, root, branch, remote, f"the remote's '{branch}'")
     _guarded(options, root, branch)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
-    commit = git.head(root)
+    # Both are read before the checks: a check that fetches would move the second.
+    commit, expected = git.head(root), git.commit_at(root, remote)
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
     left = git.uncommitted(root)
-    pushed = git.push(root, branch)
+    changed = build.moved(commit, git.head(root))
+    if changed is not None:
+        raise _fail(changed, FAILED)
+    pushed = git.push(root, branch, commit, expected)
     refused = build.untaken(pushed.out, branch, pushed.ok, pushed.err)
     if refused is not None:
         raise _fail(refused, FAILED)

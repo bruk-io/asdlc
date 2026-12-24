@@ -521,7 +521,7 @@ def test_a_push_says_what_git_printed_and_whether_it_was_taken(remote):
     run_git(remote, "switch", "-q", "-c", "task/x")
     run_git(remote, "commit", "-q", "--allow-empty", "-m", "x")
 
-    pushed = git.push(remote, "task/x")
+    pushed = git.push(remote, "task/x", git.head(remote), "")
 
     assert pushed.ok
-    assert "refs/heads/task/x:refs/heads/task/x" in pushed.out
+    assert f"{git.head(remote)}:refs/heads/task/x" in pushed.out
