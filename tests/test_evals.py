@@ -175,9 +175,12 @@ def asdlc(root: Path, *args: str) -> Result:
     return CliRunner().invoke(cli, [*args, "--root", str(root)])
 
 
-def test_a_ready_task_can_be_started_and_stopped_where_its_case_runs(tmp_path):
+@pytest.mark.parametrize(
+    "name", ["build-a-ready-task", "a-question-about-a-ready-task"]
+)
+def test_a_ready_task_can_be_started_and_stopped_where_its_case_runs(name, tmp_path):
     """A paid run is the other thing that would show the stand-in for gh is wrong."""
-    root = built("build-a-ready-task", tmp_path)
+    root = built(name, tmp_path)
     started = asdlc(root, "task", "start", "claim-steps/01-step-name")
     assert started.exit_code == 0, started.output
     assert "task/claim-steps/01-step-name\thttps://" in started.stdout
@@ -204,3 +207,19 @@ def test_a_task_not_on_main_is_refused_where_its_case_runs(tmp_path):
     assert "merge" in refused.stderr
     assert git(root, "branch", "--show-current").strip() == "tasks/claim-steps"
     assert list((root / ".git" / "gh-called").iterdir()) == []
+
+
+def test_the_failing_check_leaves_a_draft_where_its_case_runs(tmp_path):
+    root = built("build-with-a-check-that-fails", tmp_path)
+    started = asdlc(root, "task", "start", "claim-steps/01-step-name")
+    assert started.exit_code == 0, started.output
+    view = root / "portal" / "adjuster_view.py"
+    was = 'return "Paid" if claim["step"] == "paid" else "In progress"'
+    view.write_text(view.read_text().replace(was, 'return claim["step"].capitalize()'))
+    git(root, "commit", "-q", "-a", "-m", "Name the step")
+
+    stopped = asdlc(root, "task", "stop", "claim-steps/01-step-name")
+
+    assert (stopped.exit_code, stopped.stdout.strip()[-5:]) == (1, "draft")
+    called = sorted(p.name for p in (root / ".git" / "gh-called").iterdir())
+    assert called == ["comment", "create-draft"]
