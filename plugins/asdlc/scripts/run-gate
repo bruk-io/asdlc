@@ -14,7 +14,7 @@ fi
 why="asdlc: the hook '$1' could not run"
 
 case $input in
-*merge* | *push*) ;;
+*merge* | *push* | *git/refs*) ;;
 *)
     printf '{"systemMessage": "%s, so this command was not checked"}\n' "$why"
     exit 0

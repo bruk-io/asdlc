@@ -88,8 +88,11 @@ def _as_read(command: str) -> str:
     return "".join(kept)
 
 
-def _commands(command: str) -> list[list[str]]:
-    """Split a line into the words of each command, minding quotes."""
+def _commands(command: str) -> list[list[str] | str]:
+    """Split a line into the words of each command, minding quotes.
+
+    Each parenthesis of a subshell is given in its place, as a string.
+    """
     lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
@@ -98,16 +101,17 @@ def _commands(command: str) -> list[list[str]]:
         tokens = list(lex)
     except ValueError:  # a quote left open: split crudely rather than see nothing
         return [part.split() for part in _SEPARATORS.split(command)]
-    found: list[list[str]] = [[]]
+    found: list[list[str] | str] = [[]]
     target = False
     for token in tokens:
         operator = bool(token) and set(token) <= _BREAKS | _REDIRECTS
         if operator and not set(token) & set("()") and set(token) & set("<>"):
             # `2>&1` and `>file` are not words of the command.
-            if found[-1] and found[-1][-1].isdigit():
+            if found[-1] and found[-1][-1].isdigit():  # a descriptor
                 found[-1].pop()
             target = True
         elif operator:
+            found.extend(char for char in token if char in "()")
             found.append([])
             target = False
         elif target:
@@ -153,7 +157,14 @@ def _joined(folder: str, more: str) -> str:
 def parts(command: str, folder: str = "") -> tuple[Part, ...]:
     """Give each command in a line, with the folder it runs in."""
     found: list[Part] = []
+    outside: list[str] = []  # the folder each open subshell goes back to
     for words in _commands(_as_read(command)):
+        if isinstance(words, str):
+            if words == "(":
+                outside.append(folder)
+            elif outside:
+                folder = outside.pop()
+            continue
         for word in words:
             for inner in _substituted(word):
                 found.extend(parts(inner, folder))

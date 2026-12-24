@@ -8,6 +8,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import NamedTuple
 
 from asdlc.domain.shell import Part
 
@@ -27,6 +28,7 @@ _ROUTE = re.compile(r"repos/.+/(pulls/[^/]+/merge|merges|git/refs/heads/main)$")
 _MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge", "mergeBranch")
 # Options of `git push` that take the word after them.
 _PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
+_FILE = re.compile(r"\.[A-Za-z]*$")
 _GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")
 
 
@@ -170,28 +172,36 @@ def _switched(words: Sequence[str]) -> str:
     for at, word in enumerate(args[:-1]):
         if word in ("-c", "-C", "-b", "-B", "--create", "--orphan"):
             return args[at + 1]
-    named = [word for word in args if not word.startswith("-")]
+    named = [word for word in args if word == "-" or not word.startswith("-")]
     if len(named) != 1:
         return ""
-    # `checkout` takes files too, and a file's name usually has a dot.
-    return "" if verb == ["checkout"] and "." in named[0] else named[0]
+    # `checkout` takes files too, and a file's name usually ends in an extension.
+    return "" if verb == ["checkout"] and _FILE.search(named[0]) else named[0]
 
 
-def acts(
-    found: Sequence[Part], where: Mapping[str, tuple[str, str]]
-) -> tuple[Act, ...]:
+class Checkout(NamedTuple):
+    """The repository a command runs in, and where that checkout stands."""
+
+    root: str
+    branch: str
+    destination: str  # where a push with no refspec goes; empty when unknown
+
+
+def acts(found: Sequence[Part], where: Mapping[str, Checkout]) -> tuple[Act, ...]:
     """Say what a line's commands do that needs a grant, in order.
 
-    `where` gives, for each folder a command runs in, the branch checked out
-    there and where a push with no refspec goes. A branch switched to along the
-    line is followed, as `cd` is.
+    `where` gives the checkout of each folder a command runs in. A branch
+    switched to along the line is followed, in every folder of its repository.
     """
-    now = dict(where)
+    now = {at.root: (at.branch, at.destination) for at in where.values()}
+    before: dict[str, str] = {}
     done = []
     for part in found:
-        branch, destination = now.get(part.folder, ("", ""))
+        root = where[part.folder].root if part.folder in where else ""
+        branch, destination = now.get(root, ("", ""))
         if one := act(part.words, branch, destination):
             done.append(one)
         if to := _switched(list(part.words)):
-            now[part.folder] = (to, "")
+            to = before.get(root, "") if to == "-" else to
+            before[root], now[root] = branch, (to, "")
     return tuple(done)

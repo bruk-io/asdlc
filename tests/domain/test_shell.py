@@ -100,3 +100,9 @@ def test_a_message_from_a_here_document_in_quotes_is_not_a_command():
     line = "git commit -m \"$(cat <<'EOF'\ndon't \"gh pr merge\n EOF\n)\" && ls"
 
     assert not any(part[0] == "gh" for part in words(line))
+
+
+def test_a_cd_inside_a_subshell_ends_with_it():
+    found = parts("(cd a && ls); git push")
+
+    assert [part.folder for part in found] == ["a", ""]

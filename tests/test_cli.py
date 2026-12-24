@@ -607,5 +607,7 @@ def test_a_merge_is_refused_until_the_session_has_a_grant(
 
 def test_nothing_is_refused_where_main_has_no_intent(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "data"))
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "first")
 
     assert _merge_hook(_bash("gh pr merge 5 && git push origin main", tmp_path)) == ""

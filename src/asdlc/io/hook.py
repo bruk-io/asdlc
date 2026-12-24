@@ -94,7 +94,9 @@ def read_gated_call(stream: TextIO) -> GatedCall | None:
     payload = json.load(stream)
     name = payload.get("tool_name") or ""
     command = (payload.get("tool_input") or {}).get("command") or ""
-    merges = name.startswith("mcp__") and name.endswith("__merge_pull_request")
+    merges = name.startswith("mcp__") and name.endswith(
+        ("__merge_pull_request", "__enable_pull_request_auto_merge")
+    )
     if not (merges or name == "Bash" and command):
         return None
     return GatedCall(

@@ -2,7 +2,7 @@
 
 import pytest
 
-from asdlc.domain.merge import Act, Refusal, Why, act, refusal
+from asdlc.domain.merge import Act, Checkout, Refusal, Why, act, refusal
 from asdlc.domain.merge import acts as line_acts
 from asdlc.domain.shell import parts
 
@@ -86,7 +86,7 @@ def test_a_session_started_with_the_grant_command_is_its_own_act():
 
 def along(line: str, branch: str = "task/x") -> set[Act]:
     found = parts(line)
-    return set(line_acts(found, {part.folder: (branch, "") for part in found}))
+    return set(line_acts(found, {p.folder: Checkout("/r", branch, "") for p in found}))
 
 
 @pytest.mark.parametrize(
@@ -185,3 +185,18 @@ def test_a_graphql_route_with_a_slash_is_still_graphql():
     assert along("gh api /graphql -f query='mutation { mergePullRequest }'") == {
         Act.MERGE
     }
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["(cd /tmp && ls); gh pr merge 5", "git checkout main && cd src && git push"],
+)
+def test_a_subshell_keeps_its_folder_and_a_switch_outlasts_a_cd(line):
+    assert along(line)
+
+
+@pytest.mark.parametrize("back", ["-", "release/plugin-2.0.1-dev"])
+def test_leaving_main_again_on_the_same_line(back):
+    for verb in ("checkout", "switch"):
+        line = f"git {verb} main && git pull && git {verb} {back} && git push"
+        assert along(line) == set()

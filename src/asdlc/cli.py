@@ -23,7 +23,7 @@ from asdlc.domain import build, scaffold
 from asdlc.domain.documents import Document, Finding, Kind, Mark, step_delivers
 from asdlc.domain.guard import Verdict, guard, waiting
 from asdlc.domain.lint import library
-from asdlc.domain.merge import GRANT_COMMAND, Act, acts, refusal
+from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
 from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
 from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
@@ -1232,7 +1232,7 @@ def _grant_hook() -> None:
         raise _fail("no grant: the session id cannot name a file", FAILED)
 
 
-def _where(cwd: Path, folders: set[str]) -> dict[str, tuple[str, str]]:
+def _where(cwd: Path, folders: set[str]) -> dict[str, Checkout]:
     """Give the branch and push destination of each folder whose repo uses asdlc."""
     found = {}
     for folder in folders:
@@ -1241,7 +1241,9 @@ def _where(cwd: Path, folders: set[str]) -> dict[str, tuple[str, str]]:
         root = git.repository(target if target.is_dir() else cwd)
         ref = git.base(root) if root else None
         if root and ref and git.documents_on(root, ref):
-            found[folder] = (git.current_branch(root), git.push_destination(root))
+            found[folder] = Checkout(
+                str(root), git.current_branch(root), git.push_destination(root)
+            )
     return found
 
 
