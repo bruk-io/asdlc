@@ -525,3 +525,12 @@ def test_a_push_says_what_git_printed_and_whether_it_was_taken(remote):
 
     assert pushed.ok
     assert f"{git.head(remote)}:refs/heads/task/x" in pushed.out
+
+
+def test_where_a_bare_push_goes_is_the_upstream_git_would_push_to(remote):
+    assert git.push_destination(remote) == "main"
+    run_git(remote, "switch", "-q", "-c", "task/x", "--no-track")
+    assert git.push_destination(remote) == ""
+    run_git(remote, "config", "push.default", "upstream")
+    run_git(remote, "branch", "-q", "--set-upstream-to=origin/main")
+    assert git.push_destination(remote) == "main"

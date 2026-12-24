@@ -66,7 +66,7 @@ The guard's two entries in `hooks.json` go through `run-gate` too, with `"onFail
 ### Step 6: The install, and the release
 - delivers: R13, R14
 
-`SessionStart` in `hooks.json` gets the matcher `startup|resume|fork`. If step 1 found that `PATH` is lost after `/clear`, add a second `SessionStart` entry for `clear|compact` that only restores the `PATH` line. The version in `plugin.json`, `pyproject.toml`, `uv.lock` and the version test in `tests/test_cli.py` moves on, because an installed plugin takes new hooks only when it does.
+`SessionStart` in `hooks.json` gets the matcher `startup|resume|fork`. If step 1 found that `PATH` is lost after `/clear`, add a second `SessionStart` entry for `clear` that only restores the `PATH` line. The version in `plugin.json`, `pyproject.toml`, `uv.lock` and the version test in `tests/test_cli.py` moves on, because an installed plugin takes new hooks only when it does.
 
 ## What step 1 found
 

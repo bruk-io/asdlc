@@ -1,0 +1,83 @@
+"""What one command does to `main`."""
+
+import pytest
+
+from asdlc.domain.merge import Act, act
+from asdlc.domain.shell import parts
+
+
+def acts(line: str, branch: str = "task/x", destination: str = "") -> set[Act]:
+    found = (act(part.words, branch, destination) for part in parts(line))
+    return {one for one in found if one}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "gh pr merge 5 --merge",
+        "npm test && gh pr merge",
+        "gh -R o/r pr merge 5",
+        "/opt/homebrew/bin/gh pr merge 5",
+        "echo $(gh pr merge 5)",
+        "gh api -X PUT repos/o/r/pulls/5/merge",
+        "gh api --method=PUT /repos/{owner}/{repo}/pulls/5/merge",
+        "gh api repos/o/r/merges -f base=main -f head=x",
+        "gh api -XPATCH repos/o/r/git/refs/heads/main -f sha=abc",
+        "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'",
+    ],
+)
+def test_each_way_of_merging(line):
+    assert acts(line) == {Act.MERGE}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push origin main",
+        "git push origin HEAD:main",
+        "git push origin +task/x:refs/heads/main",
+        "git push origin :main",
+        "git push --delete origin main",
+        "git push --all origin",
+        "git push --mirror",
+        "cd sub && git -C other push origin main",
+        "git -c a=b push -o skip origin main",
+    ],
+)
+def test_each_way_a_push_moves_main(line):
+    assert acts(line) == {Act.PUSH}
+
+
+@pytest.mark.parametrize(
+    "line", ["git push", "git push origin", "git push origin HEAD"]
+)
+def test_a_bare_push_moves_main_when_that_is_where_it_goes(line):
+    assert acts(line, branch="main", destination="main") == {Act.PUSH}
+    assert acts(line) == set()
+
+
+def test_a_branch_set_to_push_to_main_moves_it_with_no_refspec():
+    assert acts("git push", destination="main") == {Act.PUSH}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push -u origin task/x",
+        "git push origin main:backup",
+        "git push --tags",
+        "git commit -m 'gh pr merge; git push origin main'",
+        "git commit -F - <<'EOF'\ngh pr merge 5\nEOF",
+        "gh pr view 5 --json mergeable",
+        "gh pr create --title 'Merge main'",
+        "gh api repos/o/r/pulls/5/merge",
+        "git merge main",
+        "claude -p 'hello'",
+    ],
+)
+def test_what_needs_no_grant(line):
+    assert acts(line) == set()
+
+
+def test_a_session_started_with_the_grant_command_is_its_own_act():
+    assert acts("claude -p '/asdlc:allow-merge then merge 5'") == {Act.GRANT}

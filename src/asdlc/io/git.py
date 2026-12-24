@@ -383,6 +383,12 @@ def main_checkout(root: Path) -> Path:
     return Path(common.strip()).parent if common else root
 
 
+def push_destination(root: Path) -> str:
+    """Give the branch a push with no refspec would update; empty when unknown."""
+    ref = _git(root, "rev-parse", "--abbrev-ref", "@{push}")
+    return ref.strip().partition("/")[2] if ref else ""
+
+
 def commit_at(root: Path, ref: str) -> str:
     """Give the commit a ref names; empty when there is no such ref."""
     return (_git(root, "rev-parse", "--verify", "--quiet", ref) or "").strip()
