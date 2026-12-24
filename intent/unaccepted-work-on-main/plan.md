@@ -68,6 +68,14 @@ The guard's two entries in `hooks.json` go through `run-gate` too, with `"onFail
 
 `SessionStart` in `hooks.json` gets the matcher `startup|resume|fork`. If step 1 found that `PATH` is lost after `/clear`, add a second `SessionStart` entry for `clear|compact` that only restores the `PATH` line. The version in `plugin.json`, `pyproject.toml`, `uv.lock` and the version test in `tests/test_cli.py` moves on, because an installed plugin takes new hooks only when it does.
 
+## What step 1 found
+
+On 2026-12-24, on Claude Code 2.1.358. The records are in `tests/io/test_hook.py`. Nothing sends the plan back, and three steps gain something:
+
+- Step 3: a scheduled prompt fires no expansion, but the model can then load the command's text. The skill's text claims no grant.
+- Step 4: `claude -p` with the command as its prompt counts as typed, so the merge gate refuses a command line that runs `claude` with the grant command in it.
+- Step 6: `PATH` is lost after `/clear` under the new matcher. It survives compaction. A second `SessionStart` entry for `clear` copies the installed command for the new session, installing nothing, and puts it on `PATH`.
+
 ## Risks
 
 - Step 1 is the riskiest: the design rests on it, and it can send the spec back (C7, C1).
