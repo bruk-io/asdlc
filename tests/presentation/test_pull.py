@@ -40,3 +40,25 @@ def test_a_task_that_delivers_nothing_has_no_list():
     described = pull.description(replace(TASK, delivers=()))
     assert "Delivers" not in described
     assert described.startswith("Builds `intent/claims/tasks/02-panel/task.md`.\n\n`")
+
+
+def test_the_comment_gives_the_commit_and_each_check_with_its_status_and_output():
+    body = pull.comment("abc123", [("just check", 0, "ok\n"), ("false", 1, "")], ())
+
+    assert body == (
+        "`asdlc task stop` ran the checks on abc123.\n\n"
+        "```\njust check\n```\n\nExit status 0.\n\n```\nok\n```\n\n"
+        "```\nfalse\n```\n\nExit status 1.\n\n```\n```\n"
+    )
+
+
+def test_output_holding_a_fence_cannot_end_its_block():
+    body = pull.comment("abc", [("cat notes", 0, "```\ninside\n````")], ())
+
+    assert "`````\n```\ninside\n````\n`````" in body
+
+
+def test_the_comment_names_the_files_the_checks_left():
+    body = pull.comment("abc", [("x", 0, "")], ("api/a.py", "new.txt"))
+
+    assert body.endswith("changed or untracked:\n\n```\napi/a.py\nnew.txt\n```\n")

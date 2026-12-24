@@ -180,10 +180,10 @@ def remote(remote_template: Path, tmp_path_factory: pytest.TempPathFactory) -> P
 
 
 # A stand-in for `gh`, as a shell script: it answers the calls asdlc makes and no
-# others. Those are two REST calls through `gh api`, one that lists the open pull
-# requests and one that opens one, and `pr ready` and `pr comment`. It is plain sh
-# with sed, grep and sort, so that a copy can go into an eval case's scaffold,
-# where no Python can be started.
+# others. Those are three REST calls through `gh api`, one that lists the open pull
+# requests, one that opens one and one that comments on one, and `pr ready`. It
+# is plain sh with sed, grep and sort, so that a copy can go into an eval case's
+# scaffold, where no Python can be started.
 GH_STAND_IN = r"""#!/bin/sh
 # A stand-in for gh. Its files are beside it:
 #   pulls.json  the open pull requests, as a JSON array with one row to a line,
@@ -239,14 +239,12 @@ for argument in "$@"; do
     flat "$argument"
     line="${line:+$line$tab}$flat"
 done
-if [ "$1 $2" = "pr comment" ]; then
-    case " $* " in
-    *" --body-file - "*)
-        flat "$(cat)"
-        line="$line$tab$flat"
-        ;;
-    esac
-fi
+case " $* " in
+*" body=@- "*)
+    flat "$(cat)"
+    line="$line$tab$flat"
+    ;;
+esac
 printf '%s\n' "$line" >>"$here/calls"
 
 # Name the call: an `api` call by its method and route, a `pr` call by its
@@ -280,11 +278,19 @@ if [ "$1" = api ]; then
     case "$method $path" in
     "GET $route?state=open&per_page=100") call=list ;;
     "POST $route") call=create ;;
+    "POST ${route%/pulls}/issues/"*"/comments")
+        call=comment
+        number=${path%/comments}
+        number=${number##*/}
+        ;;
     *) refuse "no answer for: api -X $method $path" ;;
     esac
 elif [ "$1" = pr ]; then
     case "$2" in
-    comment | ready) call=$2 ;;
+    ready)
+        call=ready
+        number=$3
+        ;;
     esac
 fi
 [ -n "$call" ] || refuse "no answer for: $*"
@@ -314,7 +320,6 @@ create)
     printf '%s\n' "$row"
     ;;
 comment | ready)
-    number=$3
     mine="\"number\": ${number}[,}]"
     rows | grep -q "$mine" || refuse "no open pull request $number"
     if [ "$call" = ready ]; then

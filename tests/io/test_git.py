@@ -515,3 +515,13 @@ def test_a_branch_lacks_what_only_the_other_has_and_a_merge_commit_counts(remote
     run_git(remote, "merge", "-q", "--no-ff", "-m", "merge there", "main")
     assert git.commits(remote, f"{task}..theirs") == ()
     assert git.lacks(remote, task, "theirs") is True
+
+
+def test_a_push_says_what_git_printed_and_whether_it_was_taken(remote):
+    run_git(remote, "switch", "-q", "-c", "task/x")
+    run_git(remote, "commit", "-q", "--allow-empty", "-m", "x")
+
+    pushed = git.push(remote, "task/x")
+
+    assert pushed.ok
+    assert "refs/heads/task/x:refs/heads/task/x" in pushed.out

@@ -5,22 +5,27 @@ import pytest
 from asdlc.domain.build import (
     Commit,
     Found,
+    Outcome,
     Refused,
     Resume,
     Start,
     Stop,
+    Stoppable,
     answer,
     check_lines,
     claimed,
     has_start,
     leftover,
     lost_claim,
+    outcome,
     refusal,
     resume,
     start,
     start_subject,
+    stop,
     unmerged,
     unopened,
+    untaken,
 )
 from asdlc.domain.lint import library
 from asdlc.domain.tasks import Pull, State, Task
@@ -650,3 +655,89 @@ def test_a_merge_the_command_made_that_conflicts_says_where_it_came_from():
     )
     none_left = unmerged(BRANCH, (), found=False)
     assert "and no file is left in conflict. Commit the merge" in none_left
+
+
+# A stop with nothing in its way: a started task, and a checkout on its branch.
+STOPPING = replace(
+    CLEAR,
+    pulls=(Pull(BRANCH, 7, LINK, True),),
+    branches=frozenset({"main", BRANCH}),
+    on=BRANCH,
+)
+
+
+def stopping(id: str = "claims/01-endpoint", **changes: object):
+    return stop(id, replace(STOPPING, **changes), DOCUMENTS)
+
+
+def test_a_started_task_is_stopped_with_the_checks_on_main():
+    decided = stopping()
+    assert isinstance(decided, Stoppable)
+    assert (decided.task.branch, decided.pull.number) == (BRANCH, 7)
+    assert decided.checks == ("just check",)
+
+
+@pytest.mark.parametrize(
+    ("changes", "words"),
+    [
+        ({"remote": False}, ["no remote named 'origin'"]),
+        ({"pulls": None}, ["pull requests could not be listed"]),
+        (
+            {"pulls": (), "branches": frozenset({"main"})},
+            ["not on the remote", "asdlc task start claims/01-endpoint"],
+        ),
+        ({"pulls": ()}, ["no open pull request", "--resume"]),
+        ({"pulls": (), "merges": (MERGED,)}, ["it is done"]),
+        ({"on": "main"}, ["this checkout is on 'main'"]),
+        ({"on": ""}, ["on no branch"]),
+        ({"uncommitted": ("api/status.py",)}, ["uncommitted", "api/status.py"]),
+        ({"checks": "# none\n"}, ["has no checks"]),
+    ],
+)
+def test_a_stop_is_refused_with_its_reason(changes, words):
+    refused(stopping(**changes), *words)
+
+
+def test_a_stop_of_a_task_that_is_not_on_main_matches_nothing():
+    refused(stopping("claims/09-none"), "no task", stop=Stop.NO_TASK)
+
+
+def test_a_stop_with_a_merge_in_progress_gives_the_files_in_conflict():
+    decided = stopping(
+        merging=True, conflicts=("api/status.py",), uncommitted=("api/status.py",)
+    )
+    refused(decided, "a merge is in progress")
+    assert decided.files == ("api/status.py",)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "left", "faults", "expected"),
+    [
+        ((0, 0), (), (), Outcome.READY),
+        ((0, 1), (), (), Outcome.DRAFT),
+        ((0,), ("api/status.py",), (), Outcome.DRAFT),
+        ((0,), (), ("a rule",), Outcome.DRAFT),
+    ],
+)
+def test_a_pull_request_is_ready_only_when_nothing_failed(
+    statuses, left, faults, expected
+):
+    assert outcome(statuses, left, faults) is expected
+
+
+def test_a_push_that_was_taken_has_no_reason():
+    assert untaken(pushed(" ", "a1..b2"), BRANCH, True, "") is None
+
+
+@pytest.mark.parametrize("why", ["fetch first", "non-fast-forward"])
+def test_a_push_refused_for_a_commit_the_checkout_lacks_says_to_run_again(why):
+    reason = untaken(pushed("!", f"[rejected] ({why})"), BRANCH, False, "failed")
+    assert "gained a commit" in reason
+    assert "Run this again" in reason
+
+
+def test_a_push_refused_for_anything_else_gives_gits_reason():
+    said = untaken(pushed("!", "[remote rejected] (no)"), BRANCH, False, "hook said no")
+    assert said.endswith("was not taken: hook said no")
+    silent = untaken(pushed("!", "[remote rejected] (no)"), BRANCH, True, "")
+    assert silent.endswith("[remote rejected] (no)")

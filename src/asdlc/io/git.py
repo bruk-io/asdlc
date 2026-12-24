@@ -345,6 +345,21 @@ def push_claim(root: Path, branch: str) -> Ran:
     return Ran(done.returncode == 0, done.stdout, done.stderr)
 
 
+def push(root: Path, branch: str) -> Ran:
+    """Push a branch to the remote; `out` is what `git push --porcelain` printed.
+
+    Git is told not to ask for credentials.
+    """
+    done = subprocess.run(
+        ["git", "-C", str(root), "push", "--porcelain", "origin", branch],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    return Ran(done.returncode == 0, done.stdout, done.stderr.strip())
+
+
 def head(root: Path) -> str:
     """Give the commit the checkout is on."""
     return (_git(root, "rev-parse", "HEAD") or "").strip()

@@ -29,6 +29,12 @@ ROUTE = "repos/{owner}/{repo}/pulls"
 LIST = ("api", "--paginate", f"{ROUTE}?state=open&per_page=100")
 
 
+def comment(number: int) -> tuple[str, ...]:
+    """Give the call that comments on a pull request, with the body on stdin."""
+    route = f"repos/{{owner}}/{{repo}}/issues/{number}/comments"
+    return ("api", "-X", "POST", route, "-F", "body=@-")
+
+
 def create(branch: str, *fields: str, draft: bool = True) -> tuple[str, ...]:
     """Give the call that opens a pull request for a branch through REST."""
     kept = [word for field in fields for word in ("-f", field)]
@@ -183,12 +189,12 @@ def test_the_stand_in_takes_a_comment_from_stdin(gh):
     write_pulls(gh, pull_row(DRAFT, 3, draft=True))
     body = "## Checks\n\n`just check`\texit 0\n\n```\nC:\\path\n286 passed\n```\n"
 
-    added = stand_in(gh, "pr", "comment", "3", "--body-file", "-", input=body)
+    added = stand_in(gh, *comment(3), input=body)
     assert added.returncode == 0
-    assert calls(gh) == [["pr", "comment", "3", "--body-file", "-", body.rstrip("\n")]]
+    assert calls(gh) == [[*comment(3), body.rstrip("\n")]]
     assert held_pulls(gh) == [pull_row(DRAFT, 3, draft=True)]
 
-    lost = stand_in(gh, "pr", "comment", "4", "--body-file", "-", input="late")
+    lost = stand_in(gh, *comment(4), input="late")
     assert (lost.returncode, "no open pull request 4" in lost.stderr) == (1, True)
 
 
@@ -212,7 +218,7 @@ def test_the_stand_in_fails_on_the_one_call_it_is_told_to(gh, named):
     asked = {
         "list": LIST,
         "create": create(DRAFT),
-        "comment": ("pr", "comment", "1", "--body-file", "-"),
+        "comment": comment(1),
         "ready": ("pr", "ready", "1"),
     }
     gh.fail.write_text(f"{named}\n")
@@ -298,3 +304,18 @@ def test_a_pull_request_is_marked_ready_and_made_a_draft_again(remote, gh):
 
     gone = github.set_ready(remote, 9, ready=True)
     assert (gone.ok, gone.err) == (False, "gh stand-in: no open pull request 9")
+
+
+def test_a_comment_is_added_over_rest_with_its_body_on_stdin(gh, remote):
+    write_pulls(gh, pull_row(DRAFT, 3, draft=True))
+    body = "## Checks\n\n@not-a-file\n"
+
+    assert github.comment(remote, 3, body).ok
+    assert calls(gh) == [[*comment(3), body.rstrip("\n")]]
+
+
+def test_a_comment_that_cannot_be_added_gives_what_the_program_said(gh, remote):
+    gh.fail.write_text("comment\n")
+    added = github.comment(remote, 3, "body")
+
+    assert (added.ok, "told to fail" in added.err) == (False, True)
