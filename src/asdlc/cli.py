@@ -962,9 +962,13 @@ def task_stop(options: Options, id: str, message: str) -> None:
     made, broken = _faults(root, decided.task, expected)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
     commit = git.head(root)
-    if build.plan_only(decided.task.size, made, decided.task.slug, decided.task.name):
+    changed_files = git.changed_since(root, git.REMOTE_MAIN)
+    task_ = decided.task
+    if build.plan_only(task_.size, made, changed_files, task_.slug, task_.name):
         _push(root, branch, commit, expected)
         added = github.comment(root, theirs.number, pull.plan_comment(commit, message))
+        # A plan is there to be read, so one marked ready by hand is a draft again.
+        _mark(root, theirs, build.Outcome.DRAFT)
         if not added.ok:
             if added.err:
                 click.echo(added.err, err=True)

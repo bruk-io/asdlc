@@ -13,7 +13,15 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
-from tests.conftest import calls, commit_files, git, held_pulls, second_clone
+from tests.conftest import (
+    calls,
+    commit_files,
+    git,
+    held_pulls,
+    pull_row,
+    second_clone,
+    write_pulls,
+)
 
 ENDPOINT = "claims/01-endpoint"
 BRANCH = f"task/{ENDPOINT}"
@@ -577,3 +585,26 @@ def test_a_merge_of_main_between_the_plan_and_the_code_is_passed_over(panel, gh)
 
     assert done.exit_code == 0, done.output
     assert done.stdout == f"{LINK}\tready\n"
+
+
+def test_code_added_in_a_merge_commit_is_checked(panel, gh):
+    commit_files(panel, PANEL_PLAN, "plan")
+    checks_on_main(panel, "touch ran\n")
+    git(panel, "fetch", "-q")
+    git(panel, "merge", "-q", "--no-commit", "--no-ff", "origin/main")
+    commit_files(panel, {"ui/panel.py": "ok = True\n"}, "merge")
+
+    done = stop_panel(panel)
+
+    assert "plan\n" not in done.stdout, done.output
+    assert (panel / "ran").exists()
+
+
+def test_a_plan_alone_on_a_ready_pull_request_makes_it_a_draft(panel, gh):
+    commit_files(panel, PANEL_PLAN, "plan")
+    write_pulls(gh, pull_row(f"task/{PANEL}", 1, draft=False))
+
+    done = stop_panel(panel)
+
+    assert done.stdout == f"{LINK}\tplan\n", done.output
+    assert held_pulls(gh)[0]["draft"] is True

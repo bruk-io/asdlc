@@ -869,7 +869,14 @@ def test_the_commits_that_break_a_rule(size, commits, expected):
     ],
 )
 def test_a_branch_that_holds_only_the_tasks_plan(size, commits, expected):
-    assert plan_only(size, commits, "claims", "02-panel") is expected
+    changed = sorted({path for one in commits for path in one.files})
+    assert plan_only(size, commits, changed, "claims", "02-panel") is expected
+
+
+def test_code_that_only_a_merge_commit_holds_is_not_a_plan_alone():
+    changed = (*OWN_PLAN.files, "ui/panel.py")
+
+    assert plan_only("8", (BEGUN, OWN_PLAN), changed, "claims", "02-panel") is False
 
 
 def test_a_commit_at_fault_is_named_with_its_rule():

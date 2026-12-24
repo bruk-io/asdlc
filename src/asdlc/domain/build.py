@@ -619,16 +619,24 @@ def _own_plan(slug: str, task: str) -> tuple[str, ...]:
     return (f"intent/{slug}/tasks/{task}/plan.md",)
 
 
-def plan_only(size: str, commits: Sequence[Commit], slug: str, task: str) -> bool:
+def plan_only(
+    size: str,
+    commits: Sequence[Commit],
+    changed: Sequence[str],
+    slug: str,
+    task: str,
+) -> bool:
     """Say whether a task of size 8 has only its plan on its branch so far.
 
     `commits` are those the branch has and main lacks, oldest first, without
-    merge commits. However many there are: a plan revised after a person read it
-    is still only a plan.
+    merge commits, and `changed` the files the branch changes against main, which
+    holds what a merge commit added too. However many commits there are: a plan
+    revised after a person read it is still only a plan.
     """
     work = _after_start(commits, f"{slug}/{task}")
     plan = _own_plan(slug, task)
-    return size == "8" and bool(work) and all(one.files == plan for one in work)
+    only = tuple(changed) == plan and all(one.files == plan for one in work)
+    return size == "8" and bool(work) and only
 
 
 def faults(
