@@ -306,10 +306,10 @@ def test_a_fetch_that_fails_stops_it(started, gh):
 
 
 def test_a_check_that_fetches_cannot_let_the_push_write_over_a_new_commit(started, gh):
-    other = second_clone(started)
+    other = started.parent / "second"  # the clone `checks_on_main` makes
+    checks_on_main(started, f"git -C {other} push -q origin {BRANCH}; git fetch -q\n")
     git(other, "switch", "-q", BRANCH)
     git(other, "commit", "-q", "--allow-empty", "-m", "late")
-    checks_on_main(started, f"git -C {other} push -q origin; git fetch -q\n")
     build(started, status="ok = True\n")
 
     done = stop(started)
