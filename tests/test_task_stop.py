@@ -360,3 +360,45 @@ def test_a_fetch_during_the_merges_cannot_widen_the_lease(started, gh):
     assert done.exit_code == 1, done.output
     assert theirs(started) == git(other, "rev-parse", BRANCH).strip()
     assert comments(gh) == []
+
+
+def test_a_conflict_that_is_resolved_and_committed_lets_the_next_run_go_on(started, gh):
+    other = second_clone(started)
+    commit_files(other, {"api/status.py": "theirs\n"}, "theirs")
+    git(other, "push", "-q", "origin", "main")
+    build(started, status="mine\n")
+    assert stop(started).exit_code == 1
+    (started / "api" / "status.py").write_text("both\n")
+    git(started, "add", "-A")
+
+    staged = stop(started)
+    git(started, "commit", "-q", "--no-edit")
+    done = stop(started)
+
+    assert staged.exit_code == 1, staged.output
+    assert "Commit the merge" in staged.stderr
+    assert done.exit_code == 0, done.output
+    assert theirs(started) == head(started)
+
+
+def test_a_branch_moved_back_after_the_merges_does_not_write_over_theirs(started, gh):
+    wanted = their_commit_on_the_branch(started)
+    other = started.parent / "second"
+    git(other, "switch", "-q", "main")
+    commit_files(other, {"api/main.py": "x\n"}, "main moves")
+    git(other, "push", "-q", "origin", "main")
+    build(started, status="ok = True\n")
+    hook = started / ".git" / "hooks" / "post-merge"
+    hook.write_text(
+        "#!/bin/sh\nunset GIT_DIR\n"
+        "git merge-base --is-ancestor origin/main HEAD || exit 0\n"
+        "[ -e .git/once ] && exit 0\ntouch .git/once\n"
+        f"git reset -q --hard {head(started)}\ngit merge -q --no-edit origin/main\n"
+    )
+    hook.chmod(0o755)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert "would write over it" in done.stderr
+    assert (theirs(started), comments(gh)) == (wanted, [])

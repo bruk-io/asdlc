@@ -785,7 +785,14 @@ def _merge_in(options: Options, root: Path, branch: str, ref: str, name: str) ->
     merged = git.merge(root, ref)
     if merged and not git.lacks(root, "HEAD", ref):
         return
-    if merged or not git.merging(root):
+    if merged:
+        raise _fail(
+            f"git merged {name} into '{branch}' without committing it, as "
+            "--no-commit or --squash in its configuration does. Undo that merge "
+            "and remove the setting",
+            FAILED,
+        )
+    if not git.merging(root):
         raise _fail(f"git would not merge {name} into '{branch}'", FAILED)
     left = git.conflicts(root)
     _conflicts(options, left)
@@ -868,7 +875,9 @@ def task_stop(options: Options, id: str) -> None:
     commit = git.head(root)
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
     left = git.uncommitted(root)
-    changed = build.moved(commit, git.head(root))
+    changed = build.moved(commit, git.head(root)) or build.dropped(
+        branch, git.lacks(root, commit, expected)
+    )
     if changed is not None:
         raise _fail(changed, FAILED)
     pushed = git.push(root, branch, commit, expected)

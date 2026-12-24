@@ -14,6 +14,7 @@ from asdlc.domain.build import (
     answer,
     check_lines,
     claimed,
+    dropped,
     has_start,
     leftover,
     lost_claim,
@@ -769,3 +770,8 @@ def test_the_pull_request_is_changed_only_to_match_the_outcome(result, draft, ex
     now = None if draft is None else Pull(BRANCH, 7, LINK, draft)
 
     assert must_mark(result, now) is expected
+
+
+def test_a_branch_that_lost_the_remotes_commit_is_not_pushed():
+    assert dropped(BRANCH, False) is None
+    assert "would write over it" in dropped(BRANCH, True)

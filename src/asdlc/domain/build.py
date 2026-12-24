@@ -513,3 +513,17 @@ def must_mark(outcome: Outcome, now: Pull | None) -> bool:
     """
     draft = outcome is Outcome.DRAFT
     return draft if now is None else now.draft != draft
+
+
+def dropped(branch: str, lacking: bool) -> str | None:
+    """Say why a branch is not pushed when it has lost the remote's commit.
+
+    `lacking` says the commit to be pushed does not contain the one the remote's
+    branch was read at. The push is leased, so it would write over that one.
+    """
+    if not lacking:
+        return None
+    return (
+        f"the checkout no longer holds what the remote has on '{branch}', so a "
+        "push would write over it. Nothing was pushed or posted. Run this again"
+    )
