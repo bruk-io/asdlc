@@ -799,20 +799,51 @@ def _merge_in(options: Options, root: Path, branch: str, ref: str, name: str) ->
     raise _fail(build.unmerged(branch, left, found=False, source=name), FAILED)
 
 
-def _guarded(options: Options, root: Path, branch: str) -> None:
-    """Refuse a branch that changes nothing, or a file the guard denies."""
+def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
+    """Refuse a branch that changes nothing, or a file the guard denies.
+
+    Give the files the guard marks.
+    """
     changed = git.changed_since(root, git.REMOTE_MAIN)
     if not changed:
         raise _fail(f"'{branch}' changes no file, so there is nothing to stop", FAILED)
     found = guard(branch, changed, git.documents_on(root, git.REMOTE_MAIN))
     denied = tuple(ruling for ruling in found if ruling.verdict is Verdict.DENY)
     if not denied:
-        return
+        return tuple(one.path for one in found if one.verdict is Verdict.MARK)
     for ruling in denied:
         click.echo(text.ruling_line(ruling))
     raise _fail(
         f"the guard denies what '{branch}' changes, so it is not pushed", FAILED
     )
+
+
+def _comment(
+    root: Path,
+    commit: str,
+    results: tuple[tuple[str, int, str], ...],
+    left: tuple[str, ...],
+    marks: tuple[str, ...],
+    message: str,
+) -> str:
+    """Word the comment with local paths replaced and the outputs cut to fit."""
+    paths = str(root), str(git.main_checkout(root)), str(Path.home())
+    outputs = [build.stand_ins(printed, *paths) for _, _, printed in results]
+    span = f"{git.REMOTE_MAIN}..{commit}"
+    marked = tuple(
+        (path, tuple(map(build.clipped, git.messages(root, span, path))))
+        for path in marks
+    )
+
+    def worded(printed: list[str] | tuple[str, ...]) -> str:
+        rows = [
+            (line, status, out)
+            for (line, status, _), out in zip(results, printed, strict=True)
+        ]
+        return pull.comment(commit, rows, left, marked, message)
+
+    # The rest of the comment is measured first; the outputs get what is left.
+    return worded(build.fitted(outputs, build.ROOM - len(worded([""] * len(outputs)))))
 
 
 def _mark(root: Path, theirs: Pull, outcome: build.Outcome) -> None:
@@ -843,8 +874,9 @@ def _mark(root: Path, theirs: Pull, outcome: build.Outcome) -> None:
 
 @task.command("stop", context_settings=_SETTINGS)
 @click.argument("id")
+@click.option("--message", default="", help="Text to add to the comment.")
 @universal
-def task_stop(options: Options, id: str) -> None:
+def task_stop(options: Options, id: str, message: str) -> None:
     """Run the checks on a started task, push it, and mark it ready or draft.
 
     The target is <slug>/<task>, and the checkout has to be on its branch with
@@ -856,6 +888,11 @@ def task_stop(options: Options, id: str) -> None:
     _, name = _split(id)
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
+    if len(message) > build.MESSAGE_LIMIT:
+        raise click.UsageError(
+            f"--message is {len(message)} characters, and the most is "
+            f"{build.MESSAGE_LIMIT}"
+        )
     root = _top(options)
     _fetched(options, must=True)
     found = read_start(root, id)
@@ -870,7 +907,7 @@ def task_stop(options: Options, id: str) -> None:
     # move the remote's branch, and the push below is leased on this commit.
     expected = git.commit_at(root, f"refs/remotes/origin/{branch}")
     _merge_in(options, root, branch, expected, f"the remote's '{branch}'")
-    _guarded(options, root, branch)
+    marks = _guarded(options, root, branch)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
     commit = git.head(root)
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
@@ -885,7 +922,8 @@ def task_stop(options: Options, id: str) -> None:
     if refused is not None:
         raise _fail(refused, FAILED)
     outcome = build.outcome([status for _, status, _ in results], left)
-    added = github.comment(root, theirs.number, pull.comment(commit, results, left))
+    body = _comment(root, commit, results, left, marks, message)
+    added = github.comment(root, theirs.number, body)
     if not added.ok:
         if added.err:
             click.echo(added.err, err=True)

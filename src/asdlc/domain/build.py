@@ -15,6 +15,12 @@ from asdlc.domain.tasks import Pull, State, Task, branch_of, stated
 
 CHECKS = ".asdlc/checks"
 
+# GitHub refuses a comment over 65,536 characters. The comment `task stop` adds
+# is held to ROOM, so the two limits below fit inside it with its outputs cut.
+ROOM = 60_000
+MESSAGE_LIMIT = 10_000  # characters of `--message`
+COMMIT_LIMIT = 2_000  # characters of a commit message the comment quotes
+
 
 @dataclass(frozen=True)
 class Commit:
@@ -527,3 +533,54 @@ def dropped(branch: str, lacking: bool) -> str | None:
         f"the checkout no longer holds what the remote has on '{branch}', so a "
         "push would write over it. Nothing was pushed or posted. Run this again"
     )
+
+
+def stand_ins(text: str, checkout: str, main: str, home: str) -> str:
+    """Replace the local paths in a check's output with short stand-ins.
+
+    `main` is the main checkout, which is replaced only when `checkout` is a
+    linked worktree, so the two differ. The longest path goes first, so that one
+    inside another is not left half replaced.
+    """
+    names = {home: "~", main: "<repository>", checkout: "<checkout>"}
+    for path in sorted(names, key=len, reverse=True):
+        if len(path) > 1:  # a home of `/` would replace every slash
+            text = text.replace(path, names[path])
+    return text
+
+
+def _cut(output: str, room: int) -> str:
+    """Cut an output from the top, on a line, to fit a room."""
+    if len(output) <= room:
+        return output
+    lines = output.splitlines(keepends=True)
+    # The note's own length is taken from the room, at its longest.
+    left = room - len(f"[{len(lines)} lines cut]\n")
+    kept = len(lines)
+    while kept and len(lines[kept - 1]) <= left:
+        left -= len(lines[kept - 1])
+        kept -= 1
+    return f"[{kept} lines cut]\n" + "".join(lines[kept:])
+
+
+def fitted(outputs: Sequence[str], room: int) -> tuple[str, ...]:
+    """Cut outputs so that together they fit a room.
+
+    A short one is kept whole, and what it does not need goes to the longer ones.
+    """
+    shares = [0] * len(outputs)
+    order = sorted(range(len(outputs)), key=lambda at: len(outputs[at]))
+    for taken, at in enumerate(order):
+        shares[at] = min(len(outputs[at]), max(room, 0) // (len(order) - taken))
+        room -= shares[at]
+    return tuple(
+        _cut(output, share) for output, share in zip(outputs, shares, strict=True)
+    )
+
+
+def clipped(message: str) -> str:
+    """Cut a commit message to what the comment quotes of one, from its end."""
+    message = message.strip()
+    if len(message) <= COMMIT_LIMIT:
+        return message
+    return f"{message[: COMMIT_LIMIT - 6]} [cut]"

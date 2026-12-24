@@ -402,3 +402,63 @@ def test_a_branch_moved_back_after_the_merges_does_not_write_over_theirs(started
     assert done.exit_code == 1, done.output
     assert "would write over it" in done.stderr
     assert (theirs(started), comments(gh)) == (wanted, [])
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    folder = tmp_path.resolve() / "home"
+    folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
+    return folder
+
+
+def test_the_posted_output_holds_no_local_path(started, gh, home):
+    checks_on_main(started, 'pwd -P; echo "$HOME/x"\n')
+    build(started, status="ok = True\n")
+
+    assert stop(started).exit_code == 0
+    assert "\n<checkout>\n~/x\n" in comments(gh)[0]
+
+
+def test_in_a_linked_worktree_the_main_checkout_has_its_own_name(remote, gh, home):
+    tree = remote.parent / "tree"
+    git(remote, "worktree", "add", "-q", "--detach", str(tree))
+    assert run("task", "start", ENDPOINT, "--root", tree).exit_code == 0
+    checks_on_main(remote, f'pwd -P; echo {remote}; echo "$HOME"\n')
+    build(tree, status="ok = True\n")
+
+    done = stop(tree)
+
+    assert done.exit_code == 0, done.output
+    assert "\n<checkout>\n<repository>\n~\n" in comments(gh)[0]
+
+
+def test_long_output_message_and_commit_still_fit_in_a_comment(started, gh):
+    checks_on_main(started, "seq 1 30000\n")
+    plan = (started / "intent" / "claims" / "plan.md").read_text()
+    changed = {"intent/claims/plan.md": plan + "\nMore.\n", "api/status.py": "x\n"}
+    commit_files(started, changed, "why the plan changed\n\n" + "long " * 2000)
+
+    done = stop(started, "--message", "m" * 10_000)
+
+    assert done.exit_code == 0, done.output
+    [comment] = comments(gh)
+    assert len(comment) < 65_536
+    for words in (
+        "lines cut]",
+        "\n30000\n",
+        "`intent/claims/plan.md`",
+        "why the plan changed",
+        "m" * 10_000,
+    ):
+        assert words in comment
+
+
+def test_a_message_that_is_too_long_is_bad_usage_and_nothing_is_done(started, gh):
+    build(started, status="ok = True\n")
+    before = theirs(started)
+
+    done = stop(started, "--message", "m" * 10_001)
+
+    assert done.exit_code == 2, done.output
+    assert (theirs(started), comments(gh)) == (before, [])
