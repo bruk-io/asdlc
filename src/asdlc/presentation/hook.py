@@ -5,6 +5,7 @@ from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.guard import Ruling
+from asdlc.domain.merge import GRANT_COMMAND, Refusal, Why
 
 GIT_HOOKS = ("pre-push",)
 _MARK = "# written by asdlc hook new"
@@ -17,6 +18,34 @@ def push_denial(branch: str, denied: Sequence[Ruling]) -> str:
         f"asdlc guard: the branch '{branch}' changes files it may not, so it was "
         "not pushed.\n" + "\n".join(lines)
     )
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
+    )
+
+
+def merge_denial(refused: Refusal) -> str:
+    """Give the JSON that refuses a merge or a push to main, and what to do instead."""
+    ask = {
+        Why.NO_GRANT: (
+            "A person has not allowed it in this session. Ask them to type "
+            f"/{GRANT_COMMAND}, or to do it themselves."
+        ),
+        Why.SUBAGENT: (
+            "A grant covers the session's main agent only, and you are a "
+            "subagent. Report back and leave it to the main agent."
+        ),
+        Why.TYPED_ONLY: (
+            f"Only a person typing /{GRANT_COMMAND} records a grant. Ask them to "
+            "type it in the session."
+        ),
+    }[refused.why]
+    reason = f"asdlc: refused, because this command {refused.act}. {ask}"
     return json.dumps(
         {
             "hookSpecificOutput": {

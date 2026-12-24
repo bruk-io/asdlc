@@ -23,9 +23,9 @@ from asdlc.domain import build, scaffold
 from asdlc.domain.documents import Document, Finding, Kind, Mark, step_delivers
 from asdlc.domain.guard import Verdict, guard, waiting
 from asdlc.domain.lint import library
-from asdlc.domain.merge import GRANT_COMMAND
+from asdlc.domain.merge import GRANT_COMMAND, Act, acts, refusal
 from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
-from asdlc.domain.shell import push_folder
+from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
     Pull,
     Task,
@@ -39,6 +39,7 @@ from asdlc.domain.tasks import (
 from asdlc.io import checks, files, git, github, grants
 from asdlc.io.hook import (
     read_file_write,
+    read_gated_call,
     read_session,
     read_shell_command,
     read_typed_command,
@@ -1231,6 +1232,39 @@ def _grant_hook() -> None:
         raise _fail("no grant: the session id cannot name a file", FAILED)
 
 
+def _where(cwd: Path, folders: set[str]) -> dict[str, tuple[str, str]]:
+    """Give the branch and push destination of each folder whose repo uses asdlc."""
+    found = {}
+    for folder in folders:
+        target = cwd / Path(folder).expanduser()
+        # A folder named by a variable, or not made yet, is judged from here.
+        root = git.repository(target if target.is_dir() else cwd)
+        ref = git.base(root) if root else None
+        if root and ref and git.documents_on(root, ref):
+            found[folder] = (git.current_branch(root), git.push_destination(root))
+    return found
+
+
+def _merge_hook() -> None:
+    call = read_gated_call(sys.stdin)
+    if call is None:
+        return
+    found = parts(call.command) if call.command else ()
+    where = _where(call.cwd, {part.folder for part in found} or {""})
+    if not where:
+        return  # no repository here uses asdlc, so nothing is refused
+    if call.command:
+        done = acts([part for part in found if part.folder in where], where)
+    else:
+        done = (Act.MERGE,)
+    if not done:
+        return
+    granted = grants.held(_grants(), call.session)
+    refused = refusal(done, granted, call.agent)
+    if refused:
+        click.echo(hook_text.merge_denial(refused))
+
+
 def _revoke_hook() -> None:
     grants.remove(_grants(), read_session(sys.stdin))
 
@@ -1239,6 +1273,7 @@ _HOOKS = {
     "grant": _grant_hook,
     "guard": _guard_hook,
     "lint": _lint_hook,
+    "merge": _merge_hook,
     "revoke": _revoke_hook,
 }
 
@@ -1254,7 +1289,7 @@ def hook() -> None:
 def hook_run(options: Options, name: str) -> None:
     """Run one hook. It reads the tool call as JSON on standard input.
 
-    The target is the hook's name. The hooks are: grant, guard, lint, revoke.
+    The target is the hook's name. The hooks are: grant, guard, lint, merge, revoke.
     """
     if name not in _HOOKS:
         raise _fail(f"no hook '{name}'. The hooks are: {', '.join(_HOOKS)}", NO_TARGET)

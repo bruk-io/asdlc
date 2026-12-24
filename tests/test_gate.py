@@ -1,0 +1,66 @@
+"""`run-gate`: what stands between Claude and main when asdlc cannot answer."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import ROOT
+
+GATE = ROOT / "plugins" / "asdlc" / "scripts" / "run-gate"
+
+
+def run_gate(command: str, cwd: Path, data: Path) -> subprocess.CompletedProcess[str]:
+    call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    return subprocess.run(
+        [str(GATE), "merge"],
+        input=json.dumps(call),
+        env={"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_DATA": str(data)},
+        capture_output=True,
+        text=True,
+    )
+
+
+def install(data: Path, script: str) -> None:
+    asdlc = data / "asdlc" / "venv" / "bin" / "asdlc"
+    asdlc.parent.mkdir(parents=True)
+    asdlc.write_text(f"#!/bin/sh\n{script}\n")
+    asdlc.chmod(0o755)
+
+
+@pytest.mark.parametrize("installed", [None, "exit 1"], ids=["missing", "failing"])
+@pytest.mark.parametrize("command", ["gh pr merge 5", "git push"])
+def test_a_merge_or_push_is_refused_when_asdlc_cannot_judge_it(
+    repository, tmp_path_factory, installed, command
+):
+    data = tmp_path_factory.mktemp("data")
+    if installed:
+        install(data, installed)
+
+    done = run_gate(command, repository, data)
+
+    assert done.returncode == 2
+    assert "refused" in done.stderr
+
+
+def test_another_command_is_let_through_so_the_install_can_be_repaired(
+    repository, tmp_path_factory
+):
+    done = run_gate("which uv", repository, tmp_path_factory.mktemp("data"))
+
+    assert done.returncode == 0
+    assert "not checked" in json.loads(done.stdout)["systemMessage"]
+
+
+def test_a_repository_that_does_not_use_asdlc_is_left_alone(tmp_path):
+    assert run_gate("git push", tmp_path, tmp_path / "data").returncode == 0
+
+
+def test_what_asdlc_answers_is_passed_on(repository, tmp_path_factory):
+    data = tmp_path_factory.mktemp("data")
+    install(data, 'cat >/dev/null; echo "$@"')
+
+    done = run_gate("git push", repository, data)
+
+    assert (done.returncode, done.stdout) == (0, "hook run merge\n")

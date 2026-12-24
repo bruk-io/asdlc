@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run one of asdlc's hooks that stand between Claude and main: run-gate <hook>.
+#
+# When asdlc is missing or fails, a merge or a push is refused in a repository
+# that uses asdlc, one with intent/ on its main. Every other command is let
+# through, so that a broken install can still be repaired from the session.
+
+input=$(cat)
+asdlc="${CLAUDE_PLUGIN_DATA:-}/asdlc/venv/bin/asdlc"
+if [ -x "$asdlc" ] && printf '%s' "$input" | "$asdlc" hook run "$1"; then
+    exit 0
+fi
+
+why="asdlc: the hook '$1' could not run"
+
+case $input in
+*merge* | *push*) ;;
+*)
+    printf '{"systemMessage": "%s, so this command was not checked"}\n' "$why"
+    exit 0
+    ;;
+esac
+
+cwd=$(printf '%s' "$input" | sed -n 's/.*"cwd" *: *"\([^"]*\)".*/\1/p')
+for ref in origin/main main; do
+    git -C "${cwd:-.}" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || continue
+    [ -n "$(git -C "${cwd:-.}" ls-tree --name-only "$ref" -- intent 2>/dev/null)" ] ||
+        exit 0
+    echo "$why, so this merge or push was refused. Ask the person to start a new session with uv installed and the network up" >&2
+    exit 2
+done
+exit 0

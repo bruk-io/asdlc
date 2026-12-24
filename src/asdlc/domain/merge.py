@@ -6,6 +6,7 @@ it: the hooks built on it stop accidents, and are no sandbox.
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 
 from asdlc.domain.shell import Part
@@ -19,7 +20,7 @@ class Act(StrEnum):
 
     MERGE = "merges a pull request or a branch"
     PUSH = "would move main"
-    GRANT = "starts a session with the grant command typed for it"
+    GRANT = "records a grant no person typed"
 
 
 _ROUTE = re.compile(r"repos/.+/(pulls/[^/]+/merge|merges|git/refs/heads/main)$")
@@ -56,7 +57,7 @@ def _gh_merges(words: Sequence[str]) -> bool:
         return after[:1] == ["merge"] and not harmless & set(after)
     if rest[:1] != ["api"]:
         return False
-    if "graphql" in rest:
+    if any(word.strip("/") == "graphql" for word in rest):
         return any(name in word for word in rest for name in _MUTATIONS)
     routes = (word.partition("?")[0].strip("/") for word in rest[1:])
     return any(map(_ROUTE.search, routes)) and _method(rest) != "GET"
@@ -94,6 +95,15 @@ def _push_moves(args: Sequence[str], branch: str, destination: str) -> bool:
     return (destination or branch) == MAIN
 
 
+def _runs_grant_hook(words: Sequence[str]) -> bool:
+    """Say whether a command runs the hook that records a grant."""
+    names = [word.rpartition("/")[2] for word in words]
+    return any(
+        names[at : at + 4] == ["asdlc", "hook", "run", "grant"]
+        for at in range(len(names))
+    )
+
+
 def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
     """Say what one command does that needs a grant; None when it does nothing such.
 
@@ -108,11 +118,44 @@ def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
         return Act.MERGE
     if program == "claude" and any(GRANT_COMMAND in word for word in args):
         return Act.GRANT
+    if _runs_grant_hook(words):
+        return Act.GRANT
     if program != "git":
         return None
     rest = _after_options(args, _GIT_VALUES)
     if rest[:1] == ["push"] and _push_moves(rest[1:], branch, destination):
         return Act.PUSH
+    return None
+
+
+class Why(StrEnum):
+    """Why a command is refused."""
+
+    NO_GRANT = "no grant"
+    SUBAGENT = "a subagent"
+    TYPED_ONLY = "typed only"
+
+
+@dataclass(frozen=True)
+class Refusal:
+    act: Act
+    why: Why
+
+
+def refusal(done: Sequence[Act], granted: bool, agent: str) -> Refusal | None:
+    """Say why a call that does these things is refused; None when it is not.
+
+    `granted` says whether a person typed the grant command in this session, and
+    `agent` is a subagent's id, empty for the main agent. Nothing grants the
+    recording of a grant: only the person's typing does that.
+    """
+    for one in done:
+        if one is Act.GRANT:
+            return Refusal(one, Why.TYPED_ONLY)
+        if agent:
+            return Refusal(one, Why.SUBAGENT)
+        if not granted:
+            return Refusal(one, Why.NO_GRANT)
     return None
 
 

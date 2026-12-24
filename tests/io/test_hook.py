@@ -6,9 +6,11 @@ import pytest
 
 from asdlc.io.hook import (
     FileWrite,
+    GatedCall,
     ShellCommand,
     Typed,
     read_file_write,
+    read_gated_call,
     read_session,
     read_shell_command,
     read_typed_command,
@@ -150,3 +152,15 @@ def test_a_submitted_prompt_is_not_a_typed_command():
 def test_any_events_session_can_be_read():
     assert read_session(sent(hook_event_name="SessionEnd", session_id="s1")) == "s1"
     assert read_session(sent(hook_event_name="SessionEnd")) == ""
+
+
+def test_a_shell_command_and_a_tool_that_merges_are_gated_calls():
+    assert read_gated_call(call()) == GatedCall("echo main", Path("/work"), "s1", "")
+
+    tool = sent(tool_name="mcp__github__merge_pull_request", session_id="s1", cwd="/w")
+    assert read_gated_call(tool) == GatedCall("", Path("/w"), "s1", "")
+
+
+def test_any_other_tool_is_not_a_gated_call():
+    assert read_gated_call(sent(tool_name="mcp__github__get_pull_request")) is None
+    assert read_gated_call(sent(tool_name="Write", tool_input={})) is None

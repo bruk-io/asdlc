@@ -2,7 +2,7 @@
 
 import pytest
 
-from asdlc.domain.merge import Act, act
+from asdlc.domain.merge import Act, Refusal, Why, act, refusal
 from asdlc.domain.merge import acts as line_acts
 from asdlc.domain.shell import parts
 
@@ -151,3 +151,37 @@ def test_a_push_behind_a_timeout():
 )
 def test_what_only_looks_like_it(line):
     assert along(line) == set()
+
+
+@pytest.mark.parametrize(
+    ("done", "granted", "agent", "why"),
+    [
+        ((Act.MERGE,), False, "", Why.NO_GRANT),
+        ((Act.PUSH,), True, "a1", Why.SUBAGENT),
+        ((Act.GRANT,), True, "", Why.TYPED_ONLY),
+    ],
+)
+def test_why_a_call_is_refused(done, granted, agent, why):
+    assert refusal(done, granted, agent) == Refusal(done[0], why)
+
+
+def test_the_main_agent_with_a_grant_may_merge_and_push():
+    assert refusal((Act.MERGE, Act.PUSH), True, "") is None
+    assert refusal((), False, "a1") is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "asdlc hook run grant",
+        "echo '{}' | uv run asdlc hook run grant",
+    ],
+)
+def test_running_the_grant_hook_is_a_grant_nobody_typed(line):
+    assert along(line) == {Act.GRANT}
+
+
+def test_a_graphql_route_with_a_slash_is_still_graphql():
+    assert along("gh api /graphql -f query='mutation { mergePullRequest }'") == {
+        Act.MERGE
+    }

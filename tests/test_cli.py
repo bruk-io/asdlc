@@ -4,6 +4,7 @@ The grammar is `asdlc <noun> <verb> [target] [flags]`.
 """
 
 import json
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -258,7 +259,7 @@ def test_a_hook_that_matches_nothing_is_status_3():
     done = run("hook", "run", "nothing", input="{}")
     assert (
         done.exit_code,
-        "The hooks are: grant, guard, lint, revoke" in done.stderr,
+        "The hooks are: grant, guard, lint, merge, revoke" in done.stderr,
     ) == (3, True)
     done = run("hook", "new", "nothing")
     assert (done.exit_code, "The git hooks are: pre-push" in done.stderr) == (3, True)
@@ -568,3 +569,43 @@ def test_typing_the_command_grants_its_session_until_it_ends(tmp_path, monkeypat
     ended = json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1"})
     done = CliRunner().invoke(cli, ["hook", "run", "revoke"], input=ended)
     assert (done.exit_code, grant.exists()) == (0, False)
+
+
+def _bash(command: str, cwd: Path, **more: str) -> str:
+    return json.dumps(
+        {
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "cwd": str(cwd),
+            "session_id": "s1",
+            **more,
+        }
+    )
+
+
+def _merge_hook(given: str) -> str:
+    done = CliRunner().invoke(cli, ["hook", "run", "merge"], input=given)
+    assert done.exit_code == 0, done.output
+    return done.stdout
+
+
+def test_a_merge_is_refused_until_the_session_has_a_grant(
+    repository, tmp_path_factory, monkeypatch
+):
+    data = tmp_path_factory.mktemp("data")
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
+    call = _bash("gh pr merge 5", repository)
+
+    assert "/asdlc:allow-merge" in _merge_hook(call)
+    assert "deny" in _merge_hook(_bash("git push", repository))
+
+    CliRunner().invoke(cli, ["hook", "run", "grant"], input=_typed("asdlc:allow-merge"))
+    assert _merge_hook(call) == ""
+    assert "subagent" in _merge_hook(_bash("gh pr merge 5", repository, agent_id="a"))
+    assert "deny" in _merge_hook(_bash("gh pr merge 5", repository, session_id="s2"))
+
+
+def test_nothing_is_refused_where_main_has_no_intent(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "data"))
+
+    assert _merge_hook(_bash("gh pr merge 5 && git push origin main", tmp_path)) == ""

@@ -1,5 +1,5 @@
 {
-  "description": "asdlc: install the command when a session starts, lint a document as soon as Claude writes it, guard a branch before Claude pushes it, and record a person's grant to merge",
+  "description": "asdlc: install the command when a session starts, lint a document as soon as Claude writes it, guard a branch before Claude pushes it, and refuse a merge or a push to main that no person allowed",
   "hooks": {
     "SessionStart": [
       {
@@ -23,6 +23,28 @@
       }
     ],
     "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate\" merge",
+            "timeout": 60,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__merge_pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate\" merge",
+            "timeout": 60,
+            "onFailure": "block"
+          }
+        ]
+      },
       {
         "matcher": "Bash",
         "hooks": [
