@@ -108,8 +108,29 @@ def test_a_case_with_no_graders_at_all_is_named():
     )
 
 
+def loads_itself(skill: str) -> bool:
+    """Say whether the model can load a skill, given the text of its SKILL.md.
+
+    One with `disable-model-invocation: true` is only ever typed by a person, so
+    no run can show the model taking it up or leaving it, and it needs no cases.
+    """
+    front = yaml.safe_load(skill.split("---\n")[1])
+    return front.get("disable-model-invocation") is not True
+
+
+def test_a_skill_only_a_person_can_load_needs_no_cases():
+    typed = "---\nname: x\ndisable-model-invocation: true\n---\nbody\n"
+    assert not loads_itself(typed)
+
+
+@pytest.mark.parametrize("front", ["name: x", "disable-model-invocation: false"])
+def test_a_skill_the_model_can_load_is_still_held_to_its_cases(front):
+    assert loads_itself(f"---\n{front}\n---\ndisable-model-invocation: true\n")
+
+
 def skills_in_the_plugin() -> tuple[str, ...]:
-    return tuple(sorted(p.parent.name for p in PLUGIN.glob("skills/*/SKILL.md")))
+    files = PLUGIN.glob("skills/*/SKILL.md")
+    return tuple(sorted(p.parent.name for p in files if loads_itself(p.read_text())))
 
 
 def cases_in_the_plugin() -> tuple[Case, ...]:

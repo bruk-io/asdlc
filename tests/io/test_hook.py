@@ -9,6 +9,7 @@ from asdlc.io.hook import (
     ShellCommand,
     Typed,
     read_file_write,
+    read_session,
     read_shell_command,
     read_typed_command,
 )
@@ -144,3 +145,8 @@ def test_a_submitted_prompt_is_not_a_typed_command():
     )
 
     assert read_typed_command(submitted) is None
+
+
+def test_any_events_session_can_be_read():
+    assert read_session(sent(hook_event_name="SessionEnd", session_id="s1")) == "s1"
+    assert read_session(sent(hook_event_name="SessionEnd")) == ""

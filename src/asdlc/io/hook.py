@@ -86,3 +86,12 @@ def read_typed_command(stream: TextIO) -> Typed | None:
     if payload.get("hook_event_name") != "UserPromptExpansion" or not command:
         return None
     return Typed(command, payload.get("session_id") or "")
+
+
+def read_session(stream: TextIO) -> str:
+    """Read a hook payload and give the id of the session it is from.
+
+    Raises:
+        json.JSONDecodeError: The stream did not hold the JSON a hook is sent.
+    """
+    return json.load(stream).get("session_id") or ""

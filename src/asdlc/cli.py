@@ -10,6 +10,7 @@ compare with; 130 interrupted.
 """
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from asdlc.domain import build, scaffold
 from asdlc.domain.documents import Document, Finding, Kind, Mark, step_delivers
 from asdlc.domain.guard import Verdict, guard, waiting
 from asdlc.domain.lint import library
+from asdlc.domain.merge import GRANT_COMMAND
 from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
 from asdlc.domain.shell import push_folder
 from asdlc.domain.tasks import (
@@ -34,8 +36,13 @@ from asdlc.domain.tasks import (
     stated,
     tasks,
 )
-from asdlc.io import checks, files, git, github
-from asdlc.io.hook import read_file_write, read_shell_command
+from asdlc.io import checks, files, git, github, grants
+from asdlc.io.hook import (
+    read_file_write,
+    read_session,
+    read_shell_command,
+    read_typed_command,
+)
 from asdlc.presentation import data, output, pull, text
 from asdlc.presentation import hook as hook_text
 
@@ -1208,7 +1215,32 @@ def _guard_hook() -> None:
         click.echo(hook_text.push_denial(name, denied))
 
 
-_HOOKS = {"guard": _guard_hook, "lint": _lint_hook}
+def _grants() -> Path:
+    """Give the folder the grants are kept in, under the plugin's own data."""
+    data = os.environ.get("CLAUDE_PLUGIN_DATA")
+    if not data:
+        raise _fail("CLAUDE_PLUGIN_DATA is not set: this hook is the plugin's", FAILED)
+    return Path(data) / "asdlc" / "grants"
+
+
+def _grant_hook() -> None:
+    typed = read_typed_command(sys.stdin)
+    if typed is None or typed.command != GRANT_COMMAND:
+        return  # nobody typed the command, so there is nothing to record
+    if not grants.write(_grants(), typed.session):
+        raise _fail("no grant: the session id cannot name a file", FAILED)
+
+
+def _revoke_hook() -> None:
+    grants.remove(_grants(), read_session(sys.stdin))
+
+
+_HOOKS = {
+    "grant": _grant_hook,
+    "guard": _guard_hook,
+    "lint": _lint_hook,
+    "revoke": _revoke_hook,
+}
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1222,7 +1254,7 @@ def hook() -> None:
 def hook_run(options: Options, name: str) -> None:
     """Run one hook. It reads the tool call as JSON on standard input.
 
-    The target is the hook's name. The hooks are: guard, lint.
+    The target is the hook's name. The hooks are: grant, guard, lint, revoke.
     """
     if name not in _HOOKS:
         raise _fail(f"no hook '{name}'. The hooks are: {', '.join(_HOOKS)}", NO_TARGET)

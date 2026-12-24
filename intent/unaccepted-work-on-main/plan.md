@@ -51,7 +51,7 @@ Groundwork for step 4. `src/asdlc/domain/shell.py` already splits a command line
 ### Step 3: The grant
 - delivers: R3, R4, R7, R8
 
-`plugins/asdlc/skills/allow-merge/SKILL.md` with `disable-model-invocation: true`. `src/asdlc/io/grants.py` writes, reads and removes `grants/<session id>` under `CLAUDE_PLUGIN_DATA`, and refuses a session id that is not letters, digits, `-` and `_`. `src/asdlc/cli.py` gains `hook run grant` and `hook run revoke`. `hooks.json` registers them on `UserPromptExpansion` and `SessionEnd`. `tests/test_evals.py` passes over a skill that the model cannot load, as agreed under C6, with a test that a skill the model can load is still held to both cases.
+`plugins/asdlc/skills/allow-merge/SKILL.md` with `disable-model-invocation: true`. `src/asdlc/io/grants.py` writes, reads and removes `grants/<session id>` under `CLAUDE_PLUGIN_DATA`, and refuses a session id that is not letters, digits, `-` and `_`. `src/asdlc/cli.py` gains `hook run grant` and `hook run revoke`. `hooks.json` registers them on `UserPromptExpansion` and `SessionEnd`, and `revoke` on a resumed `SessionStart` too, because a killed session never ended. `tests/test_evals.py` passes over a skill that the model cannot load, as agreed under C6, with a test that a skill the model can load is still held to both cases.
 
 ### Step 4: Refuse a merge or a push to main
 - delivers: R1, R2, R5, R6, R9, R10, R12
