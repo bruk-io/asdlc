@@ -11,10 +11,12 @@ from tests.conftest import ROOT
 GATE = ROOT / "plugins" / "asdlc" / "scripts" / "run-gate"
 
 
-def run_gate(command: str, cwd: Path, data: Path) -> subprocess.CompletedProcess[str]:
+def run_gate(
+    command: str, cwd: Path, data: Path, hook: str = "merge"
+) -> subprocess.CompletedProcess[str]:
     call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
     return subprocess.run(
-        [str(GATE), "merge"],
+        [str(GATE), hook],
         input=json.dumps(call),
         env={"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_DATA": str(data)},
         capture_output=True,
@@ -64,3 +66,21 @@ def test_what_asdlc_answers_is_passed_on(repository, tmp_path_factory):
     done = run_gate("git push", repository, data)
 
     assert (done.returncode, done.stdout) == (0, "hook run merge\n")
+
+
+def hooks_before_bash() -> list[dict]:
+    registered = json.loads((GATE.parents[1] / "hooks" / "hooks.json").read_text())
+    entries = registered["hooks"]["PreToolUse"]
+    return [hook for entry in entries for hook in entry["hooks"]]
+
+
+def test_every_hook_before_a_tool_goes_through_the_gate_and_blocks_on_failure():
+    for hook in hooks_before_bash():
+        assert hook["command"].startswith('"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate" ')
+        assert hook["onFailure"] == "block"
+
+
+def test_a_push_is_refused_when_the_guard_has_no_asdlc(repository, tmp_path_factory):
+    data = tmp_path_factory.mktemp("data")
+
+    assert run_gate("git push", repository, data, "guard").returncode == 2

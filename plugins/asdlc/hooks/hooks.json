@@ -35,7 +35,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*__(merge_pull_request|enable_pull_request_auto_merge)",
+        "matcher": "mcp__.*__(merge_pull_request|enable_(pr|pull_request)_auto_?merge)",
         "hooks": [
           {
             "type": "command",
@@ -51,14 +51,16 @@
           {
             "type": "command",
             "if": "Bash(git push*)",
-            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so the guard did not run. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run guard",
-            "timeout": 60
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate\" guard",
+            "timeout": 60,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "if": "Bash(git -C * push*)",
-            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so the guard did not run. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run guard",
-            "timeout": 60
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate\" guard",
+            "timeout": 60,
+            "onFailure": "block"
           }
         ]
       }

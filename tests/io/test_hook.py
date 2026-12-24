@@ -164,3 +164,12 @@ def test_a_shell_command_and_a_tool_that_merges_are_gated_calls():
 def test_any_other_tool_is_not_a_gated_call():
     assert read_gated_call(sent(tool_name="mcp__github__get_pull_request")) is None
     assert read_gated_call(sent(tool_name="Write", tool_input={})) is None
+
+
+@pytest.mark.parametrize(
+    "tool",
+    ["enable_pull_request_auto_merge", "enable_pull_request_automerge"]
+    + ["enable_pr_auto_merge"],
+)
+def test_each_spelling_of_auto_merge_is_gated(tool):
+    assert read_gated_call(sent(tool_name=f"mcp__github__{tool}", cwd="/w"))
