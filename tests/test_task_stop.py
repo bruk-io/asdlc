@@ -317,3 +317,46 @@ def test_a_check_that_fetches_cannot_let_the_push_write_over_a_new_commit(starte
     assert done.exit_code == 1, done.output
     assert theirs(started) == head(other)
     assert comments(gh) == []
+
+
+def their_commit_on_the_branch(root) -> str:
+    """Push a commit to the task's branch from another clone, and give its id."""
+    other = second_clone(root)
+    git(other, "switch", "-q", BRANCH)
+    commit_files(other, {"api/theirs.py": "x\n"}, "theirs")
+    git(other, "push", "-q", "origin", BRANCH)
+    return head(other)
+
+
+@pytest.mark.parametrize("option", ["--no-commit", "--squash"])
+def test_a_merge_that_makes_no_commit_does_not_write_over_theirs(started, gh, option):
+    wanted = their_commit_on_the_branch(started)
+    git(started, "config", f"branch.{BRANCH}.mergeoptions", option)
+    build(started, status="ok = True\n")
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert (theirs(started), comments(gh)) == (wanted, [])
+
+
+def test_a_fetch_during_the_merges_cannot_widen_the_lease(started, gh):
+    other = second_clone(started)
+    git(other, "switch", "-q", BRANCH)
+    git(other, "commit", "-q", "--allow-empty", "-m", "late")
+    git(other, "switch", "-q", "main")
+    commit_files(other, {"api/main.py": "x\n"}, "main moves")
+    git(other, "push", "-q", "origin", "main")
+    hook = started / ".git" / "hooks" / "post-merge"
+    hook.write_text(
+        f"#!/bin/sh\nunset GIT_DIR\ngit -C {other} push -q origin {BRANCH}\n"
+        f"git -C {started} fetch -q\n"
+    )
+    hook.chmod(0o755)
+    build(started, status="ok = True\n")
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert theirs(started) == git(other, "rev-parse", BRANCH).strip()
+    assert comments(gh) == []

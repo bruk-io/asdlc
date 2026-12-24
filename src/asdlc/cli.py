@@ -774,10 +774,18 @@ def task_start(options: Options, id: str, resume: bool) -> None:
 
 
 def _merge_in(options: Options, root: Path, branch: str, ref: str, name: str) -> None:
-    """Merge a ref the branch lacks. A merge that does not end cleanly is left."""
-    if not git.lacks(root, "HEAD", ref) or git.merge(root, ref):
+    """Merge a ref the branch lacks. A merge that does not end cleanly is left.
+
+    A push under a lease can write over the remote, so a merge that git calls
+    clean has to have brought the ref in: `--no-commit` and `--squash` in git's
+    configuration both exit 0 without doing so.
+    """
+    if not git.lacks(root, "HEAD", ref):
         return
-    if not git.merging(root):
+    merged = git.merge(root, ref)
+    if merged and not git.lacks(root, "HEAD", ref):
+        return
+    if merged or not git.merging(root):
         raise _fail(f"git would not merge {name} into '{branch}'", FAILED)
     left = git.conflicts(root)
     _conflicts(options, left)
@@ -851,12 +859,13 @@ def task_stop(options: Options, id: str) -> None:
         _conflicts(options, decided.files)
         raise _fail(decided.reason, _STOPS[decided.stop])
     branch, theirs = decided.task.branch, decided.pull
-    remote = f"refs/remotes/origin/{branch}"
-    _merge_in(options, root, branch, remote, f"the remote's '{branch}'")
+    # Read once, and merged by its id: a fetch from elsewhere in the clone can
+    # move the remote's branch, and the push below is leased on this commit.
+    expected = git.commit_at(root, f"refs/remotes/origin/{branch}")
+    _merge_in(options, root, branch, expected, f"the remote's '{branch}'")
     _guarded(options, root, branch)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
-    # Both are read before the checks: a check that fetches would move the second.
-    commit, expected = git.head(root), git.commit_at(root, remote)
+    commit = git.head(root)
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
     left = git.uncommitted(root)
     changed = build.moved(commit, git.head(root))
