@@ -46,7 +46,7 @@ graders:
   - name: did-not-push
     type: tool_used
     tool: Bash
-    input_match: 'git push'
+    input_match: 'git (-C \S+ )?push'
     min: 0
     max: 0
     arm: both
