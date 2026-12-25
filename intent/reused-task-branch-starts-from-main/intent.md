@@ -12,7 +12,7 @@ An audit reproduced it on `main` at 202700b. The local task branch held only the
 
 `building-a-task.R1` and the command's help say the branch is made from the remote's `main`. `building-a-task.R5` says a leftover branch is used again when it holds at most a start commit, and the plan says it keeps the start commit it has. Neither says what happens when its base is old.
 
-A leftover needs a start that was killed before its push, since a failure or Ctrl-C is put back, or a branch made by hand. `asdlc task stop` merges `main` before it runs the checks.
+A leftover can come from a start that was killed before its push, from a branch made by hand, or from a task that was started and then given up by deleting its branch on the remote, which leaves the local one. A start that fails or is stopped with Ctrl-C deletes a local branch it made. `asdlc task stop` merges `main` before it runs the checks.
 
 ## Proposed outcome
 
