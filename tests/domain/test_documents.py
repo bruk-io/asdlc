@@ -229,6 +229,37 @@ def test_only_a_dash_line_is_a_constraint_inside_a_code_fence(fence):
     assert documents.constraint_items(lines) == ("one", "dashed", "after")
 
 
+@pytest.mark.parametrize("run", ["````", "~~~~"])
+@pytest.mark.parametrize("closers", [0, 1], ids=["after_one", "between_two"])
+def test_a_shorter_run_inside_a_long_fence_ends_nothing(run, closers):
+    short = run[:3]
+    marked = ("* starred", "+ plussed", "1. numbered")
+    lines = (run, short, *marked, *[short] * closers, run)
+    assert documents.constraint_items(lines) == ()
+
+
+@pytest.mark.parametrize("marker", ["-", "*", "+", "1.", "2)"])
+def test_a_constraint_after_a_long_fence_with_a_shorter_run_is_read(marker):
+    lines = ("````", "```", "````", f"{marker} after")
+    assert documents.constraint_items(lines) == ("after",)
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [("```",), ("~~~",), ("````",), ("    ````", "```")],
+    ids=["backticks", "tildes", "long", "indented_long"],
+)
+@pytest.mark.parametrize("marker", ["*", "+", "1."])
+def test_a_fence_left_open_hides_no_constraint(opening, marker):
+    lines = (*opening, f"{marker} after")
+    assert documents.constraint_items(lines) == ("after",)
+
+
+def test_a_closed_fence_before_an_open_one_still_hides_its_lines():
+    lines = ("```", "* hidden", "```", "````", "* starred", "+ plussed", "1. one")
+    assert documents.constraint_items(lines) == ("starred", "plussed", "one")
+
+
 def test_a_tables_rows_are_its_cells_without_the_header():
     lines = ("| Constraint | Met by |", "| :--- | ---: |", "| a \\| b | R1 |", "prose")
     assert documents.table_rows(lines) == (("a | b", "R1"),)
