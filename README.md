@@ -100,7 +100,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
 | `asdlc policy list` | none | The policies in use, from `.asdlc/policies.md`: name, owner. A retired one is left out |
-| `asdlc requirement list` | none | The requirements in force. `--all` adds replaced and retired ones |
+| `asdlc requirement list` | none | The requirements in force, leaving out any that is not on `main`. `--all` adds replaced and retired ones, and lists one that is not on `main` as `not accepted` |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
