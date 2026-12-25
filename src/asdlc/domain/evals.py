@@ -336,6 +336,32 @@ def installed_plugin(text: str | None) -> str | None:
     return None
 
 
+def incomplete_copy(
+    connected: bool,
+    source: tuple[str | None, str | None],
+    copy: tuple[str | None, str | None],
+) -> str:
+    """Say why a copy lacks part of the history it was copied from; empty if not.
+
+    `connected` is whether `git fsck` found every object in the copy. Each history
+    is what `git rev-parse HEAD` and `git for-each-ref` printed there, None for a
+    command that failed.
+    """
+
+    def refused(why: str) -> str:
+        return f"a copy of the repository lacks part of its history: {why}"
+
+    if not connected:
+        return refused("git fsck failed in it")
+    commands = ("git rev-parse HEAD", "git for-each-ref")
+    for command, there, here in zip(commands, source, copy, strict=True):
+        if here is None:
+            return refused(f"{command} failed in it")
+        if here != there:
+            return refused(f"{command} printed something else there")
+    return ""
+
+
 @dataclass(frozen=True)
 class Outcome:
     """How one run of a case came out: `passed`, `failed` or `refused`."""

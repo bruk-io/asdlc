@@ -283,6 +283,20 @@ def restore_git(folder: Path, clean: Path) -> None:
     shutil.copytree(clean / ".git", folder / ".git", symlinks=True)
 
 
+def history(folder: Path) -> tuple[str | None, str | None]:
+    """Give what `HEAD` and every ref of a repository point at.
+
+    They are what `git rev-parse HEAD` and `git for-each-ref` printed, each None
+    when it failed.
+    """
+    return _git(folder, "rev-parse", "HEAD"), _git(folder, "for-each-ref")
+
+
+def connected(folder: Path) -> bool:
+    """Say whether every object that a repository's history needs is there."""
+    return _git(folder, "fsck", "--connectivity-only") is not None
+
+
 def file_bytes(root: Path, commit: str, path: str) -> bytes | None:
     """Give a file as it is at a commit; None when it is not there."""
     return _ran_git(root, ("cat-file", "blob", f"{commit}:{path}"))
