@@ -111,6 +111,12 @@ def test_any_other_branch_leaves_documents_alone():
     assert "archive/<slug>" in ruling.reason
 
 
+@pytest.mark.parametrize("branch", ["fix/x", "fix-typo"])
+@pytest.mark.parametrize("path", ["intent/claims/closed.md", "intent/new/intent.md"])
+def test_any_other_branch_cannot_add_a_new_document(branch, path):
+    assert verdict(branch, path) is Verdict.DENY
+
+
 @pytest.mark.parametrize(
     "path",
     ["intent/claims/spec.md", "intent/claims/tasks/02-panel/task.md"],
