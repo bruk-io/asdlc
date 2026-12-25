@@ -65,3 +65,5 @@ Not decided. It is carried to C1. The requirements above cover titles and values
 - owner: asdlc-loop
 
 A task whose `## What to build` or `## Done when` is still the template's text, or a spec whose `## Design` is, gets no finding about it from this spec. The spec of `generate-tasks` records that a placeholder left in a task's body is not a finding. Reporting body text needs a rule that tells a placeholder from angle brackets used in prose, tables and code, and the intent has not asked for it. The proposal is to leave bodies out of this intent and to capture a new one if a body placeholder gets through a review.
+
+Decided 2026-12-25 by an agent in the owner's place: leave placeholders in body text out of this intent. If one gets through a review, it is captured as an intent of its own. Not taken: adding a requirement here that reports them.
