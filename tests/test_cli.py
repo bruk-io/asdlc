@@ -803,3 +803,43 @@ def test_policy_list_says_why_a_list_cannot_be_read(tmp_path):
     assert (listed.exit_code, listed.stdout) == (1, "")
     assert ".asdlc/policies.md" in listed.stderr
     assert "has no owner" in listed.stderr
+
+
+@pytest.mark.parametrize("target", [(), ("claims",)], ids=["all", "one intent"])
+def test_document_check_reports_a_policy_list_that_cannot_be_read(repository, target):
+    declare(repository, "| pii-in-logs | | |")
+    done = run("document", "check", *target, "--root", repository)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == (".asdlc/policies.md", "policy-list")
+
+
+def applied(repository: Path, name: str) -> Path:
+    spec = repository / "intent" / "claims" / "spec.md"
+    spec.write_text(f"---\nkind: spec\npolicies: [{name}]\n---\n")
+    return spec
+
+
+def test_document_check_and_the_lint_hook_find_an_undeclared_policy(repository):
+    spec = applied(repository, "nobody")
+    done = run("document", "check", "--root", repository)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == ("intent/claims/spec.md", "policy")
+    context = lint_hook(repository, spec)["hookSpecificOutput"]["additionalContext"]
+    assert "intent/claims/spec.md: [policy]" in context
+
+
+def test_document_check_of_one_intent_reports_a_policy_with_no_skill(repository):
+    declare(repository, "| pii-in-logs | Security team | |")
+    spec = applied(repository, "pii-in-logs")
+    done = run("document", "check", "claims", "--root", repository)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == (".asdlc/policies.md", "policy-skill")
+    context = lint_hook(repository, spec)["hookSpecificOutput"]["additionalContext"]
+    assert ".asdlc/policies.md: [policy-skill]" in context
+    skill = repository / ".claude" / "skills" / "pii-in-logs" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("")
+    assert run("document", "check", "claims", "--root", repository).stdout == ""
