@@ -51,7 +51,7 @@ A check against this repository: PR #114 merged `change/remote-session-task-star
 ### Q1: What shows that a change built every requirement and not only part of them?
 - answer: carried
 
-Carried to C1. Neither the intent nor the code answers it. Lint makes a plan's steps deliver every requirement, which shows what the change set out to build and not what it built.
+Carried to C1, where it is decided: the merge is taken at its word. Neither the intent nor the code answers it. Lint makes a plan's steps deliver every requirement, which shows what the change set out to build and not what it built.
 
 ## Areas of concern
 
@@ -60,9 +60,19 @@ Carried to C1. Neither the intent nor the code answers it. Lint makes a plan's s
 
 Nothing asdlc records says how much of a spec a change built. The guard lets a `change/<slug>` branch hold any part of the work, and R2 only rules out a merge with nothing but documents. So R1 takes the merge at its word: a partial change marks every requirement `built`. The same holds for a requirement added to the spec after the change was merged.
 
-Proposed: accept this. The intent's outcome is that the requirements are listed as built after the change is merged, and merging the change is a person's decision that it is what was wanted. Whoever merges a small change checks it against the spec's requirements. If that is not enough, the change has to declare what it built when it is made, which is a new record and belongs in the intent before this spec is merged.
+**Decided 2026-12-25 by an agent in the owner's place:** accept this.
+
+Reason: the intent's outcome is that the requirements are listed as built after the change is merged, and merging it is a person's decision that it is what was wanted. Whoever merges a small change checks it against the spec's requirements. This changes what `requirement list` and `intent list` show, and nothing a guard or a gate judges.
+
+Not taken: having the change declare what it built, which is a new record the intent does not ask for; and counting only the requirements in the spec at the merge, a larger change that can be made if a later requirement is met.
 
 ### C2: The intent's outcome names requirements, and this spec also changes `intent list`
 - owner: Bruk Habtu
 
-R4 goes past the proposed outcome, which speaks only of requirements. The intent names whoever reads `intent list` to see what is left as affected, and without R4 a finished small intent would stay at `plan` there. Proposed: keep R4. Deleting it, and the `_stage` change in the design, leaves the rest whole.
+R4 goes past the proposed outcome, which speaks only of requirements. The intent names whoever reads `intent list` to see what is left as affected, and without R4 a finished small intent would stay at `plan` there.
+
+**Decided 2026-12-25 by an agent in the owner's place:** keep R4.
+
+Reason: without it a finished small intent stays at `plan` in `intent list`, and the intent names its readers as affected.
+
+Not taken: deleting R4 and the `_stage` change.
