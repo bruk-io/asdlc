@@ -71,6 +71,21 @@ def _pull(row: object) -> PullRow | None:
     )
 
 
+def _values(answer: str) -> tuple[object, ...] | None:
+    """Read JSON values printed one after another; None when anything else is there."""
+    reader = json.JSONDecoder()
+    values: list[object] = []
+    at = _SPACE.match(answer).end()
+    while at < len(answer):
+        try:
+            value, at = reader.raw_decode(answer, at)
+        except ValueError:
+            return None
+        values.append(value)
+        at = _SPACE.match(answer, at).end()
+    return tuple(values)
+
+
 def _pages(answer: str) -> tuple[object, ...] | None:
     """Read pages of JSON arrays printed one after another, as one run of rows.
 
@@ -78,18 +93,14 @@ def _pages(answer: str) -> tuple[object, ...] | None:
     an array for each page, back to back, is read as well. None when anything
     else is there.
     """
-    reader = json.JSONDecoder()
+    pages = _values(answer)
+    if pages is None:
+        return None
     rows: list[object] = []
-    at = _SPACE.match(answer).end()
-    while at < len(answer):
-        try:
-            page, at = reader.raw_decode(answer, at)
-        except ValueError:
-            return None
+    for page in pages:
         if not isinstance(page, list):
             return None
         rows.extend(page)
-        at = _SPACE.match(answer, at).end()
     return tuple(rows)
 
 
@@ -239,9 +250,9 @@ def merged_pull(root: Path, number: int) -> tuple[str, str, str, str] | None:
     )
 
 
-# One thing on a timeline: GitHub's name for it, when, who, a commit's id, and
-# whether that commit is a merge.
-type EventRow = tuple[str, int, str, str, bool]
+# One thing on a timeline: GitHub's name for it, when, who, a commit's id,
+# whether that commit is a merge, and the ids of its parents.
+type EventRow = tuple[str, int, str, str, bool, tuple[str, ...]]
 
 
 def _timeline(root: Path, number: int) -> tuple[EventRow, ...] | None:
@@ -262,13 +273,16 @@ def _timeline(root: Path, number: int) -> tuple[EventRow, ...] | None:
             continue
         kind = _field(row, "event")
         parents = row.get("parents")
+        if not isinstance(parents, list):
+            parents = []
         found.append(
             (
                 kind,
                 when,
                 _field(row, "user", "login") or _field(row, "actor", "login"),
                 _field(row, "sha") if kind == "committed" else "",
-                isinstance(parents, list) and len(parents) > 1,
+                len(parents) > 1,
+                tuple(_field(parent, "sha") for parent in parents),
             )
         )
     return tuple(found)
@@ -286,14 +300,37 @@ def timelines(
     return dict(zip(asked, read, strict=True))
 
 
+def _listed_runs(answer: str) -> tuple[object, ...] | None:
+    """Join the check runs of every page, each `id` once.
+
+    None when there is no page, a page or a run is not what GitHub gives, or
+    there are fewer runs than any page's `total_count` says.
+    """
+    pages = _values(answer)
+    if not pages:
+        return None
+    runs: dict[int, object] = {}
+    said = 0
+    for page in pages:
+        if not isinstance(page, dict):
+            return None
+        listed, total = page.get("check_runs"), page.get("total_count")
+        if not isinstance(listed, list) or not isinstance(total, int):
+            return None
+        said = max(said, total)
+        for run in listed:
+            number = run.get("id") if isinstance(run, dict) else None
+            if not isinstance(number, int):
+                return None
+            runs[number] = run
+    return None if len(runs) < said else tuple(runs.values())
+
+
 def _check_runs(root: Path, sha: str) -> tuple[tuple[str, str, int], ...] | None:
     route = f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?filter=all"
-    answer = _answer(root, "api", f"{route}&per_page=100")
-    try:
-        runs = json.loads(answer)["check_runs"] if answer is not None else None
-    except ValueError, KeyError, TypeError:
-        return None
-    if not isinstance(runs, list):
+    answer = _answer(root, "api", "--paginate", f"{route}&per_page=100")
+    runs = None if answer is None else _listed_runs(answer)
+    if runs is None:
         return None
     return tuple(
         (

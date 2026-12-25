@@ -5,6 +5,7 @@ The grammar is `asdlc <noun> <verb> [target] [flags]`.
 
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,63 @@ def test_a_root_that_does_not_exist_is_refused_by_name(tmp_path, command):
     assert result.exit_code == 2
     assert str(missing) in result.stderr
     assert result.stdout == ""
+
+
+CHECK_AND_LIST = [("document", "check"), ("requirement", "list")]
+
+
+def nested_project(repository):
+    """Put a folder with an `intent/` of its own below the repository's top."""
+    folder = repository / "examples" / "one"
+    intent = folder / "intent" / "refunds"
+    intent.mkdir(parents=True)
+    (intent / "intent.md").write_text(
+        "---\nkind: intent\nauthor: a\n---\n# Intent: refunds\n"
+    )
+    (intent / "spec.md").write_text(
+        "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    )
+    return folder
+
+
+@pytest.mark.parametrize("command", CHECK_AND_LIST, ids=" ".join)
+@pytest.mark.parametrize(
+    ("below", "why"),
+    [
+        ("intent/claims", "below the repository's top"),
+        ("examples/one", "below the repository's top"),
+        (".git", "inside git's own folder"),
+    ],
+)
+def test_a_bare_run_away_from_the_top_is_refused(
+    repository, monkeypatch, command, below, why
+):
+    nested_project(repository)
+    monkeypatch.chdir(repository / below)
+    result = run(*command)
+    assert result.exit_code == 2
+    assert why in result.stderr
+    assert result.stdout == ""
+
+
+def test_a_named_folder_below_the_top_has_its_own_documents_read(
+    repository, monkeypatch
+):
+    folder = nested_project(repository)
+    monkeypatch.chdir(folder)
+    listed = run("requirement", "list", "--root", ".")
+    assert listed.exit_code == 0
+    assert listed.stdout.split("\t")[0] == "refunds.R1"
+    checked = run("document", "check", "--root", folder, "-v")
+    assert f"read 2 documents under {folder}/intent" in checked.stderr
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["bare", "named"])
+def test_a_repository_with_no_intent_folder_passes(repository, monkeypatch, named):
+    shutil.rmtree(repository / "intent")
+    monkeypatch.chdir(repository)
+    result = run("document", "check", *(["--root", repository] if named else []))
+    assert (result.exit_code, result.stdout, result.stderr) == (0, "", "")
 
 
 def test_document_check_fails_with_one_finding_per_line(repository):
@@ -827,6 +885,42 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
 
 
+def test_eval_new_starts_a_case_where_the_branch_last_took_main_in(remote, gh):
+    commit_files(remote, {".asdlc/checks": "true\n"}, "checks")
+    git(remote, "push", "-q", "origin", "main")
+    git(remote, "switch", "-q", "-c", "fix/a")
+    commit_files(remote, {"a.py": "x"}, "fix")
+    git(remote, "switch", "-q", "main")
+    commit_files(remote, {"tests/test_needed.py": "n"}, "needed")
+    taken = git(remote, "rev-parse", "HEAD").strip()
+    git(remote, "switch", "-q", "fix/a")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", "main")
+    commit_files(remote, {"tests/test_a.py": "y"}, "test the fix")
+    tip = git(remote, "rev-parse", "HEAD").strip()
+    git(remote, "switch", "-q", "main")
+    commit_files(remote, {"tests/test_later.py": "z"}, "later")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", "fix/a")
+    merge = git(remote, "rev-parse", "HEAD").strip()
+    answer = remote.parent / "one.json"
+    answer.write_text(
+        '{"head": {"ref": "fix/a"}, "title": "Fix a", "body": "Because.",'
+        f' "merged_at": "2026-01-01T00:00:00Z", "merge_commit_sha": "{merge}"}}'
+    )
+    program = remote.parent / "one-gh"
+    program.write_text(f'#!/bin/sh\nexec cat "{answer}"\n')
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    case = tomllib.loads((remote / ".asdlc/evals/fix-a.toml").read_text())
+    differs = git(remote, "diff", "--no-renames", "--name-only", taken, f"{merge}^2")
+    assert (case["from"], case["graded_at"]) == (taken, tip)
+    assert case["may_change"] == differs.split()
+    assert case["grading"] == ["tests/test_a.py"]
+
+
 def test_measure_list_gives_a_line_for_every_indicator(repository):
     done = run("measure", "list", "--root", repository)
 
@@ -834,6 +928,98 @@ def test_measure_list_gives_a_line_for_every_indicator(repository):
     assert (done.exit_code, len(lines)) == (0, 32)
     assert all(line.count("\t") == 6 for line in lines)
     assert any(line.startswith("dora\tdeploy\tlagging\t-\t0\t") for line in lines)
+
+
+def _github_with_check_runs(remote: Path, total: int, given: int) -> None:
+    """Stand in for `gh`: one closed task pull request, and its commit's runs.
+
+    All `given` runs pass but the one after the first 100, and each page says
+    there are `total`. As `gh` does, a later page is printed only when
+    `--paginate` is asked for.
+    """
+    folder = remote.parent / "history"
+    folder.mkdir()
+    runs = [
+        {
+            "id": n,
+            "name": f"check-{n}",
+            "conclusion": "failure" if n == 100 else "success",
+            "started_at": "2026-01-01T00:00:00Z",
+        }
+        for n in range(given)
+    ]
+    answers = {
+        "pulls": [
+            {
+                "number": 7,
+                "head": {"ref": "task/claims/01-endpoint"},
+                "user": {"login": "ann"},
+                "created_at": "2026-01-01T01:00:00Z",
+                "merged_at": "2026-01-01T02:00:00Z",
+                "merge_commit_sha": "abc",
+                "draft": False,
+            }
+        ],
+        "timeline": [
+            {
+                "event": "committed",
+                "sha": "s1",
+                "parents": [{}],
+                "committer": {"date": "2026-01-01T00:00:00Z"},
+            }
+        ],
+        "first": {"total_count": total, "check_runs": runs[:100]},
+        "later": {"total_count": total, "check_runs": runs[100:]},
+    }
+    for name, answer in answers.items():
+        (folder / name).write_text(json.dumps(answer))
+    program = folder / "gh"
+    program.write_text(
+        "#!/bin/sh\n"
+        "paginate=\n"
+        'for last; do [ "$last" = --paginate ] && paginate=1; done\n'
+        'case "$last" in\n'
+        f'  *check-runs*) cat "{folder}/first"\n'
+        f'    [ -z "$paginate" ] || cat "{folder}/later" ;;\n'
+        f'  *timeline*) cat "{folder}/timeline" ;;\n'
+        f'  *state=closed*) cat "{folder}/pulls" ;;\n'
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+
+def _first_pass_ci(remote: Path):
+    """Give what `measure list` says of it, and what `measure show -v` does."""
+    listed = run("measure", "list", "--root", remote)
+    shown = run("measure", "show", "first-pass-ci", "-v", "--root", remote)
+    assert (listed.exit_code, shown.exit_code) == (0, 0)
+    [row] = [
+        fields
+        for fields in (line.split("\t") for line in listed.stdout.splitlines())
+        if "first-pass-ci" in fields
+    ]
+    return row, shown
+
+
+def test_a_failed_check_run_after_the_first_100_fails_first_pass_ci(remote):
+    _github_with_check_runs(remote, total=120, given=120)
+
+    row, shown = _first_pass_ci(remote)
+
+    assert row[3:5] == ["0%", "1"]
+    assert [line.split("\t")[1] for line in shown.stdout.splitlines()] == ["0%"]
+
+
+def test_first_pass_ci_has_no_number_when_check_runs_are_missing(remote):
+    _github_with_check_runs(remote, total=120, given=100)
+
+    row, shown = _first_pass_ci(remote)
+
+    assert row[3:6] == ["-", "0", "GitHub did not answer"]
+    assert shown.stdout == ""
+    assert "GitHub did not answer" in shown.stderr
 
 
 def test_measure_list_outside_a_repository_is_status_4(tmp_path):
