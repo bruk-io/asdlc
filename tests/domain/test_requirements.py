@@ -1,3 +1,5 @@
+import pytest
+
 from asdlc.domain.lint import library
 from asdlc.domain.requirements import Progress, Standing, lineage, requirements
 
@@ -85,3 +87,58 @@ def test_closing_changes_nothing_but_standing():
 def test_the_lineage_of_a_closed_requirement_that_replaced_another_holds_both():
     chain = lineage(known(closed=True), "claims.R1")
     assert [r.id for r in chain] == ["old.R1", "claims.R1"]
+
+
+def progress(
+    changed: frozenset[str] = frozenset(),
+    done: frozenset[str] = frozenset(),
+    *,
+    planned: bool = True,
+) -> dict[str, Progress]:
+    texts = [*INTENTS.items(), *SPECS.items()]
+    texts += [("intent/claims/plan.md", PLAN)] if planned else []
+    documents, findings = library(texts)
+    assert findings == ()
+    return {r.id: r.progress for r in requirements(documents, done, changed)}
+
+
+def test_a_merged_change_builds_the_requirements_of_an_intent_with_no_task():
+    found = progress(frozenset({"old", "later"}))
+    built = {id for id, stands in found.items() if stands is Progress.BUILT}
+    assert built == {"old.R1", "old.R2", "old.R3", "old.R4", "later.R1"}
+
+
+@pytest.mark.parametrize(
+    ("planned", "expected"),
+    [(True, Progress.PLANNED), (False, Progress.APPROVED)],
+)
+def test_with_no_merged_change_a_requirement_reads_as_its_documents_say(
+    planned: bool, expected: Progress
+):
+    # `claims` without its task is the small intent with a plan, or with none.
+    documents, findings = library(
+        [
+            *INTENTS.items(),
+            ("intent/claims/spec.md", SPECS["intent/claims/spec.md"]),
+            ("intent/old/spec.md", SPECS["intent/old/spec.md"]),
+            *([("intent/claims/plan.md", PLAN)] if planned else []),
+        ]
+    )
+    assert findings == ()
+
+    def claims(changed: frozenset[str]) -> set[Progress]:
+        found = requirements(documents, changed=changed)
+        return {r.progress for r in found if r.id.startswith("claims.")}
+
+    assert claims(frozenset()) == {expected}
+    assert claims(frozenset({"old"})) == {expected}
+    assert claims(frozenset({"claims"})) == {Progress.BUILT}
+
+
+@pytest.mark.parametrize("done", [frozenset(), BUILT])
+def test_a_merged_change_leaves_an_intent_with_a_task_as_it_was(done: frozenset[str]):
+    before = progress(done=done)
+    assert progress(frozenset({"claims"}), done) == before
+    # R1 is what the task delivers, and no task delivers R3.
+    assert before["claims.R1"] is (Progress.BUILT if done else Progress.IN_TASKS)
+    assert before["claims.R3"] is Progress.PLANNED
