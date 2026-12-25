@@ -54,6 +54,14 @@ def test_changes_are_read_from_a_named_branch_not_only_the_current_one(repositor
     assert git.changed_since(repository, "main", "spec/claims") == ("app.py",)
 
 
+def test_files_that_only_main_changed_are_not_the_branchs_changes(repository):
+    run_git(repository, "switch", "-q", "-c", "spec/claims")
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    run_git(repository, "switch", "-q", "main")
+    commit_files(repository, {"newer.py": "y = 2\n"}, "main moves on")
+    assert git.changed_since(repository, "main", "spec/claims") == ("app.py",)
+
+
 def test_a_moved_document_is_listed_where_it_left_as_well_as_where_it_went(
     repository,
 ):
