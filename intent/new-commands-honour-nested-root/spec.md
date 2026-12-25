@@ -23,7 +23,7 @@ This holds with `--root` naming the top and with no `--root`.
 
 Today `--root` reaches the new commands only as a way to find the repository. `intent_new`, `spec_new`, `plan_new` and `task_new` in `src/asdlc/cli.py` call `_repository`, which asks git for the top of the checkout. From there the branch, the file and what is read from `main` are all the top's.
 
-The design below refuses such a `--root`. That is a proposal, not a settled answer: see C1.
+The design below refuses such a `--root` (see C1).
 
 - **The decision.** `src/asdlc/domain/roots.py` gains a function that takes the facts in `Root` and says whether a new command refuses it: `--root` was given, and it sits below its top. The existing `refusal` is not changed.
 - **The facts.** `cli.py` finds the top with `git.top`, as `_refuse_root` does, so `GIT_DIR` does not make a nested folder read as a top.
@@ -59,7 +59,11 @@ Proposed, and what the design says: refuse. It is the smaller change, and it mat
 
 The other choice is to write under the nested root. The new commands would then work on the worked example. It needs more than a new path: `_on_branch` and `intent new` read the top's `intent/` on `main` to decide whether a branch may start, `_title_of` and `task new` read the top's documents, and the branch names do not say which folder a slug belongs to. Choosing it changes the design and ends R2 and R3 before they are built.
 
+Decided 2026-12-25 by an agent in the owner's place: refuse a nested `--root`. Not taken: writing under it.
+
 ### C2: `intent close` writes a document under the top with a nested `--root` too
 - owner: Bruk Habtu
 
 `intent close` finds the repository and writes its file the same way the new commands do. This was read in the code and not run. The intent names the four new commands only. Proposed: leave `intent close` as it is here, and capture it as an intent of its own, with any other command that changes the repository under a nested `--root`.
+
+Decided 2026-12-25 by an agent in the owner's place: leave `intent close` as it is here, and capture it as an intent of its own, with any other command that changes the repository under a nested `--root`. Not taken: having this spec refuse it for `intent close` too.
