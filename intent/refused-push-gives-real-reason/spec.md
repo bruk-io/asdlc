@@ -50,3 +50,5 @@ If another start makes the branch and takes it off again, as `building-a-task.R7
 - owner: the intent's author
 
 The intent wants a start that lost to another start to still say so. When the remote refuses the push and then cannot be asked about the branch, the command does not know which of the two happened, so it cannot both say this and never blame another start wrongly. The proposal is R4: say that it cannot tell.
+
+Decided 2026-12-25 by an agent in the owner's place: R4, say that it cannot tell. The command still exits 1 and the task is not started. Option not taken: report that another start claimed the task, which may be false.
