@@ -857,13 +857,19 @@ _CHECK_SECONDS = 1800
 _TAIL = 300
 
 
+def _run_check(line: str, folder: Path, env: dict[str, str]) -> evals.Checked:
+    """Run one check line in a copy."""
+    status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
+    return evals.Checked(line, status, why, " ".join(lines)[-_TAIL:])
+
+
 def _failing(folder: Path, case: evals.Case, env: dict[str, str]) -> str:
     """Run a case's checks in a copy; say which failed first, or nothing."""
     for line in case.checks:
-        status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
-        if why or status != 0:
-            tail = " ".join(lines)[-_TAIL:]
-            return f"`{line}` {why or f'exited {status}'}: {tail}"
+        check = _run_check(line, folder, env)
+        if check.stopped or check.status != 0:
+            why = check.stopped or f"exited {check.status}"
+            return f"`{line}` {why}: {check.tail}"
     return ""
 
 
@@ -912,8 +918,9 @@ def _replay(
         _whole(untouched, clean)
         if not copies.write_files(untouched, graded):
             return refused("a grading file would be written outside the copy")
-        if not _failing(untouched, case, env):
-            return refused("the checks already pass on the untouched copy")
+        checked = [_run_check(line, untouched, env) for line in case.checks]
+        if why := evals.untouched_refusal(checked):
+            return refused(why)
         copies.copy_folder(clean, ran)
         _whole(ran, clean)
         before = copies.manifest(ran)

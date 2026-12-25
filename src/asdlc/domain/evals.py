@@ -324,6 +324,36 @@ def outside(changed: Sequence[str], may_change: Sequence[str]) -> tuple[str, ...
     )
 
 
+@dataclass(frozen=True)
+class Checked:
+    """How one check line of a case went.
+
+    `stopped` says why it was stopped or could not be started, and is empty when
+    it ended by itself. `tail` is the end of what it printed.
+    """
+
+    line: str
+    status: int | None
+    stopped: str
+    tail: str
+
+
+def untouched_refusal(checked: Sequence[Checked]) -> str:
+    """Say why the checks on the untouched copy refuse a case, or nothing.
+
+    A check that did not finish refuses it, and so do checks that all pass. No
+    other exit status does, 127 included: the run may be meant to create what a
+    check calls.
+    """
+    for check in checked:
+        if check.stopped:
+            why = f"`{check.line}` on the untouched copy: {check.stopped}"
+            return f"{why}: {check.tail}" if check.tail else why
+    if all(check.status == 0 for check in checked):
+        return "the checks already pass on the untouched copy"
+    return ""
+
+
 def installed_plugin(text: str | None) -> str | None:
     """Give the folder of the installed `asdlc` plugin, from Claude Code's record."""
     try:

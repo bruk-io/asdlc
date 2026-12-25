@@ -47,13 +47,15 @@ def replay(repository, tmp_path_factory):
         mode: str = "default",
         cost: float = 0.5,
         graded: str = "",
+        more: tuple[str, ...] = (),
+        may_change: tuple[str, ...] = ("done.txt",),
     ):
-        check = f"echo ran >> {seen}/checks; {check}"
+        checks = [f"echo ran >> {seen}/checks; {check}", *more]
         cases = repository / ".asdlc" / "evals"
         cases.mkdir(parents=True, exist_ok=True)
         (cases / "a.toml").write_text(
-            f'from = "{start}"\nprompt = "Do it"\nchecks = [{json.dumps(check)}]\n'
-            'may_change = ["done.txt"]\n'
+            f'from = "{start}"\nprompt = "Do it"\nchecks = {json.dumps(checks)}\n'
+            f"may_change = {json.dumps(may_change)}\n"
             + (f'graded_at = "{graded}"\ngrading = ["grade.sh"]\n' if graded else "")
         )
         program.write_text(
@@ -139,6 +141,31 @@ def test_a_case_whose_checks_pass_untouched_is_refused_and_nothing_is_run(replay
 
     assert (done.exit_code, done.stdout.count("refused")) == (1, 1)
     assert not (seen / "args").exists()
+
+
+def test_a_check_that_does_not_finish_untouched_refuses_the_case(replay, monkeypatch):
+    made, start_eval, seen = replay
+    made("echo x > done.txt", more=("exec sleep 60",))
+    monkeypatch.setattr("asdlc.cli._CHECK_SECONDS", 3)
+
+    done = start_eval()
+
+    assert (done.exit_code, verdict(done)) == (1, ["a", "refused", "$0.00"])
+    assert "`exec sleep 60` on the untouched copy: it ran for more than" in done.stdout
+    assert not (seen / "args").exists()
+
+
+def test_a_check_that_calls_a_script_the_run_creates_is_run_and_passes(replay):
+    made, start_eval, _ = replay
+    made(
+        "printf '#!/bin/sh\\nexit 0\\n' > made.sh; chmod +x made.sh",
+        "./made.sh",
+        may_change=("made.sh",),
+    )
+
+    done = start_eval()
+
+    assert (done.exit_code, verdict(done)[1]) == (0, "passed")
 
 
 def test_a_file_in_git_that_cannot_be_copied_ends_the_command_before_any_run(

@@ -2,7 +2,12 @@
 
 import pytest
 
-from asdlc.domain.evals import incomplete_copy, plugin_version
+from asdlc.domain.evals import (
+    Checked,
+    incomplete_copy,
+    plugin_version,
+    untouched_refusal,
+)
 
 
 @pytest.mark.parametrize(
@@ -35,3 +40,34 @@ def test_a_whole_copy_is_not_refused():
 )
 def test_a_copy_that_lacks_history_is_refused(connected, source, copy, why):
     assert why in incomplete_copy(connected, source, copy)
+
+
+PASSED = Checked("true", 0, "", "")
+FAILED = Checked("false", 1, "", "")
+
+
+def test_a_stopped_check_after_a_failing_one_refuses_and_is_named():
+    stopped = Checked("just slow", -9, "it ran for more than 5 seconds", "waiting")
+
+    assert untouched_refusal([FAILED, stopped]) == (
+        "`just slow` on the untouched copy: it ran for more than 5 seconds: waiting"
+    )
+
+
+def test_a_check_that_could_not_start_refuses_and_is_named():
+    unstarted = Checked("just check", None, "it could not be run: no sh", "")
+
+    assert untouched_refusal([unstarted]) == (
+        "`just check` on the untouched copy: it could not be run: no sh"
+    )
+
+
+def test_checks_that_all_pass_refuse():
+    assert untouched_refusal([PASSED, PASSED]) == (
+        "the checks already pass on the untouched copy"
+    )
+
+
+@pytest.mark.parametrize("status", [1, 127])
+def test_a_check_that_fails_by_itself_does_not_refuse(status):
+    assert untouched_refusal([PASSED, Checked("./made.sh", status, "", "")]) == ""
