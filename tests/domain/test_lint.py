@@ -425,6 +425,13 @@ def test_a_cycle_across_specs_is_reported_on_each_spec_once():
         )
 
 
+@pytest.mark.parametrize("others", [{}, {"v1": [""]}])
+def test_a_cycle_in_a_folder_with_a_dot_is_reported_on_its_own_spec(others):
+    assert cycles(replacing(**{"v1.2": ["R1"]}, **others)) == [
+        ("intent/v1.2/spec.md", "v1.2.R1 replaces itself")
+    ]
+
+
 def test_separate_cycles_are_each_reported_with_their_own_requirements():
     assert cycles(replacing(a=["R2", "R1", "R4", "R3"])) == [
         ("intent/a/spec.md", "a.R1, a.R2 replace each other in a cycle"),

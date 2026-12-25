@@ -197,7 +197,8 @@ def lint(
             message = f"{cycle[0]} replaces itself"
         else:
             message = f"{', '.join(cycle)} replace each other in a cycle"
-        for slug in dict.fromkeys(id.split(".")[0] for id in cycle):
+        # A folder name may hold a dot, and a label never does.
+        for slug in dict.fromkeys(id.rpartition(".")[0] for id in cycle):
             wrong(specs[slug], "replaces", message)
 
     for intent in intents.values():
