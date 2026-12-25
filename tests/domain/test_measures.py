@@ -69,6 +69,13 @@ def test_every_indicator_has_one_measure_and_one_without_a_number_says_why():
     assert found()["dora"].note == "needs a deployment"
 
 
+@pytest.mark.parametrize("name", ["policy-to-skill", "policy-findings"])
+def test_a_policy_indicator_has_no_number_and_says_it_is_not_measured(name):
+    measure = found()[name]
+
+    assert (measure.value, measure.note) == (None, "policy skills are not measured yet")
+
+
 def test_indicator_names_are_distinct():
     assert len({i.name for i in INDICATORS}) == len(INDICATORS)
 

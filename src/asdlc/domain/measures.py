@@ -198,7 +198,7 @@ def since(measure: Measure, when: int) -> Measure:
 _TELEMETRY = "needs telemetry"
 _INCIDENTS = "needs an incident tracker"
 _DEPLOYMENT = "needs a deployment"
-_NO_POLICY = "no policy skills"
+_NO_POLICY = "policy skills are not measured yet"
 
 
 def _row(
