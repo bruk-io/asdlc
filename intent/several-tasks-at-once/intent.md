@@ -9,7 +9,7 @@ author: Bruk Habtu
 Asking for several tasks to be built side by side is left to the person to arrange.
 
 - The `building-a-task` skill builds in the session it is asked in, and one checkout holds one task at a time.
-- To build two at once the person starts a session for each, each in a worktree of its own (`claude --worktree <name>`), and asks in each one. Nothing checks for a worktree: `asdlc task start` refuses only a checkout on another claimed task's branch, or a task whose branch another worktree holds.
+- To build two at once the person starts a session for each, each in a worktree of its own (`claude --worktree <name>`), and asks in each one. Nothing requires a worktree: what `asdlc task start` checks to keep two tasks apart is that the checkout is not on another claimed task's branch, and that no other worktree holds the task's branch.
 - A session that has already talked about other work builds a task with all of that in view. The building-a-task intent asked for the work to be "done by something that was given the task and nothing else", and that holds only when the person opens a new session for it.
 - The building-a-task intent left this out: "Starting several tasks at once and choosing which to start is not part of this. That is a later piece of work."
 - The README lists "Building more than one task at once" under what is not built.
@@ -35,7 +35,7 @@ Asking for several tasks to be built side by side is left to the person to arran
 ## Constraints
 
 - asdlc makes no worktree (decided by the requester on 2026-11-19).
-- "Skill now, agent later" (chosen by the requester, building-a-task spec Q4): "A thin worker agent that preloads the skill, and gives each task a fresh context, comes with the later work on starting several tasks at once."
+- "A skill now and an agent later" (chosen by the requester, building-a-task spec Q4): "A thin worker agent that preloads the skill, and gives each task a fresh context, comes with the later work on starting several tasks at once."
 - Building one task, as it works today, does not break.
 - `asdlc task start`, with and without `--resume`, `asdlc task stop` and the task states do not break.
 - Nothing that builds a task merges a pull request.
