@@ -1,6 +1,6 @@
 """What is wrong between documents, and the library that holds them all."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 from asdlc.domain.documents import (
     CONSTRAINTS,
@@ -19,9 +19,12 @@ from asdlc.domain.documents import (
     step_delivers,
     table_rows,
 )
+from asdlc.domain.policies import PATH as POLICY_LIST
+from asdlc.domain.policies import Policy, policies
 from asdlc.domain.requirements import requirements
 
 _ANSWERS = ("answered", "carried")
+_WHY = "Why"
 
 
 def _plain(text: str) -> str:
@@ -29,8 +32,56 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).rstrip(".").casefold()
 
 
-def lint(documents: Sequence[Document]) -> tuple[Finding, ...]:
-    """Find a broken chain, a citation of nothing, and what nothing answers."""
+def _policy_findings(
+    documents: Sequence[Document],
+    declared: Sequence[Policy],
+    skills: Collection[str] | None,
+) -> tuple[Finding, ...]:
+    """Find a name no list declares, and a repository's policy with no skill.
+
+    A retired policy stays declared, and is not asked for its skill. A plugin's
+    skill, which has a ':' in its name, is checked against the list only.
+    """
+    names = {policy.name for policy in declared}
+    findings = [
+        Finding(
+            spec.path,
+            "policy",
+            f"'{name}' is in this spec's policies and {POLICY_LIST} does not "
+            "declare it",
+        )
+        for spec in of_kind(documents, Kind.SPEC)
+        for name in filled(listed(spec, "policies"))
+        if name not in names
+    ]
+    if skills is not None:
+        findings += [
+            Finding(
+                POLICY_LIST,
+                "policy-skill",
+                f"'{policy.name}' is a policy in use with no "
+                f".claude/skills/{policy.name}/SKILL.md",
+            )
+            for policy in declared
+            if not policy.retired
+            and ":" not in policy.name
+            and policy.name not in skills
+        ]
+    return tuple(findings)
+
+
+def lint(
+    documents: Sequence[Document],
+    declared: Sequence[Policy] | None = None,
+    skills: Collection[str] | None = None,
+) -> tuple[Finding, ...]:
+    """Find a broken chain, a citation of nothing, and what nothing answers.
+
+    With `declared`, the policies the repository declares, find too what is wrong
+    with the names in specs, and with `skills`, the names of the repository's
+    skills, a policy whose skill is missing. None checks nothing, while an empty
+    `declared` makes every name in a spec's `policies` a finding.
+    """
     findings: list[Finding] = []
     intents = {d.slug: d for d in of_kind(documents, Kind.INTENT)}
     specs = {d.slug: d for d in of_kind(documents, Kind.SPEC)}
@@ -48,6 +99,16 @@ def lint(documents: Sequence[Document]) -> tuple[Finding, ...]:
     for plan in plans.values():
         if plan.slug not in specs:
             wrong(plan, "chain", "a plan needs its spec.md beside it")
+    for closed in of_kind(documents, Kind.CLOSED):
+        if closed.slug not in intents:
+            wrong(closed, "chain", "a closed.md needs its intent.md beside it")
+        if not filled(line.strip() for line in closed.sections.get(_WHY, ())):
+            wrong(
+                closed,
+                "why",
+                f"a closing says why the intent is ended: write the reason under "
+                f"'## {_WHY}', in place of the template's placeholder",
+            )
     for intent in intents.values():
         parent = intent.meta.get("parent")
         if parent is not None and parent not in intents:
@@ -173,15 +234,20 @@ def lint(documents: Sequence[Document]) -> tuple[Finding, ...]:
                     f"no task was cut from {label(step)}, and it hands over to no "
                     "child intent",
                 )
+    if declared is not None:
+        findings += _policy_findings(documents, declared, skills)
     return tuple(findings)
 
 
 def library(
     texts: Iterable[tuple[str, str]],
+    declared: Sequence[Policy] | None = None,
+    skills: Collection[str] | None = None,
 ) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
     """Build every document from `(path, text)` pairs, with everything wrong.
 
     The findings are those inside each document, then those between them.
+    `declared` and `skills` are as `lint` takes them.
     """
     documents = []
     findings: list[Finding] = []
@@ -190,4 +256,26 @@ def library(
         findings += problems
         if document is not None:
             documents.append(document)
-    return tuple(documents), (*findings, *lint(documents))
+    return tuple(documents), (*findings, *lint(documents, declared, skills))
+
+
+def library_under_policies(
+    texts: Iterable[tuple[str, str]], listed_text: str | None, skills: Collection[str]
+) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+    """Build the library and judge it against the text of the policy list.
+
+    `listed_text` is None when there is no list, which declares no policy. A list
+    that cannot be read is reported, and no name is judged against it.
+    """
+    declared, problems = policies(listed_text)
+    documents, findings = library(texts, None if problems else declared, skills)
+    return documents, (*findings, *problems)
+
+
+def about(findings: Iterable[Finding], slug: str) -> tuple[Finding, ...]:
+    """Pick what concerns one intent: its own documents and the policy list."""
+    return tuple(
+        f
+        for f in findings
+        if f.path.startswith(f"intent/{slug}/") or f.path == POLICY_LIST
+    )

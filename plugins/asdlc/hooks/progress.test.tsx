@@ -9,11 +9,11 @@ const COPY = '/tmp/x/asdlc-sid/bin/asdlc'
 
 const pane = (bodyColumns: number) =>
   ({
-    plugin: 'asdlc-board',
+    plugin: 'asdlc',
     component: 'Pane',
-    requestId: 'asdlc-board',
+    requestId: 'asdlc',
     props: {
-      title: 'asdlc board',
+      title: 'asdlc',
       isFocused: true,
       bodyColumns,
       placement: 'dock',
@@ -84,7 +84,7 @@ function world($: Engine, on: On, over: Partial<World> = {}) {
   on('session.id', () => ({ value: 'sid' }))
   on('command.register', (_, e) => {
     state.isImmediate = e.immediate === true
-    return { value: { command: 'board' } }
+    return { value: { command: 'asdlc' } }
   })
   on('ui.open', () => ({
     value: state.isPlaced
@@ -93,7 +93,7 @@ function world($: Engine, on: On, over: Partial<World> = {}) {
   }))
   on('ui.panes', () => ({
     value: state.isUp
-      ? [{ id: 'asdlc-board', title: 't', isShown: true, isFocused: true, isPlaced: true }]
+      ? [{ id: 'asdlc', title: 't', isShown: true, isFocused: true, isPlaced: true }]
       : [],
   }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -140,14 +140,14 @@ function world($: Engine, on: On, over: Partial<World> = {}) {
 
 const run = ($: Engine, args = '') =>
   $.command.run({
-    command: 'board',
+    command: 'asdlc',
     args,
     origin: { kind: 'composer' },
     presentation: { isFullscreen: true, columns: 160 },
   } as Parameters<Engine['command']['run']>[0])
 
-/** `/board` answers before its read ends, so wait for the read too. */
-async function board($: Engine, args = '') {
+/** `/asdlc` answers before its read ends, so wait for the read too. */
+async function show($: Engine, args = '') {
   const answer = await run($, args)
   await reading?.advance(1)
   return answer
@@ -162,7 +162,7 @@ const has = (all: string[], part: string) => all.some(one => one.includes(part))
 
 test('both widths draw every column, on every surface', async ($, on) => {
   const state = world($, on)
-  await board($)
+  await show($)
   for (const surface of SURFACES) {
     for (const columns of [60, 130]) {
       const ui = await $.ui.mount({ ...pane(columns), surface })
@@ -190,7 +190,7 @@ test('both widths draw every column, on every surface', async ($, on) => {
 
 test('only commands that read are run, task list first', async ($, on) => {
   const state = world($, on)
-  await board($, 'claims-status')
+  await show($, 'claims-status')
   expect(state.ran).toEqual([
     '-h',
     'task list',
@@ -202,7 +202,7 @@ test('only commands that read are run, task list first', async ($, on) => {
 
 test('a card opens, copies its next step and goes back', async ($, on) => {
   const state = world($, on)
-  await board($, 'claim-states')
+  await show($, 'claim-states')
   const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
   expect(has(await texts(ui), 'requirement claim-states.R1')).toBe(true)
   await ui.press({ key: 'copy' })
@@ -219,7 +219,7 @@ test('a card opens, copies its next step and goes back', async ($, on) => {
 
 test('the intents view and unfolding', async ($, on) => {
   world($, on)
-  await board($)
+  await show($)
   const ui = await $.ui.mount({ ...pane(80), surface: 'desktop' })
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'unfold' })
@@ -235,7 +235,7 @@ test('the intents view and unfolding', async ($, on) => {
 describe('states', () => {
   test('asdlc not found names what was tried', async ($, on) => {
     world($, on, { runs: '/nowhere' })
-    expect((await board($, 'claims-status')).text).toBeUndefined()
+    expect((await show($, 'claims-status')).text).toBeUndefined()
     const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
     const all = await texts(ui)
     expect(has(all, 'No asdlc command ran.')).toBe(true)
@@ -247,7 +247,7 @@ describe('states', () => {
 
   test('a part that fails keeps its old data', async ($, on) => {
     const state = world($, on)
-    await board($)
+    await show($)
     const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
     await ui.press({ key: 'refresh' })
     state.answers['task list'] = { exitCode: 1, stdout: '', stderr: 'Error: boom' }
@@ -261,7 +261,7 @@ describe('states', () => {
   test('no repository says so', async ($, on) => {
     const state = world($, on)
     state.answers['task list'] = { exitCode: 4, stdout: '', stderr: 'Error: no main' }
-    await board($, 'claims-status')
+    await show($, 'claims-status')
     const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
     expect(has(await texts(ui), 'No repository or no main here.')).toBe(true)
     await ui.unmount()
@@ -269,13 +269,13 @@ describe('states', () => {
 
   test('a pane that is not placed says why, and reads nothing', async ($, on) => {
     const state = world($, on, { isPlaced: false })
-    expect((await board($)).text).toBe('The board could not be shown: no room')
+    expect((await show($)).text).toBe('asdlc progress could not be shown: no room')
     expect(state.ran).toEqual([])
   })
 
   test('an unknown slug is said', async ($, on) => {
     world($, on)
-    await board($, 'nope')
+    await show($, 'nope')
     const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
     await ui.press({ key: 'refresh' })
     expect(has(await texts(ui), 'No intent "nope" in this checkout.')).toBe(true)
@@ -285,16 +285,16 @@ describe('states', () => {
 
 test('a slug given while a read is under way still opens its card', async ($, on) => {
   world($, on)
-  await board($)
-  expect((await board($, 'claim-states')).text).toBeUndefined()
+  await show($)
+  expect((await show($, 'claim-states')).text).toBeUndefined()
   const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
   expect(has(await texts(ui), 'requirement claim-states.R1')).toBe(true)
   await ui.unmount()
 })
 
-/** Open the board, read it, and give every word drawn. */
+/** Open the pane, read it, and give every word drawn. */
 async function drawn($: Engine, columns = 130) {
-  await board($)
+  await show($)
   const ui = await $.ui.mount({ ...pane(columns), surface: 'terminal' })
   await ui.press({ key: 'refresh' })
   const all = await texts(ui)
@@ -386,7 +386,7 @@ test('at 100 columns a task card keeps its number', async ($, on) => {
 
 test('an intent card lists its tasks and says to build them', async ($, on) => {
   world($, on)
-  await board($, 'claims-status')
+  await show($, 'claims-status')
   const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
   const all = await texts(ui)
   expect(has(all, 'build the open tasks')).toBe(true)
@@ -435,12 +435,12 @@ describe('where the session is', () => {
       tmpdir: undefined,
       runs: '/tmp/asdlc-sid/bin/asdlc',
     })
-    await board($, 'claim-states')
+    await show($, 'claim-states')
     expect(state.ran).toContain('task list')
   })
 })
 
-test('the timer reads only while the board is up', async ($, on) => {
+test('the timer reads only while the pane is up', async ($, on) => {
   const state = world($, on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await state.clock.advance(60_000)
@@ -490,7 +490,7 @@ test('tasks added on main take an intent out of built', async ($, on) => {
   await ui.unmount()
 })
 
-test('an intent done on main stays on a board behind it', async ($, on) => {
+test('an intent done on main stays listed behind it', async ($, on) => {
   const state = world($, on)
   state.answers['task list'] = { stdout: [TASKS[4]] }
   state.answers['intent list'] = {
@@ -535,7 +535,7 @@ test('at 100 columns a long slug is said once, broken at hyphens', async ($, on)
 
 test('the next command is named above the lists', async ($, on) => {
   world($, on)
-  await board($, 'claim-states')
+  await show($, 'claim-states')
   const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
   await ui.press({ key: 'refresh' })
   const button = await ui.find({ key: 'copy' })
@@ -544,7 +544,7 @@ test('the next command is named above the lists', async ($, on) => {
   await ui.unmount()
 })
 
-test('`/board <slug>` answers before the read does', async ($, on) => {
+test('`/asdlc <slug>` answers before the read does', async ($, on) => {
   const state = world($, on)
   expect(await run($, 'claim-states')).toEqual({})
   expect(state.ran).not.toContain('document check')
@@ -559,7 +559,7 @@ test('a command that fails says why', async ($, on) => {
     runs: '/nowhere',
     broken: { [COPY]: 'Traceback\nError: no python 3.15\n' },
   })
-  await board($)
+  await show($)
   const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
   expect(has(await texts(ui), `${COPY}: Error: no python 3.15`)).toBe(true)
   await ui.unmount()
@@ -579,7 +579,7 @@ test(
   },
 )
 
-test('banners scroll with the board, so they cannot crowd it out', async ($, on) => {
+test('banners scroll with the work, so they cannot crowd it out', async ($, on) => {
   const state = world($, on)
   state.answers['document check'] = {
     exitCode: 1,
@@ -594,7 +594,7 @@ test('banners scroll with the board, so they cannot crowd it out', async ($, on)
 
 test('the header gives the time of the oldest rows shown', async ($, on) => {
   const state = world($, on)
-  await board($)
+  await show($)
   const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
   await ui.press({ key: 'refresh' })
   const stamp = async () => (await texts(ui)).find(one => one.startsWith('as of '))
@@ -610,13 +610,19 @@ test('the header gives the time of the oldest rows shown', async ($, on) => {
 test('a checkout off main is flagged', async ($, on) => {
   world($, on, { branch: 'spec/claim-states' })
   const { ui, all } = await drawn($)
-  expect(has(all, '! This checkout is on spec/claim-states, not main')).toBe(true)
+  expect(has(all, '! Not on main: spec/claim-states')).toBe(true)
+  const line = (await ui.findAll({ type: 'Text' })).find(one =>
+    one.text.startsWith('! Not on main'),
+  )
+  expect(line?.props.wrap).toBe('truncate-end')
+  expect(all).toContain('Tasks: origin/main.')
+  expect(has(all, 'Checkout may be unmerged')).toBe(false)
   await ui.unmount()
 })
 
 test('the intents view shows titles where there is room', async ($, on) => {
   world($, on)
-  await board($)
+  await show($)
   for (const [columns, isShown] of [[60, false], [130, true]] as const) {
     const ui = await $.ui.mount({ ...pane(columns), surface: 'terminal' })
     await ui.press({ key: 'toggle' })
