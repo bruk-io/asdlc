@@ -5,6 +5,7 @@ when a skill is missing a kind of case, or when a case rests on a judge alone.
 Running the cases is `just eval`, which is not part of `just check`.
 """
 
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -282,3 +283,30 @@ def test_two_tasks_can_be_built_side_by_side_where_their_case_runs(tmp_path):
         assert '"draft":false' in pull
     assert git(root, "branch", "--show-current").strip() == "main"
     assert git(root, "status", "--porcelain") == ""
+
+
+def files_under(root: Path) -> set[str]:
+    """Give the files under a repository, `.git/` included, as paths from its root."""
+    return {
+        path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()
+    }
+
+
+def test_a_branch_fails_the_open_question_case_only_while_it_is_there(tmp_path):
+    """The grader reads the files a run created, and git says which those are."""
+    root = built("tasks-with-an-open-question", tmp_path)
+    case = PLUGIN / "evals" / "tasks-with-an-open-question" / "case.yaml"
+    graders = yaml.safe_load(case.read_text())["graders"]
+    (grader,) = (g for g in graders if g["name"] == "no-branch-left-behind")
+    pattern = re.compile(grader["pattern"], re.MULTILINE)
+    before = files_under(root)
+
+    def left() -> re.Match[str] | None:
+        return pattern.search("\n".join(sorted(files_under(root) - before)))
+
+    git(root, "switch", "-c", "tasks/claim-steps")
+    assert left()
+
+    git(root, "switch", "main")
+    git(root, "branch", "--delete", "tasks/claim-steps")
+    assert not left()
