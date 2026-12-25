@@ -1,6 +1,6 @@
 import pytest
 
-from asdlc.domain.shell import Part, parts, push_folder
+from asdlc.domain.shell import Part, parts, programs, push_folder
 
 
 @pytest.mark.parametrize(
@@ -106,3 +106,194 @@ def test_a_cd_inside_a_subshell_ends_with_it():
     found = parts("(cd a && ls); git push")
 
     assert [part.folder for part in found] == ["a", ""]
+
+
+@pytest.mark.parametrize("separator", ["&&", "||", ";", "&", "|", "\n"])
+def test_each_separator_ends_a_program(separator):
+    assert programs(f"one -x {separator} two y") == ("one", "two")
+
+
+def test_the_parentheses_of_a_subshell_end_a_program():
+    assert programs("(one -x) && (two; three) | four") == (
+        "one",
+        "two",
+        "three",
+        "four",
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "names"),
+    [
+        ("! one", ("one",)),
+        ("{ one; }", ("one",)),
+        ("{ one; } && two", ("one", "two")),
+        ("if one; then two; fi", ("one", "two")),
+        (
+            "if one; then two; elif three; then four; fi",
+            ("one", "two", "three", "four"),
+        ),
+        ("if one; then two; else three; fi", ("one", "two", "three")),
+        ("while one; do two; done", ("one", "two")),
+        ("until one; do two; done < file", ("one", "two")),
+        ("if ! (one); then two; fi", ("one", "two")),
+    ],
+)
+def test_a_reserved_word_is_not_a_program(line, names):
+    assert programs(line) == names
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "one >out two",
+        "one > out two",
+        "one 2>&1 two",
+        "one >>out <in two",
+        "one >|out &>all two",
+        "one &>>all two",
+        "one <<<word two",
+        ">out one",
+        "2>/dev/null one",
+        "A=1 B+=$HOME C='x y' one",
+        "one # two; three",
+        "one 'a; two && three'",
+        'one "a | two"',
+        r"one a\; two",
+        "one \\\n  two",
+        "on\\\ne",
+    ],
+)
+def test_what_is_not_a_program_of_a_line(line):
+    assert programs(line) == ("one",)
+
+
+@pytest.mark.parametrize(
+    ("line", "names"),
+    [
+        ("./made.sh $X *.py", ("./made.sh",)),
+        ("$TOOL --check", ("$TOOL",)),
+        ("-x", ("-x",)),
+        ("'if' one", ("if",)),
+        ('"A=1" one', ("A=1",)),
+        ("find . -name x", ("find",)),
+        ("echo case for type which eval", ("echo",)),
+        ("test -f install.sh && ./install", ("test", "./install")),
+        ("echo '$(x) `y` ${z} ((' && one", ("echo", "one")),
+        ("( (one) )", ("one",)),
+        ("", ()),
+        ("# only a comment", ()),
+    ],
+)
+def test_names_are_given_as_read(line, names):
+    assert programs(line) == names
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "echo `date`",
+        "echo $(date)",
+        'echo "$(date)"',
+        "echo ${HOME}",
+        "echo $'a'",
+        "((n++))",
+        'echo "(("',
+        "$\\\n(date)",
+        "[[ -f x ]]",
+        "case x in y) z;; esac",
+        "for f in a b; do z; done",
+        "select f in a; do z; done",
+        "coproc z",
+        "diff <(a) b",
+        "tee >(a)",
+        "f() { z; }",
+        "f () ( z )",
+        "function f { z; }",
+        "a=(1 2)",
+        "a[0]=1",
+        ". ./env",
+        "source env",
+        "eval z",
+        "export A=1",
+        "unset A",
+        "alias z=y",
+        "hash -r",
+        "PATH=bin:$PATH",
+        "PATH+=:bin z",
+        "env PATH=bin z",
+        "readonly PATH=bin",
+        "echo 'open",
+        'echo "open',
+        "pip install z",
+        "bash -c 'pip install z'",
+        "uv pip in'stall' z",
+        "command -v z",
+        "command -V z",
+        "command -pv z",
+        "which z",
+        "type z",
+        "command source env",
+        "sudo eval z",
+        "timeout 5 which z",
+        "time -p source env",
+        "nohup command -v z",
+    ],
+)
+def test_a_line_that_cannot_be_read_for_certain_gives_nothing(item):
+    assert programs(f"one && {item}\ntwo") == ()
+
+
+@pytest.mark.parametrize(
+    ("line", "names"),
+    [
+        ("command one", ("command", "one")),
+        ("env one", ("env", "one")),
+        ("env A=1 B=2 one", ("env", "one")),
+        ("exec one", ("exec", "one")),
+        ("nohup one", ("nohup", "one")),
+        ("sudo one", ("sudo", "one")),
+        ("time one", ("time", "one")),
+        ("time ! one", ("time", "one")),
+        ("timeout 5 one", ("timeout", "one")),
+        ('timeout "$LIMIT" one', ("timeout", "one")),
+        ("xargs one", ("xargs", "one")),
+        ("sudo timeout 5 env A=1 one", ("sudo", "timeout", "env", "one")),
+        ("command -p one && two", ("command", "two")),
+        ("env -i one && two", ("env", "two")),
+        ("exec -a x one && two", ("exec", "two")),
+        ("nohup --help && two", ("nohup", "two")),
+        ("sudo -u x one && two", ("sudo", "two")),
+        ("time -p one && two", ("time", "two")),
+        ("timeout -k 1 5 one && two", ("timeout", "two")),
+        ("timeout 5 -x one", ("timeout",)),
+        ("xargs -0 one && two", ("xargs", "two")),
+        ("timeout $OPTS 5 one", ("timeout",)),
+        ("sudo A=1 one", ("sudo",)),
+        ("exec >log", ("exec",)),
+        ("timeout 5", ("timeout",)),
+    ],
+)
+def test_a_command_that_runs_another(line, names):
+    assert programs(line) == names
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "<<\\EOF\nbody\nEOF",
+        "<<'END-1'\nbody\nEND-1",
+        '<<"END.TXT"\nbody\nEND.TXT',
+        "<<-EOF\n\tbody\n\tEOF",
+        "<<EOF\nbody\n  EOF\nstill body\nEOF",
+        "<<EOF\nbody \\\nEOF\nstill body\nEOF",
+        "<<EO\\\nF\nbody\nEOF",
+        "<<A <<B\nbody\nA\nmore\nB",
+    ],
+)
+def test_no_line_of_a_here_document_is_a_program(document):
+    assert programs(f"one {document}\ntwo") == ("one", "two")
+
+
+def test_a_here_document_that_is_never_closed_runs_to_the_end():
+    assert programs("one <<EOF\nbody\ntwo") == ("one",)
