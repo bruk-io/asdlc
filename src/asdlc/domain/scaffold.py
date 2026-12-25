@@ -12,6 +12,7 @@ _KINDS = {
     Kind.SPEC: "Spec",
     Kind.PLAN: "Plan",
     Kind.TASK: "Task",
+    Kind.CLOSED: "Closed",
 }
 
 

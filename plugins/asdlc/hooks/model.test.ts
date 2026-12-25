@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { BoardData } from '../types'
+import type { ProgressData } from '../types'
 import { INTENTS, PR, REQUIREMENTS, TASKS } from './fixtures'
 import {
   EMPTY_DATA,
@@ -13,6 +13,7 @@ import {
   judge,
   layout,
   mergeSlot,
+  offMain,
   parseArgs,
   parseIntents,
   parseRequirements,
@@ -25,7 +26,7 @@ import {
 
 const slot = <T>(rows: T[]) => ({ rows, at: 1, error: null })
 
-const data = (): BoardData => ({
+const data = (): ProgressData => ({
   ...EMPTY_DATA,
   tasks: slot(parseTasks(JSON.stringify(TASKS))),
   intents: slot(parseIntents(JSON.stringify(INTENTS))),
@@ -202,9 +203,8 @@ describe('banners', () => {
     )
   })
 
-  test('findings, GitHub and unknown slugs are all said', () => {
+  test('findings and GitHub are said', () => {
     const odd = data()
-    odd.intents = slot(odd.intents.rows.filter(i => i.slug !== 'claims-status'))
     odd.findings = slot([{ path: 'intent/a/spec.md', rule: 'r', message: 'm' }])
     odd.warnings = ['Warning: 1 finding(s) in the documents, so']
     odd.isGitHubUnread = true
@@ -212,8 +212,38 @@ describe('banners', () => {
       '! 1 document finding',
       '  intent/a/spec.md  r: m',
       '! GitHub not read: no task shows as in review',
-      '! not in this checkout: claims-status',
     ])
+  })
+})
+
+describe('what the checkout lacks', () => {
+  const lacking = (): ProgressData => {
+    const all = data()
+    all.intents = slot(all.intents.rows.filter(i => i.slug !== 'claims-status'))
+    return all
+  }
+
+  test('an intent only the tasks name is listed, not warned of', () => {
+    const row = intentRows(lacking(), false).rows[0]
+    expect(row?.slug).toBe('claims-status')
+    expect(row?.title).toBe('not in this checkout')
+    expect(row?.tasks).toBe('[#-------] 1/5')
+    expect(row?.requirements).toBe('?')
+    expect(banners(lacking())).toEqual([])
+    const found = detail(lacking(), 'intent:claims-status')
+    expect(found?.kind === 'intent' && found.requirements).toBeNull()
+  })
+
+  test('none is made up while the intent list is unread', () => {
+    const unread = { ...data(), intents: { rows: [], at: null, error: 'x' } }
+    expect(intentRows(unread, false).rows).toEqual([])
+  })
+
+  test('off main is one line, the branch last', () => {
+    expect(offMain({ ...data(), branch: 'spec/a' })).toBe('! Not on main: spec/a')
+    expect(offMain({ ...data(), branch: 'HEAD' })).toBe('! Not on main: detached HEAD')
+    expect(offMain({ ...data(), branch: 'main' })).toBeNull()
+    expect(offMain(data())).toBeNull()
   })
 })
 
