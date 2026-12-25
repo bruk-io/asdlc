@@ -311,6 +311,21 @@ def test_each_intent_is_searched_for_its_own_cycles():
     assert depends_findings(files) == []
 
 
+def test_cycles_of_several_intents_are_reported_in_document_order():
+    slugs = ["echo", "alpha", "delta", "bravo", "charlie"]
+    files = {}
+    for slug in slugs:
+        files |= {
+            f"{slug}__intent": INTENT,
+            f"{slug}__spec": SPEC,
+            f"{slug}__plan": PLAN + "### Step 1: x\n",
+            f"{slug}__tasks__a__task": task(1, "", "depends: [b]\n"),
+            f"{slug}__tasks__b__task": task(1, "", "depends: [a]\n"),
+        }
+    found = [f.path for f in lint_of(files) if "wait on each other" in f.message]
+    assert found == [f"intent/{slug}/tasks/a/task.md" for slug in slugs]
+
+
 def test_a_cycle_concerns_its_intent():
     findings = lint_of(cut(a="b", b="a"))
     assert [f.rule for f in about(findings, "old")] == ["depends"]

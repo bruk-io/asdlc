@@ -241,7 +241,7 @@ def lint(
                     "depends",
                     f"depends on '{other}', which is not another task of this intent",
                 )
-    for slug in {task.slug for task in tasks}:
+    for slug in dict.fromkeys(task.slug for task in tasks):
         mine = {task.task: task for task in tasks if task.slug == slug}
         waits = {name: listed(task, "depends") for name, task in mine.items()}
         for group in _cycles(waits):
