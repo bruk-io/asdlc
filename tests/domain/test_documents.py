@@ -199,6 +199,36 @@ def test_list_items_are_read_whole_and_a_placeholder_is_not_an_entry():
     assert documents.filled(documents.bullets(lines)) == ("one", "two is wrapped")
 
 
+@pytest.mark.parametrize("marker", ["-", "*", "+", "1.", "2)", "10."])
+def test_a_constraint_is_read_without_its_list_marker(marker):
+    lines = ("Some prose.", f"{marker} one", f"{marker} two is", "  wrapped")
+    assert documents.constraint_items(lines) == ("one", "two is wrapped")
+
+
+@pytest.mark.parametrize(
+    "line", ["* * *", "***", "*  *  * * ", "*one", "1.5 a", "  * a"]
+)
+def test_a_line_that_starts_no_list_item_is_not_a_constraint(line):
+    assert documents.constraint_items((line,)) == ()
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+def test_only_a_dash_line_is_a_constraint_inside_a_code_fence(fence):
+    other = "~~~" if fence == "```" else "```"
+    lines = (
+        "- one",
+        fence,
+        "* starred",
+        "+ plussed",
+        other,
+        "1. numbered",
+        "- dashed",
+        fence,
+        "* after",
+    )
+    assert documents.constraint_items(lines) == ("one", "dashed", "after")
+
+
 def test_a_tables_rows_are_its_cells_without_the_header():
     lines = ("| Constraint | Met by |", "| :--- | ---: |", "| a \\| b | R1 |", "prose")
     assert documents.table_rows(lines) == (("a | b", "R1"),)

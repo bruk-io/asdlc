@@ -300,6 +300,7 @@ CLEAR = Found(
     pulls=(),
     checks="# what a task has to pass\njust check\n",
     uncommitted=(),
+    unreadable=None,
     texts=TEXTS,
     branches=frozenset({"main"}),
     merges=(),
@@ -308,6 +309,7 @@ CLEAR = Found(
     held={},
     left=None,
     behind=False,
+    left_merge=False,
     merging=False,
     conflicts=(),
 )
@@ -506,6 +508,14 @@ def test_a_branch_a_start_left_is_replaced_by_the_remotes_and_nothing_is_merged(
     decided = pick_up(left=left, behind=True)
     assert isinstance(decided, Resume)
     assert (decided.reuse, decided.replace, decided.merge) == (True, True, False)
+
+
+@pytest.mark.parametrize("behind", [True, False])
+@pytest.mark.parametrize("left", [(), (START,)])
+def test_a_local_branch_with_a_merge_commit_is_kept(left, behind):
+    decided = pick_up(left=left, left_merge=True, behind=behind)
+    assert isinstance(decided, Resume)
+    assert (decided.reuse, decided.replace, decided.merge) == (True, False, behind)
 
 
 @pytest.mark.parametrize("behind", [True, False])
@@ -961,3 +971,21 @@ def test_a_commit_at_fault_is_named_with_its_rule():
     [fault] = faults("2", (INTENT_PLAN,), "claims", "02-panel")
 
     assert named(fault).startswith("commit e5 'replan' changes the intent's plan.md")
+
+
+SAID = "error: Invalid untracked files mode 'bogus'"
+
+
+@pytest.mark.parametrize("said", [SAID, ""])
+@pytest.mark.parametrize("decision", [decide, pick_up, stopping])
+def test_a_checkout_git_cannot_read_is_refused_and_not_called_dirty(decision, said):
+    decided = decision(unreadable=said)
+    refused(decided, "git could not tell what is uncommitted", said)
+    assert "uncommitted changes" not in decided.reason
+
+
+@pytest.mark.parametrize("decision", [pick_up, stopping])
+def test_a_merge_in_progress_is_answered_before_a_checkout_git_cannot_read(decision):
+    decided = decision(on=BRANCH, merging=True, conflicts=("a.py",), unreadable=SAID)
+    refused(decided, "a merge is in progress")
+    assert decided.files == ("a.py",)
