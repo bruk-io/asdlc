@@ -112,6 +112,22 @@ def missing_folder(root: Path) -> str:
     return f"the folder {root} does not exist"
 
 
+def below_top(top: Path) -> str:
+    """Say that a command with no `--root` was run below the repository's top."""
+    return (
+        f"this folder is below the repository's top, {top}: run the command there, "
+        "or give --root"
+    )
+
+
+def in_git_folder() -> str:
+    """Say that a command with no `--root` was run inside git's own folder."""
+    return (
+        "this folder is inside git's own folder: run the command from the working "
+        "tree, or give --root"
+    )
+
+
 def error(message: str) -> str:
     return f"Error: {message}"
 

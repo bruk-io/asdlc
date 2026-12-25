@@ -822,8 +822,78 @@ def test_a_long_output_is_cut_from_the_top_on_a_line_and_a_short_one_kept():
     assert len(short) + len(cut) <= 80
 
 
-def test_one_line_longer_than_its_room_is_cut_whole():
-    assert fitted(["x" * 500], 100) == ("[1 lines cut]\n",)
+def test_one_line_longer_than_its_room_shows_its_end():
+    (cut,) = fitted(["x" * 500 + "the end"], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert note == "[0 lines cut, and the start of one]"
+    assert rest.endswith("xxxthe end")
+    assert len(cut) <= 100
+
+
+def test_a_long_last_line_after_short_ones_shows_its_end():
+    (cut,) = fitted(["a\nb\n" + "x" * 500 + "the end\n"], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert note == "[2 lines cut, and the start of one]"
+    assert rest.endswith("xxxthe end\n")
+    assert len(cut) <= 100
+
+
+def test_a_last_line_longer_than_the_room_the_note_leaves_shows_its_end():
+    line = "x" * 88 + "the end"
+    (cut,) = fitted(["ok\n" * 10 + line], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert len(line) < 100
+    assert note == "[10 lines cut, and the start of one]"
+    assert rest != line
+    assert line.endswith(rest)
+    assert rest.endswith("the end")
+    assert len(cut) <= 100
+
+
+def test_a_long_line_followed_by_blank_lines_shows_its_end():
+    (cut,) = fitted(["ok\n" + "x" * 500 + "the end\n" + "\n" * 200], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert note == "[201 lines cut, and the start of one]"
+    assert rest.endswith("xxxthe end\n")
+    assert len(cut) <= 100
+
+
+def test_a_short_line_followed_by_more_blank_lines_than_fit_is_shown_whole():
+    (cut,) = fitted(["ok\n" + "\n" * 200], 100)
+
+    assert cut == "[200 lines cut]\nok\n"
+    assert len(cut) <= 100
+
+
+def test_a_short_line_keeps_the_blank_lines_after_it_that_fit_with_it():
+    (cut,) = fitted(["x" * 200 + "\nok\n" + "\n" * 5], 100)
+
+    assert cut == "[1 lines cut]\nok\n" + "\n" * 5
+    assert len(cut) <= 100
+
+
+def test_several_outputs_that_share_the_room_each_show_their_end():
+    short, one, two = fitted(["ok\n", "x" * 500 + "one", "y" * 500 + "two\n"], 163)
+
+    assert short == "ok\n"
+    assert one.startswith("[0 lines cut, and the start of one]\n")
+    assert one.endswith("xxxone")
+    assert two.startswith("[0 lines cut, and the start of one]\n")
+    assert two.endswith("yyytwo\n")
+    assert max(len(one), len(two)) <= 80
+    assert len(short) + len(one) + len(two) <= 163
+
+
+def test_a_share_too_small_for_a_character_of_the_line_holds_the_note_alone():
+    room = len("[2 lines cut, and the start of one]\n") + len("\n")
+    (cut,) = fitted(["ok\n" + "x" * 500 + "\n"], room)
+
+    assert cut == "[2 lines cut]\n"
+    assert len(cut) <= room
 
 
 def test_a_long_commit_message_is_cut_from_its_end():
