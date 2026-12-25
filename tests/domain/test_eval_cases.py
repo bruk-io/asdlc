@@ -211,6 +211,22 @@ def test_a_change_is_outside_unless_a_pattern_or_a_folder_covers_it():
     assert outside(changed, ["src/a.py", "cases/", "docs/*.md"]) == ("justfile",)
 
 
+def test_an_entry_with_brackets_covers_the_path_it_spells():
+    assert outside(["app/[id]/page.tsx"], ["app/[id]/page.tsx"]) == ()
+
+
+def test_an_entry_with_brackets_is_still_read_as_a_set():
+    changed = ["app/i/page.tsx", "app/d/page.tsx"]
+
+    assert outside(changed, ["app/[id]/page.tsx"]) == ()
+
+
+def test_an_entry_with_brackets_covers_no_other_file():
+    changed = ["app/x/page.tsx"]
+
+    assert outside(changed, ["app/[id]/page.tsx"]) == ("app/x/page.tsx",)
+
+
 def test_a_run_not_made_did_not_pass():
     assert rate([Outcome("a", "passed"), Outcome("b", "failed")], 4) == 0.25
 
