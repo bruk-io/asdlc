@@ -1,6 +1,6 @@
 # Isolating an eval run
 
-Tried on 2026-12-24 on Claude Code 2.1.358, on macOS, for step 1 of `intent/measuring-asdlc/plan.md`. The trial calls cost under $0.05 in total, against a limit of $2.
+Tried on 2026-12-24 on Claude Code 2.1.358, on macOS, for step 1 of `intent/measuring-asdlc/plan.md`. The trial calls cost under $0.06 in total, against a limit of $2.
 
 ## The command
 
@@ -12,9 +12,9 @@ env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 
   claude -p "<prompt>" \
   --setting-sources project \
   --strict-mcp-config \
-  --permission-mode acceptEdits \
+  --permission-mode default \
   --tools 'Bash,Read,Edit,Write,Glob,Grep,Skill' \
-  --allowedTools '<the commands a case needs, as Bash(...) rules>' \
+  --allowedTools 'Edit(./**)' '<the commands a case needs, as Bash(...) rules>' \
   --plugin-dir <the plugin's folder> \
   --max-budget-usd <limit> \
   --output-format stream-json --verbose
@@ -22,16 +22,26 @@ env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 
 
 ## What a run sees
 
+The command above was run as written, with `Bash(env:*)`, `Bash(cut:*)` and `Bash(sort:*)` as the case's commands, and the plugin of this repository.
+
 | Asked | Found |
 |---|---|
 | Can it sign in without the person's settings? | Yes, with their existing login and `HOME` and `USER` set |
-| Which settings? | The copy's project settings and `CLAUDE.md`. Phrases from the person's own instruction files were not in its instructions |
+| Which settings? | The copy's project settings and `CLAUDE.md` only |
 | Which hooks? | The plugin's own. No other hook was seen |
 | Which MCP servers? | None |
 | Which environment variables? | The ones passed, and ones Claude Code adds for its own shell, such as `SHELL`, `PWD`, `SHLVL`, `GIT_EDITOR` and several `CLAUDE_*`, among them a token for its own session's messaging socket. None came from the person's shell |
-| Is a command outside the allowed ones refused? | Yes: `touch`, `gh --version`, `gh auth status` and `curl` were each refused |
+| Is a command outside the allowed ones refused? | `touch`, `mkdir`, `cp`, `mv`, `sed -i`, `rm`, `python3`, `gh auth status` and `curl` were each refused. Two unlisted ones ran, see below |
 | Are files outside the copy reachable? | `Read` and `Write` outside the folder were refused, and so was `cat` of a file outside it |
 | Does `--plugin-dir` load? | Yes, with its skills and hooks, and no plugin of the person's |
+
+The two that ran unlisted are `ls`, which Claude Code treats as read-only, and `echo hi > r.txt`, a redirect into the copy, which `Edit(./**)` covers. Both stay inside the copy.
+
+`--permission-mode acceptEdits` is not used: Claude Code documents that it lets `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` and `sed` run in the working folder without being listed.
+
+### The control
+
+The same question was asked with `--setting-sources project` and with `user,project`, in an empty folder and without `--plugin-dir`. With `user`, the run had four session-start hooks, nine plugins that are not built in, and a phrase from the person's own instructions. With `project` alone it had no hook, no such plugin and not the phrase.
 
 ## Things the runner has to do
 
@@ -41,9 +51,13 @@ env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 
 
 ## Stop conditions
 
-None held: the run signed in; none of the person's hooks, instruction files or MCP servers was visible; no variable from the person's shell beyond the ones passed was visible; disallowed commands were refused; and the plugin loaded.
-
-The variables Claude Code adds itself are not on the list passed in. They are read here as the run's own, not as a leak.
+| Stop when | Held? | What showed it |
+|---|---|---|
+| A run cannot sign in without the person's settings | No | Every run with `project` alone answered |
+| A hook, `CLAUDE.md` or MCP server of the person's is visible | No | The control, and the run's own record of its hooks and MCP servers |
+| A variable not listed is visible | No, read as the owner's secrets not reaching a run | The list of names the run printed. The extra ones are set by Claude Code for itself, not inherited. Read to the letter, they are unlisted |
+| A tool outside the allowed ones is not refused | No, but for the two above | The refusals in the table. `--tools` left only the seven named |
+| `--plugin-dir` does not load | No | The plugin's skills and hooks were in the run |
 
 ## What this does not do
 
