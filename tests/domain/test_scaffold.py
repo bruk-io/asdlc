@@ -49,3 +49,12 @@ def test_where_each_document_goes():
     assert (
         scaffold.path(Kind.PLAN, "claims", "01-a") == "intent/claims/tasks/01-a/plan.md"
     )
+
+
+def test_a_closing_is_headed_closed_and_sits_beside_its_intent():
+    template = "---\nkind: closed\n---\n# Closed: <title>\n\n## Why\n"
+    text = scaffold.document(Kind.CLOSED, template, {"author": "a"}, "claims status")
+    assert text == (
+        "---\nkind: closed\nauthor: a\n---\n# Closed: claims status\n\n## Why\n"
+    )
+    assert scaffold.path(Kind.CLOSED, "claims") == "intent/claims/closed.md"
