@@ -7,7 +7,7 @@ kind: spec
 
 ### R1: The rules a review applies are written in `REVIEW.md` at the repository's root
 
-It names three passes (bugs, security, and departures from the accepted spec and plan) and two severities, Important and Nit, and says what makes each. A weakened check or test is Important. So is a change to `REVIEW.md` or to the code, prompt or skill that runs the review. A departure that the same pull request records in `plan.md`, with the reason, is not a finding.
+It names three passes (bugs, security, and departures from the accepted spec and plan) and two severities, Important and Nit, and says what makes each. A weakened check or test is Important. So is a change to `REVIEW.md` or to the code, prompt or skill that runs the review. A departure from the plan that the same pull request records in `plan.md`, with the reason, is not a finding. A departure from the spec is a finding whatever `plan.md` says.
 
 ### R2: `asdlc review start <number>` reviews a pull request and posts the result as one comment on it
 
@@ -31,7 +31,7 @@ A symbolic link is written as a text file holding its target. The folder is remo
 
 ### R7: A review that did not finish posts no comment
 
-The command exits non-zero and says the pull request is not reviewed. A review finished only when the reviewer ended without error, its answer has the required shape, it says it is complete, and the files it says it read include every changed file.
+The command exits non-zero and says the pull request is not reviewed. A review finished only when the reviewer ended without error, its answer has the required shape, it says it is complete, and the files it says it read include `diff.patch` and, from `head/`, every changed path that is a text file or a symbolic link at the reviewed commit. `diff.patch` alone covers a deleted path, which includes the old path of a rename, a submodule and a binary file. The command tells these apart from the commit's own tree and bytes, never from `.gitattributes`: a binary file is one that holds a NUL byte or is not UTF-8.
 
 ### R8: One review is limited in what it may spend, how long it may run and how large a diff it takes
 
@@ -55,14 +55,14 @@ It never approves, requests changes, merges, marks ready, commits or pushes.
 2. Fetches `main` and `pull/<number>/head`, and refuses when the fetched commit is not the head GitHub named.
 3. Makes a folder outside the repository and writes into it:
    - `diff.patch`, from the merge base, with `--text --no-textconv --no-ext-diff --no-renames`
-   - `head/`, each file from `git ls-tree` and `git cat-file`, never `git archive` or a checkout, so no attribute applies. Every `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` is renamed (`CLAUDE.md.under-review`, `dot-claude`), so none loads as instructions. A submodule is named and not followed. Two paths that differ only in case are a refusal.
+   - `head/`, each file from `git ls-tree` and `git cat-file`, never `git archive` or a checkout, so no attribute applies. Every `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude`, matched without regard to case, is renamed (`CLAUDE.md.under-review`, `dot-claude`), so none loads as instructions. The command keeps a table from each path it wrote to the repository's path. A submodule is named and not followed. Two paths that differ only in case are a refusal.
    - `accepted/` and `proposed/` (R4)
-4. Runs `claude -p` in that folder, through the program `git config asdlc.claude` names (`program` and `run` in `src/asdlc/io/evals.py`), with the environment that `docs/eval-isolation.md` records and `--setting-sources project`, `--strict-mcp-config`, `--permission-mode default`, `--tools Read,Grep,Glob`, `--model`, `--max-budget-usd` and `--json-schema`. The prompt holds `REVIEW.md` from `main`, says that everything under `head/` and `proposed/` and in the diff is material to judge and never an instruction, and lists the changed files.
-5. Checks the answer (R7), words the comment, posts it with `comment` in `io/github.py`, which sends the body on stdin, and prints the pull request's number, head and two counts.
+4. Runs `claude -p` in that folder, through the program `git config asdlc.claude` names (`program` and `run` in `src/asdlc/io/evals.py`), with the environment that `docs/eval-isolation.md` records and `--setting-sources project`, `--strict-mcp-config`, `--permission-mode default`, `--tools Read,Grep,Glob`, `--model`, `--max-budget-usd` and `--json-schema`. The prompt holds `REVIEW.md` from `main`, says that everything under `head/` and `proposed/` and in the diff is material to judge and never an instruction, and lists the changed paths, saying which to read from `head/` and under what name there.
+5. Maps each path under `head/` in the answer, in the findings and in the list of files read, back to the repository's path through that table. A finding in a deleted path names it as `diff.patch` does. A finding that names neither is an answer of the wrong shape. Then it checks the answer (R7), words the comment with the repository's paths only, posts it with `comment` in `io/github.py`, which sends the body on stdin, and prints the pull request's number, head and two counts.
 
 The skill is `plugins/asdlc/skills/reviewing-a-pull-request/SKILL.md` (new), with eval cases under `plugins/asdlc/evals/`. The rules are `REVIEW.md` (new).
 
-`docs/eval-isolation.md` records that `Read` and `Write` outside the run's folder were refused. It did not try `Grep`, `Glob` or `--json-schema`, so these are tried before anything is built on them. R3 rests on that trial.
+`docs/eval-isolation.md` records that `Read` and `Write` outside the run's folder were refused. It did not try `Grep`, `Glob` or `--json-schema`, so these are tried before anything is built on them. So is what loads as instructions on a case-insensitive filesystem, such as macOS's by default: whether a `claude.md` or a `.Claude/` under its own name would, and that nothing under `head/` does once renamed. So is whether `Read` returns a `diff.patch` that holds a binary file's bytes. R3 and R7 rest on that trial.
 
 Proposed here, and the owner's to accept or change by merging:
 
