@@ -79,8 +79,8 @@ const workspace = (runDir) => `
 Your own workspace, before anything else:
 1. mkdir -p '${runDir}' && mktemp -d '${runDir}/a.XXXXXX' - call the result DIR.
 2. gh repo clone '${repo}' DIR/repo, then mkdir DIR/tmp.
-3. Do all work in DIR/repo. The shell's directory resets between calls, so start every command with: cd DIR/repo && export TMPDIR=DIR/tmp && ...
-4. Use 'asdlc' from PATH; if the repository is asdlc's own source, 'uv run asdlc' also works. Give asdlc no --root.
+3. Do all work in DIR/repo. The shell's directory resets between calls, so start every command with: cd DIR/repo && export TMPDIR=DIR/tmp && ... The one exception is a push: it is always a command on its own, git -C DIR/repo push -u origin <branch>, with no cd before it, because the guard hook does not follow a cd and would judge another checkout.
+4. Use 'asdlc' from PATH, never the repository's own source: a builder's edited code must not judge itself. Give asdlc no --root.
 5. Before you answer, whether you succeeded, were refused or failed, remove DIR with rm -rf. Remove nothing else.`
 
 const skipped = []
@@ -243,7 +243,7 @@ ${RULES}`,
     agent(
       `Write the ${item.kind} for the asdlc intent '${item.target}' and open its pull request.
 ${workspace(runDir)}
-Load the skill ${SKILL[item.kind]} with the Skill tool and follow it, with one difference: no person is here to accept a draft, so the pull request is the draft. Commit, run 'asdlc branch check', push with 'git push -u origin ${item.kind}/${item.target}' (never a bare 'git push': the branch tracks origin/main) and open the pull request, and say in its description that nobody has seen the draft yet, listing carried questions, concerns and steps that wait.
+Load the skill ${SKILL[item.kind]} with the Skill tool and follow it, with one difference: no person is here to accept a draft, so the pull request is the draft. Commit, run 'asdlc branch check', push with 'git -C DIR/repo push -u origin ${item.kind}/${item.target}', no cd before it, (never a bare 'git push': the branch tracks origin/main) and open the pull request, and say in its description that nobody has seen the draft yet, listing carried questions, concerns and steps that wait.
 If 'gh pr list --head ${item.kind}/${item.target} --state open' shows one, open no other: answer "waiting" with its link.
 If the skill says to stop or to cut nothing, do so and answer "waiting" with what has to happen first.
 A defect cannot be fixed on this branch.

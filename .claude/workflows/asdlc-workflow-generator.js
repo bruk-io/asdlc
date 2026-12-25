@@ -27,7 +27,7 @@ const REQUIRED = `The workflow it must write, saved at ${OUT}:
 - A review's verdict and findings are in what waits for the owner, not only in the results. Its comment starts 'asdlc-loop review: <verdict>', and a later run reviews an open, non-draft task pull request that has no such comment newer than its last commit.
 - Open task pull requests that change the same file are pointed out to the owner: the second merge may conflict.
 - Branch names from agents are short names (no refs/heads/ or origin/), and the script does not depend on the agent getting that right.
-- A branch made by an asdlc command tracks origin/main, so every push is 'git push -u origin <branch>', never a bare 'git push'.
+- A branch made by an asdlc command tracks origin/main, so every push is 'git -C DIR/repo push -u origin <branch>', never a bare 'git push' and never after a 'cd', which the guard hook does not follow. Agents use 'asdlc' from PATH, never the repository's own source.
 - The agent that files defects is not given the rule that defects are only reported. It opens no intent where an unmerged intent/<slug> branch exists. The result returns every defect found, not only what was filed, and a blocking one is first in what waits for the owner even if filing fails.
 - The cleanup step keeps, and reports, a clone holding uncommitted, unpushed or stashed work, such as a dead agent's; it removes the rest.`
 
