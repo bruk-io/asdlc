@@ -72,6 +72,7 @@ The grammar is the one steg's command uses: a singular noun, a verb from a close
 | `asdlc task start` | `<slug>/<task>` | Starts a ready task: moves the checkout it is run in to the task's branch, pushes it, and opens a draft pull request. `--resume` picks up a task that is started already |
 | `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
+| `asdlc policy list` | none | The policies in use, from `.asdlc/policies.md`: name, owner. A retired one is left out |
 | `asdlc requirement list` | none | The requirements in force. `--all` adds replaced and retired ones |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
