@@ -213,6 +213,38 @@ def test_an_intent_is_as_far_as_its_last_document_then_its_tasks(paths, merged, 
 
 
 @pytest.mark.parametrize(
+    "paths",
+    [list(OPEN)[:1], list(OPEN)[:3]],
+    ids=["intent alone", "with a plan"],
+)
+def test_a_changed_intent_with_no_task_is_built(paths):
+    found = documents(*paths)
+    (intent,) = intents(found, tasks(found), changed=frozenset({"claims"}))
+    assert intent.stage is Stage.BUILT
+
+
+def test_a_closed_intent_that_changed_is_closed():
+    found = documents("intent/claims/intent.md", CLOSED)
+    (intent,) = intents(found, tasks(found), changed=frozenset({"claims"}))
+    assert intent.stage is Stage.CLOSED
+
+
+@pytest.mark.parametrize(
+    ("merged", "stage"),
+    [
+        ([], Stage.TASKS),
+        (["task/claims/01-a", "task/claims/02-b"], Stage.BUILT),
+    ],
+    ids=["tasks not done", "tasks done"],
+)
+def test_a_changed_intent_with_tasks_has_the_stage_its_tasks_give(merged, stage):
+    found = documents()
+    known = tasks(found, merged=frozenset(merged))
+    (intent,) = intents(found, known, changed=frozenset({"claims"}))
+    assert intent.stage is stage
+
+
+@pytest.mark.parametrize(
     "branch",
     [
         "intent/claims",
