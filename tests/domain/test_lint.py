@@ -1,4 +1,8 @@
-from asdlc.domain.lint import library
+import pytest
+
+from asdlc.domain.documents import Finding
+from asdlc.domain.lint import about, library, library_under_policies
+from asdlc.domain.policies import Policy
 
 INTENT = "---\nkind: intent\nauthor: a\n---\n"
 SPEC = "---\nkind: spec\n---\n"
@@ -99,3 +103,117 @@ def test_a_step_may_hand_over_to_a_child_intent():
     assert found(**files, child__intent=INTENT) == ["child"]
     child = "---\nkind: intent\nauthor: a\nparent: old\n---\n"
     assert found(**files, child__intent=child) == []
+
+
+CLOSED = "---\nkind: closed\nauthor: a\n---\n# Closed: old\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "## Why\n",
+        "## Why\n\n   \n## Other\nA reason in the wrong place.\n",
+        "## Why\n\n<Why this intent is ended.>\n",
+    ],
+)
+def test_a_closing_gives_a_reason(body):
+    assert found(old__closed=CLOSED + body) == ["why"]
+
+
+def test_a_closing_with_a_reason_is_clean():
+    assert found(old__closed=CLOSED + "## Why\n\nNobody means to build it.\n") == []
+
+
+def test_a_closing_needs_its_intent():
+    assert found(new__closed=CLOSED + "## Why\nDropped.\n") == ["chain"]
+
+
+def applying(names: str) -> dict[str, str]:
+    """The base, with a second spec that says it applied these policies."""
+    spec = f"---\nkind: spec\npolicies: [{names}]\n---\n"
+    return BASE | {"intent/new/intent.md": INTENT, "intent/new/spec.md": spec}
+
+
+def policy_findings(
+    names: str,
+    declared: tuple[Policy, ...] | None = None,
+    skills: tuple[str, ...] | None = None,
+) -> list[tuple[str, str]]:
+    findings = library(applying(names).items(), declared, skills)[1]
+    return [(finding.path, finding.rule) for finding in findings]
+
+
+def test_a_name_no_list_declares_is_found_on_the_spec():
+    findings = library(applying("pii, nobody").items(), (Policy("pii", "a", False),))[1]
+    assert [(f.path, f.rule) for f in findings] == [("intent/new/spec.md", "policy")]
+    assert "'nobody'" in findings[0].message
+
+
+def test_a_retired_policy_stays_declared():
+    assert policy_findings("old-rule", (Policy("old-rule", "a", True),)) == []
+
+
+def test_with_an_empty_list_every_name_is_found():
+    assert policy_findings("a, b", ()) == [("intent/new/spec.md", "policy")] * 2
+    assert policy_findings("", ()) == []
+
+
+def test_with_nothing_declared_given_no_name_is_judged():
+    assert policy_findings("nobody") == []
+    assert policy_findings("nobody", skills=()) == []
+
+
+def test_a_repository_skill_in_use_with_no_skill_file_is_found_on_the_list():
+    findings = library(BASE.items(), (Policy("pii", "a", False),), ("other",))[1]
+    assert [(f.path, f.rule) for f in findings] == [
+        (".asdlc/policies.md", "policy-skill")
+    ]
+    assert ".claude/skills/pii/SKILL.md" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("policy", "skills"),
+    [
+        (Policy("pii", "a", False), ("pii",)),
+        (Policy("pii", "a", True), ()),
+        (Policy("plugin:pii", "a", False), ()),
+        (Policy("pii", "a", False), None),
+    ],
+    ids=["has its file", "retired", "a plugin's", "no skills given"],
+)
+def test_no_skill_file_is_asked_of_these(policy, skills):
+    assert policy_findings("", (policy,), skills) == []
+
+
+LIST = "| Skill | Owner | Retired |\n|---|---|---|\n"
+
+
+def under(listed_text: str | None, names: str = "pii") -> list[str]:
+    findings = library_under_policies(applying(names).items(), listed_text, ())[1]
+    return [finding.rule for finding in findings]
+
+
+def test_the_library_is_judged_against_the_lists_text():
+    assert under(LIST + "| plugin:pii | a | |\n", "plugin:pii") == []
+    assert under(LIST + "| pii | a | |\n") == ["policy-skill"]
+    assert under(None) == ["policy"]
+
+
+def test_a_list_that_cannot_be_read_is_reported_and_nothing_is_judged_by_it():
+    assert under(LIST + "| pii | | |\n", "nobody") == ["policy-list"]
+
+
+def test_what_concerns_an_intent_is_its_documents_and_the_policy_list():
+    findings = tuple(
+        Finding(path, "rule", "message")
+        for path in (
+            "intent/new/spec.md",
+            "intent/newer/spec.md",
+            ".asdlc/policies.md",
+        )
+    )
+    assert [f.path for f in about(findings, "new")] == [
+        "intent/new/spec.md",
+        ".asdlc/policies.md",
+    ]

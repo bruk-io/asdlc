@@ -14,6 +14,7 @@ const PROCESS = await agent(`${SAFE}\nRead CLAUDE.md, README.md, every skill und
 const REQUIRED = `The workflow it must write, saved at ${OUT}:
 - meta.name 'asdlc-loop', a pure literal meta, plain JavaScript in the Workflow tool's script language (agent, pipeline, parallel, phase, log, args; no filesystem, no Date.now or Math.random; scripts cannot run commands, only agents can).
 - args {root, repo, resume}: it moves every intent as far as it can go without a person. It first has an agent run 'asdlc intent list' and 'asdlc task list' and report state.
+- A closed intent (stage closed) gets no next step and is never counted as having tasks still to cut, and a resume asked for a closed task is skipped.
 - For each intent, the one next step: spec, plan or tasks as a pull request, following that skill; or building each ready task with 'asdlc task start' and 'asdlc task stop'.
 - It never merges, approves or marks a merge grant. At a gate it stops and returns what waits for the owner.
 - A pull request already open for a step means the step is waiting; it opens no second one.
