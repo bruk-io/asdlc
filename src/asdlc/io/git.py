@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import tempfile
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -66,6 +67,98 @@ def fetch(root: Path, limit: float = FETCH_LIMIT) -> bool:
         if done.returncode == 0:
             return True
     return False
+
+
+def _ls_remote(
+    root: Path, targets: Sequence[str], limit: float | None = None
+) -> dict[str, str] | None:
+    """Ask the remote for the refs named in full; give each one it has its commit.
+
+    None when it could not be asked, or gave no answer within `limit` seconds.
+    Git is told not to prompt for credentials, and runs with no terminal to ask
+    on. What it prints goes to a file: a helper it started can outlive it and
+    hold a pipe open, and reading that pipe would wait past the limit.
+    """
+    with tempfile.TemporaryFile() as printed:
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(root), "ls-remote", "origin", *targets],
+                stdin=subprocess.DEVNULL,
+                stdout=printed,
+                stderr=subprocess.DEVNULL,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                start_new_session=True,
+                timeout=limit,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        if done.returncode != 0:
+            return None
+        printed.seek(0)
+        lines = printed.read().decode(errors="replace").splitlines()
+    # A pattern also matches the end of a longer ref, so each name is compared.
+    rows = (line.partition("\t") for line in lines)
+    return {ref: commit for commit, _, ref in rows if ref in targets}
+
+
+def remote_heads(
+    root: Path, names: Sequence[str], limit: float
+) -> frozenset[str] | None:
+    """Give those of the branches named that the remote has; None when unanswered.
+
+    With no names the remote is not asked: `ls-remote` with no pattern lists
+    every ref.
+    """
+    if not names:
+        return frozenset()
+    found = _ls_remote(root, [f"refs/heads/{name}" for name in names], limit)
+    if found is None:
+        return None
+    return frozenset(ref.removeprefix("refs/heads/") for ref in found)
+
+
+def drop_remote_ref(root: Path, branch: str) -> bool:
+    """Remove what the clone holds of a remote's branch; False when git refuses.
+
+    A ref that is not there is no failure.
+    """
+    return _git(root, "update-ref", "-d", f"refs/remotes/origin/{branch}") is not None
+
+
+def fetch_branch(root: Path, branch: str, limit: float) -> bool:
+    """Bring one branch of the remote into the clone; False when that did not work.
+
+    It is brought to `origin/<branch>` whatever the clone's fetch settings cover,
+    and those settings are not changed. When the remote has no such branch, no
+    ref of it is left. Asking and fetching share `limit` seconds. It never asks
+    for credentials, as `fetch` does not.
+    """
+    deadline = time.monotonic() + limit
+    found = remote_heads(root, (branch,), limit)
+    if found is None:
+        return False
+    if branch not in found:
+        return drop_remote_ref(root, branch)
+    refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "fetch", "origin", refspec],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            start_new_session=True,
+            timeout=deadline - time.monotonic(),
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
+
+
+def fetch_refspecs(root: Path) -> tuple[str, ...]:
+    """Give every refspec the clone fetches `origin` by."""
+    listed = _git(root, "config", "--get-all", "remote.origin.fetch") or ""
+    return tuple(line for line in listed.split("\n") if line)
 
 
 def document_texts_at(
@@ -409,21 +502,8 @@ def remote_branch(root: Path, branch: str) -> str | None:
     to ask for credentials.
     """
     target = f"refs/heads/{branch}"
-    done = subprocess.run(
-        ["git", "-C", str(root), "ls-remote", "origin", target],
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
-    if done.returncode != 0:
-        return None
-    # A pattern also matches the end of a longer ref, so the name is compared.
-    for line in done.stdout.splitlines():
-        commit, _, ref = line.partition("\t")
-        if ref == target:
-            return commit
-    return ""
+    found = _ls_remote(root, (target,))
+    return None if found is None else found.get(target, "")
 
 
 def push(root: Path, branch: str, commit: str, expected: str) -> Ran:

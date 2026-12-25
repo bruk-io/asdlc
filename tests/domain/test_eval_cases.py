@@ -11,6 +11,7 @@ from asdlc.domain.evals import (
     Run,
     Span,
     command,
+    counted,
     drafted,
     ended,
     environment,
@@ -256,6 +257,60 @@ def test_a_suite_is_judged_over_the_runs_it_was_asked_for():
 
     assert (first.at, first.passed, first.asked, first.rate) == (100, 1, 2, 0.5)
     assert (second.at, second.rate, second.cost) == (200, 0.5, 0.5)
+
+
+def line(verdict: str, at: int, suite: int = 100, asked: int = 6) -> Run:
+    return Run(suite, asked, at, "a", verdict, 0.5, "why", "m", "1.0")
+
+
+def not_recorded(at: int, suite: int = 100, asked: int = 6) -> Run:
+    return Run(suite, asked, at, "not recorded", "not run", 0, "", "", "")
+
+
+def test_a_run_skipped_after_a_refusal_is_given_as_not_recorded():
+    held = [line("passed", at) for at in (101, 102, 103)] + [line("refused", 104)]
+
+    every = counted(held)
+
+    assert every == (*held, not_recorded(104), not_recorded(104))
+    assert sum(run.verdict == "passed" for run in every) == 3
+
+
+def test_a_run_an_interrupted_suite_did_not_reach_is_given_the_same_way():
+    held = [line("passed", at) for at in (101, 102, 103)] + [line("failed", 104)]
+
+    assert counted(held) == (*held, not_recorded(104), not_recorded(104))
+
+
+@pytest.mark.parametrize("asked", [2, 1])
+def test_a_suite_with_all_its_lines_gets_nothing_added(asked):
+    held = (line("passed", 101, asked=asked), line("failed", 102, asked=asked))
+
+    assert counted(held) == held
+
+
+def test_each_suite_is_filled_in_by_what_it_was_asked_for_oldest_first():
+    older = line("passed", 101, asked=2)
+    newer = line("refused", 201, suite=200, asked=3)
+    filled = not_recorded(201, suite=200, asked=3)
+
+    every = counted([newer, older])
+
+    assert every == (older, not_recorded(101, asked=2), newer, filled, filled)
+
+
+def test_the_share_of_one_suite_that_passed_is_its_rate():
+    held = [line("passed", 101), line("passed", 102), line("refused", 103)]
+
+    every = counted(held)
+
+    assert sum(run.verdict == "passed" for run in every) / len(every) == (
+        suites(held)[0].rate
+    )
+
+
+def test_no_lines_give_no_runs():
+    assert counted([]) == ()
 
 
 @pytest.mark.parametrize(
