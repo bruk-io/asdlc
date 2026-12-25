@@ -282,6 +282,31 @@ def test_each_run_is_recorded_and_shown_and_measured(replay, repository):
     assert measured.stdout.startswith("a\t100%\t")
 
 
+def test_measure_counts_the_runs_a_refused_case_skipped(replay, repository):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    cases = repository / ".asdlc" / "evals"
+    start = git(repository, "rev-parse", "HEAD").strip()
+    (cases / "b.toml").write_text(
+        f'from = "{start}"\nprompt = "Do it"\nchecks = ["true"]\n'
+        'may_change = ["done.txt"]\n'
+    )
+
+    start_eval("--runs", "3")
+
+    def output(*command: str) -> list[list[str]]:
+        given = ["--root", str(repository)]
+        done = CliRunner().invoke(cli, [*command, *given])
+        return [line.split("\t") for line in done.stdout.splitlines()]
+
+    [suite] = output("eval", "show")
+    assert {"50%", "3/6"} <= set(suite)
+    [rate] = [f for f in output("measure", "list") if f[0] == "eval-pass-rate"]
+    assert {"50%", "6"} <= set(rate)
+    shown = output("measure", "show", "eval-pass-rate")
+    assert [f[1] for f in shown if f[0] == "not recorded"] == ["0%", "0%"]
+
+
 @pytest.mark.parametrize(("ignored", "warned"), [(False, True), (True, False)])
 def test_a_record_git_would_not_ignore_is_warned_about(
     replay, repository, ignored, warned

@@ -726,7 +726,7 @@ def _measures(options: Options) -> tuple[Measure, ...]:
     planned = _planned(documents, _tasks(options, documents))
     evaluated = [
         Change(run.case, float(run.verdict == "passed"), int(run.at))
-        for run in _recorded(root)
+        for run in evals.counted(_recorded(root))
     ]
     return measures(
         history,
