@@ -26,7 +26,7 @@ The plan for `plan-only-merge-marks-done` changes the same code and was not on `
 ## Done when
 
 - A start from a stale leftover, with and without a start commit, from `main` and from the leftover, exits 0, `git rev-list --count <branch>..origin/main` prints 0, and the parent of the start commit is the remote's `main`.
-- The moved branch has no upstream where git can write its configuration.
+- Where git can write its configuration, the new function in `src/asdlc/io/git.py` leaves the branch it moved with no upstream, even one that had `origin/main`, and a successful start still ends with `origin/<branch>` as the upstream.
 - A leftover that holds all of `main` is used as before, with the start commit it has.
 - A failed start from a stale leftover leaves the local branch at the commit it was at before, and a test shows it.
 - `tests/domain/test_build.py` covers the decision for a stale leftover and for one that is not, and `tests/io/test_git.py` covers the new function.
