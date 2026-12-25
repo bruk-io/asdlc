@@ -8,7 +8,7 @@ kind: spec
 ### R1: The plan skill puts every requirement of the spec that is in force on a step's `- delivers:` line
 - replaces: generate-plan.R6
 
-"In force" is what `asdlc requirement show` prints as `in force`. A requirement that a later spec replaced or retired is not, and neither is one of a closed intent. This ends `generate-plan.R6`, which asks for every requirement in the spec.
+A requirement is "in force" when `asdlc requirement list`, run without `--all`, lists it. A requirement that a later spec replaced or retired is not, and neither is one of a closed intent. This ends `generate-plan.R6`, which asks for every requirement in the spec.
 
 ### R2: `asdlc document check` does not report `no step delivers` for a requirement that is not in force
 
