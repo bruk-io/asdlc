@@ -58,3 +58,36 @@ def test_a_closing_is_headed_closed_and_sits_beside_its_intent():
         "---\nkind: closed\nauthor: a\n---\n# Closed: claims status\n\n## Why\n"
     )
     assert scaffold.path(Kind.CLOSED, "claims") == "intent/claims/closed.md"
+
+
+@pytest.mark.parametrize(
+    "names, line",
+    [(("b", "a:c"), "policies: [b, a:c]"), ((), "policies: []")],
+)
+def test_a_policies_line_is_replaced_where_it_is(names, line):
+    before = "---\nkind: spec\npolicies: [old]\nother:  kept \n---\npolicies: body\n"
+    assert scaffold.with_policies(before, names) == before.replace(
+        "policies: [old]", line
+    )
+
+
+def test_a_missing_policies_line_is_added_under_kind():
+    before = "---\nauthor: a\nkind: spec\n\nother: b\n---\n# Spec\n\n---\nno end"
+    assert scaffold.with_policies(before, ["a"]) == before.replace(
+        "kind: spec\n", "kind: spec\npolicies: [a]\n"
+    )
+
+
+@pytest.mark.parametrize("held", ["", "policies: [old]\r\n"])
+def test_the_policies_line_takes_the_files_line_endings(held):
+    before = f"---\r\nkind: spec\r\n{held}---\r\nbody\r\n"
+    assert scaffold.with_policies(before, ["a"]) == (
+        "---\r\nkind: spec\r\npolicies: [a]\r\n---\r\nbody\r\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "text", ["# Spec\n", "---\nkind: spec\n", "---\nauthor: a\n---\n"]
+)
+def test_there_is_no_place_for_policies_without_frontmatter_to_hold_it(text):
+    assert scaffold.with_policies(text, ["a"]) is None

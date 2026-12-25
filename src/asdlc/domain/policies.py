@@ -11,9 +11,11 @@ A list that cannot be read is a finding and is never taken as empty.
 
 import re
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from asdlc.domain.documents import Finding
+from asdlc.domain import scaffold
+from asdlc.domain.documents import Finding, Kind, frontmatter
 
 PATH = ".asdlc/policies.md"
 
@@ -122,3 +124,50 @@ def policies(text: str | None) -> tuple[tuple[Policy, ...], tuple[Finding, ...]]
     if problems:
         return (), tuple(Finding(PATH, _RULE_NAME, problem) for problem in problems)
     return tuple(declared), ()
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why a spec's policies are not written."""
+
+    reason: str
+    no_spec: bool = False  # the slug matched no spec
+
+
+def spec_set(
+    slug: str,
+    spec: str | None,
+    on_main: bool,
+    listed: str | None,
+    names: Sequence[str],
+) -> str | Refusal:
+    """Decide what `spec set` writes, or why it writes nothing.
+
+    `spec` is the spec's text, None when there is no file, and `listed` is the
+    policy list's, None when there is no list. Give the spec's new text, with
+    the names in the order given and each once.
+    """
+    path = scaffold.path(Kind.SPEC, slug)
+    if on_main:
+        return Refusal(f"{path} is on main, and an accepted spec is not edited")
+    if spec is None:
+        return Refusal(f"'{slug}' has no spec: there is no {path}", no_spec=True)
+    declared, found = policies(listed)
+    if found:
+        wrong = "; ".join(finding.message for finding in found)
+        return Refusal(f"{PATH} cannot be read: {wrong}")
+    in_use = {policy.name for policy in declared if not policy.retired}
+    wanted = tuple(dict.fromkeys(names))
+    if unknown := [name for name in wanted if name not in in_use]:
+        given = ", ".join(f"'{name}'" for name in unknown)
+        return Refusal(f"not a policy in use in {PATH}: {given}")
+    *_, problems = frontmatter(spec.replace("\r\n", "\n"))
+    if problems:
+        return Refusal(f"{path} has malformed frontmatter: {'; '.join(problems)}")
+    written = scaffold.with_policies(spec, wanted)
+    if written is None:
+        return Refusal(
+            f"{path} has malformed frontmatter: there is no 'kind:' line to put "
+            "'policies' under"
+        )
+    return written
