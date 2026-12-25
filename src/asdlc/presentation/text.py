@@ -27,6 +27,12 @@ def finding_line(finding: Finding) -> str:
     return f"{finding.path}\t{finding.rule}\t{finding.message}"
 
 
+def unreadable_line(finding: Finding, ref: str | None = None) -> str:
+    """Warn of a document that cannot be read, at the ref it was read at if any."""
+    at = f" at {ref}" if ref else ""
+    return warning(f"{finding.path}{at} {finding.message}")
+
+
 def requirement_line(requirement: Requirement) -> str:
     r = requirement
     return f"{r.id}\t{state(r)}\t{r.title}"
@@ -126,6 +132,11 @@ def in_git_folder() -> str:
         "this folder is inside git's own folder: run the command from the working "
         "tree, or give --root"
     )
+
+
+def unreadable_refusal(doing: str, paths: Sequence[str]) -> str:
+    """Say why a command that acts on an intent did nothing."""
+    return f"cannot {doing} while these cannot be read: {', '.join(paths)}"
 
 
 def error(message: str) -> str:

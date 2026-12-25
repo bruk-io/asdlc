@@ -32,7 +32,13 @@ from asdlc.domain.documents import (
     step_delivers,
 )
 from asdlc.domain.guard import Verdict, closed, guard, waiting
-from asdlc.domain.lint import about, library, library_under_policies
+from asdlc.domain.lint import (
+    about,
+    known_slugs,
+    library,
+    library_under_policies,
+    unreadable_of,
+)
 from asdlc.domain.measures import (
     INDICATORS,
     Change,
@@ -162,7 +168,8 @@ def _refuse_root(options: Options) -> None:
 
 
 def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
-    documents, found = library(files.document_texts(options.root))
+    texts, unreadable = files.document_texts(options.root)
+    documents, found = library(texts, unreadable=unreadable)
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
     return documents, found
 
@@ -172,14 +179,24 @@ def _checked(root: Path) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
 
     Only lint does this. The other readers of the library warn about no policy.
     """
+    texts, unreadable = files.document_texts(root)
     return library_under_policies(
-        files.document_texts(root),
+        texts,
         files.read_text(root / policies.PATH),
         files.skill_names(root),
+        unreadable,
     )
 
 
+def _name_unreadable(found: tuple[Finding, ...]) -> None:
+    """Name on stderr each document that cannot be read."""
+    for finding in found:
+        if finding.rule == "unreadable":
+            click.echo(text.unreadable_line(finding), err=True)
+
+
 def _warn_of(found: tuple[Finding, ...]) -> None:
+    _name_unreadable(found)
     if found:
         click.echo(
             f"Warning: {len(found)} finding(s) in the documents, so this may be "
@@ -356,12 +373,30 @@ def _record_start(root: Path, ref: str, slug: str, branch: str) -> None:
         )
 
 
-def _title_of(root: Path, slug: str) -> str:
-    """Give the title of an intent in the working tree; empty when it has none."""
-    documents, _ = library(files.document_texts(root))
+def _read_checkout(
+    root: Path,
+) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+    """Read the working tree's documents for a command that writes one.
+
+    Such a command warns of no finding, so what cannot be read is named here.
+    """
+    texts, unreadable = files.document_texts(root)
+    documents, found = library(texts, unreadable=unreadable)
+    _name_unreadable(found)
+    return documents, found
+
+
+def _title_in(documents: tuple[Document, ...], slug: str) -> str:
+    """Give the title of an intent among the documents; empty when it has none."""
     return next(
         (d.title for d in documents if d.slug == slug and d.kind is Kind.INTENT), ""
     )
+
+
+def _title_of(root: Path, slug: str) -> str:
+    """Give the title of an intent in the working tree; empty when it has none."""
+    documents, _ = _read_checkout(root)
+    return _title_in(documents, slug)
 
 
 def _top(options: Options) -> Path:
@@ -548,6 +583,26 @@ def _put_back(root: Path, position: str, branch: str, made: bool) -> None:
         )
     elif made:
         git.delete_branch(root, branch)
+
+
+def _refuse_unreadable(
+    root: Path,
+    found: tuple[Finding, ...],
+    slug: str,
+    doing: str,
+    position: str,
+    branch: str,
+    made: bool,
+) -> None:
+    """Refuse to act on an intent with a document that cannot be read.
+
+    The command has moved the checkout to read it, so the checkout is put back.
+    """
+    paths = unreadable_of(found, slug)
+    if not paths:
+        return
+    _put_back(root, position, branch, made)
+    raise _fail(text.unreadable_refusal(doing, paths), FAILED)
 
 
 def _conflicts(options: Options, paths: tuple[str, ...]) -> None:
@@ -1093,7 +1148,7 @@ def document_check(options: Options, intent: str | None) -> None:
     documents, found = _checked(options.root)
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
     if intent is not None:
-        slugs = sorted({d.slug for d in documents})
+        slugs = known_slugs(documents, found)
         if intent not in slugs:
             raise _fail(
                 f"no intent '{intent}'. The intents are: {', '.join(slugs)}", NO_TARGET
@@ -1216,8 +1271,12 @@ def intent_close(options: Options, slug: str, author: str | None) -> None:
     author = author or git.user_name(root)
     if not author:
         raise click.UsageError("no --author given, and git has no user.name")
+    position, made = git.position(root), not git.has_branch(root, branch)
     _on_branch(root, ref, branch)
-    title = _title_of(root, slug)
+    documents, found = _read_checkout(root)
+    doing = f"close intent '{slug}'"
+    _refuse_unreadable(root, found, slug, doing, position, branch, made)
+    title = _title_in(documents, slug)
     _start(options, Kind.CLOSED, slug, None, branch, {"author": author}, title)
     pulls = _pulls(root)
     if pulls is None:
@@ -1695,8 +1754,11 @@ def task_new(
         raise click.UsageError("a task is named <slug>/<task>")
     root, ref = _repository(options)
     branch = f"tasks/{slug}"
+    position, made = git.position(root), not git.has_branch(root, branch)
     _on_branch(root, ref, branch)
-    documents, _ = library(files.document_texts(root))
+    documents, found = _read_checkout(root)
+    doing = f"cut a task of '{slug}'"
+    _refuse_unreadable(root, found, slug, doing, position, branch, made)
     cut_from = next(
         (
             (document, item)

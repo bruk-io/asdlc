@@ -1302,3 +1302,112 @@ def test_spec_set_with_no_main_is_status_4_and_leaves_the_file(tmp_path):
     done = spec_set(tmp_path)
     assert done.exit_code == 4
     assert spec.read_text() == "---\nkind: spec\n---\n"
+
+
+def not_utf8(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(b"\xff\xfe")
+
+
+def dangling(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.symlink_to("no-such-file")
+
+
+def folder(entry: Path) -> None:
+    entry.mkdir(parents=True)
+
+
+SPEC = "intent/claims/spec.md"
+
+
+@pytest.mark.parametrize("make", [not_utf8, dangling, folder])
+def test_document_check_reports_what_it_cannot_read_beside_a_fault(tmp_path, make):
+    make(tmp_path / SPEC)
+    (tmp_path / "intent" / "claims" / "plan.md").write_text("---\nkind: task\n---\n")
+
+    done = run("document", "check", "--root", tmp_path)
+
+    assert done.exit_code == 1, done.output
+    assert f"{SPEC}\tunreadable\tcannot be read: " in done.stdout
+    assert "intent/claims/plan.md\tkind\t" in done.stdout
+    assert done.stderr == ""
+
+
+def test_document_check_of_an_intent_with_nothing_readable_reports_it(tmp_path):
+    not_utf8(tmp_path / "intent" / "lone" / "intent.md")
+
+    done = run("document", "check", "lone", "--root", tmp_path)
+
+    assert done.exit_code == 1, done.output
+    assert done.stdout.startswith("intent/lone/intent.md\tunreadable\t")
+
+
+def test_document_check_passes_over_a_dangling_lock_file(example, tmp_path):
+    shutil.copytree(example, tmp_path, dirs_exist_ok=True)
+    dangling(tmp_path / "intent" / "claims-status" / ".#intent.md")
+
+    done = run("document", "check", "--root", tmp_path)
+
+    assert (done.exit_code, done.output) == (0, "")
+
+
+def test_requirement_list_names_what_it_cannot_read_on_stderr(tmp_path):
+    not_utf8(tmp_path / SPEC)
+
+    done = run("requirement", "list", "--root", tmp_path)
+
+    assert (done.exit_code, done.stdout) == (0, ""), done.output
+    assert f"Warning: {SPEC} cannot be read: it is not UTF-8 text\n" in done.stderr
+
+
+def test_spec_new_names_what_it_cannot_read_and_writes_the_spec(repository):
+    other = "intent/other/intent.md"
+    not_utf8(repository / other)
+
+    done = run("spec", "new", "claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (0, f"{SPEC}\n"), done.output
+    assert done.stderr.count(f"Warning: {other} cannot be read") == 1
+
+
+def test_the_lint_hook_names_what_it_cannot_read(repository):
+    not_utf8(repository / SPEC)
+    intent = repository / "intent" / "claims" / "intent.md"
+
+    context = lint_hook(repository, intent)["hookSpecificOutput"]["additionalContext"]
+
+    assert f"{SPEC}: [unreadable]" in context
+
+
+ACTS = [
+    ("intent", "close", "claims"),
+    ("task", "new", "claims/03-more", "--step", "1", "--size", "2"),
+]
+
+
+@pytest.mark.parametrize("command", ACTS, ids=["intent close", "task new"])
+def test_acting_on_an_intent_with_an_unreadable_document_refuses(remote, command):
+    # The plan, so that `task new` has no step to find either.
+    plan = "intent/claims/plan.md"
+    (remote / plan).unlink()
+    not_utf8(remote / plan)
+    before = refs_and_changes(remote)
+
+    done = run(*command, "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert f"while these cannot be read: {plan}" in done.stderr
+    assert done.stderr.count(f"Warning: {plan} cannot be read") == 1
+    assert refs_and_changes(remote) == before
+
+
+@pytest.mark.parametrize("command", ACTS, ids=["intent close", "task new"])
+def test_a_broken_file_of_another_intent_does_not_refuse(remote, command):
+    other = "intent/other/intent.md"
+    not_utf8(remote / other)
+
+    done = run(*command, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert f"Warning: {other} cannot be read" in done.stderr

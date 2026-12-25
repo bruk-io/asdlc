@@ -1,7 +1,13 @@
 import pytest
 
 from asdlc.domain.documents import Finding
-from asdlc.domain.lint import about, library, library_under_policies
+from asdlc.domain.lint import (
+    about,
+    known_slugs,
+    library,
+    library_under_policies,
+    unreadable_of,
+)
 from asdlc.domain.policies import Policy
 
 INTENT = "---\nkind: intent\nauthor: a\n---\n"
@@ -640,3 +646,28 @@ def test_the_policy_list_does_not_drop_what_could_not_be_read():
     unreadable = (("intent/old/notes.md", "directory"),)
     findings = library_under_policies(BASE.items(), None, (), unreadable)[1]
     assert [f.path for f in findings] == ["intent/old/notes.md"]
+
+
+def test_an_intent_with_nothing_readable_is_still_known():
+    unreadable = [
+        ("intent/lone/intent.md", "not-utf-8"),
+        ("intent/notes.md", "not-utf-8"),
+        ("intent/locked/.#intent.md", "dangling-symlink"),
+    ]
+    documents, findings = library([], unreadable=unreadable)
+    assert known_slugs(documents, findings) == ("lone",)
+
+
+def test_the_unreadable_documents_of_an_intent_are_its_own_and_documents():
+    unreadable = [
+        ("intent/a/spec.md", "not-utf-8"),
+        ("intent/a/tasks/01-x/task.md", "directory"),
+        ("intent/a/notes.md", "not-utf-8"),
+        ("intent/a/.#intent.md", "dangling-symlink"),
+        ("intent/b/plan.md", "permission"),
+    ]
+    _, findings = library([], unreadable=unreadable)
+    assert unreadable_of(findings, "a") == (
+        "intent/a/spec.md",
+        "intent/a/tasks/01-x/task.md",
+    )
