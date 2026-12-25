@@ -1658,3 +1658,17 @@ def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
     assert done.exit_code == 0
     context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
     assert ".asdlc/policies.md: [policy-list]" in context
+
+
+def test_task_list_names_what_it_cannot_read_on_main_and_at_which_ref(remote):
+    spec = "intent/claims/spec.md"
+    not_utf8(remote / spec)
+    git(remote, "commit", "-q", "-a", "-m", "a spec that is not UTF-8")
+    git(remote, "push", "-q", "origin", "main")
+
+    done = run("task", "list", "--root", remote)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert "claims/01-endpoint\t" in done.stdout
+    assert f"Warning: {spec} at origin/main cannot be read" in done.stderr
