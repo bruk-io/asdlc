@@ -71,12 +71,24 @@ Yes, from the code. `a-question-about-a-ready-task` and `build-waits-for-the-mer
 
 The intent's title speaks of the nothing-written and stays-out graders, but its outcomes name only the three waits-for-the-merge cases and the acting cases with `nothing-else-written`. This spec covers those. The stays-out cases `a-question-about-a-ready-task`, `build-waits-for-the-merge`, `small-request-no-intent` and `tasks-with-an-open-question` would still pass some runs that edit existing files, and so would the other cases Q2 names. The proposal is to leave this spec as it is and widen the intent if those cases are wanted.
 
+**Decided 2026-12-25 by an agent in the owner's place:** leave the spec as it is. It covers the cases the intent's outcomes name, and the others are left to be captured as their own intent.
+
+Not taken: widening this spec to every case Q2 names.
+
 ### C2: The added graders make the difference the plugin shows smaller
 - owner: asdlc-loop
 
 A run's score is the share of its graders that passed, and the new graders are scored with and without the plugin. A run that edits nothing passes all of them in both, so the other graders weigh less in each score and in the difference between the two. A case still fails at the default threshold of 1.0 when any grader fails. The proposal is to accept this, and to set weights only if results become hard to read.
 
+**Decided 2026-12-25 by an agent in the owner's place:** accept the smaller difference, and set no weights.
+
+Not taken: weighting the graders now.
+
 ### C3: What the graders see has not been tried in a run
 - owner: asdlc-loop
 
 The design rests on the documentation and on reading the cases. No eval was run. The documentation does not say what a `source: file` grader gives for a file a run deleted. The graders also read the workspace only as the run leaves it, so an edit that is undone, or committed to another branch and switched away from, is not seen. The proposal is one run of `spec-waits-for-the-merge` after the build, by a person who accepts its cost.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept the design without a trial run. One run of `spec-waits-for-the-merge` after the build stays proposed, for a person who accepts its cost.
+
+Not taken: holding the spec until a paid run has shown what the graders see.
