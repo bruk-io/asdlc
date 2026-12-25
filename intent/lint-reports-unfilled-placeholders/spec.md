@@ -41,7 +41,7 @@ The intent's "property value" is read here as including frontmatter values (R4),
 
 The `new` commands write frontmatter from the values they are given, not from the template's, so R4 is about frontmatter typed or edited by hand. A document fresh from a `new` command still holds placeholders in its body and headings, so `asdlc document check` reports those in headings and properties until they are replaced.
 
-A placeholder can already draw another finding, such as `step` or `depends` in a task, or `policy` in a spec. Those stay, and the placeholder is reported as well.
+A placeholder can already draw another finding, such as `step` or `depends` in a task. Those stay, and the placeholder is reported as well.
 
 `asdlc requirement list` is not changed. It still lists a requirement whose title is a placeholder, with the warning it gives whenever there are findings.
 
