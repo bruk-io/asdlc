@@ -142,8 +142,17 @@ def ignored(clean: Path, paths: Sequence[str]) -> frozenset[str]:
 
 
 def remove_files(folder: Path, paths: Sequence[str]) -> None:
+    """Remove files and links, then every folder left with nothing in it.
+
+    A tool can take an emptied folder for a broken one: `uv` refuses to run
+    beside a `.venv/` that has no Python in it.
+    """
     for path in paths:
         _remove(folder / path)
+    for top, _, _ in os.walk(folder, topdown=False):
+        inside = Path(top).relative_to(folder).parts
+        if inside and inside[0] != ".git" and not os.listdir(top):
+            os.rmdir(top)
 
 
 def restore_git(folder: Path, clean: Path) -> None:
