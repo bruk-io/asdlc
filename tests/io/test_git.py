@@ -304,7 +304,7 @@ def test_a_file_is_read_at_a_ref_and_is_none_when_the_ref_has_none(remote):
 
 
 def test_a_clean_checkout_has_nothing_uncommitted(remote):
-    assert git.uncommitted(remote) == ()
+    assert git.uncommitted(remote) == ((), None)
 
 
 def test_what_is_uncommitted_is_changed_staged_and_untracked_and_not_ignored(remote):
@@ -318,7 +318,10 @@ def test_what_is_uncommitted_is_changed_staged_and_untracked_and_not_ignored(rem
     run_git(remote, "mv", "intent/claims/plan.md", "intent/claims/moved.md")
     run_git(remote, "rm", "-q", ".asdlc/checks")
 
-    assert sorted(git.uncommitted(remote)) == [
+    paths, said = git.uncommitted(remote)
+
+    assert said is None
+    assert sorted(paths) == [
         ".asdlc/checks",
         "a new file.py",
         "intent/claims/moved.md",
@@ -334,7 +337,18 @@ def test_an_untracked_file_is_listed_when_the_user_hides_untracked_files(remote)
     (remote / "scratch" / "notes.txt").write_text("ignored\n")
     (remote / "a new file.py").write_text("x = 1\n")
 
-    assert git.uncommitted(remote) == ("a new file.py",)
+    assert git.uncommitted(remote) == (("a new file.py",), None)
+
+
+def test_a_git_status_that_fails_is_not_an_empty_answer(remote):
+    run_git(remote, "config", "status.showUntrackedFiles", "bogus")
+    (remote / "a new file.py").write_text("x = 1\n")
+
+    paths, said = git.uncommitted(remote)
+
+    assert paths == ()
+    assert said is not None
+    assert "status.showuntrackedfiles" in said.lower()
 
 
 def test_a_position_is_the_branch_or_the_commit_and_the_checkout_goes_back_to_it(
