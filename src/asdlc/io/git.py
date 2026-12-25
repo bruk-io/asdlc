@@ -29,6 +29,11 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str | Non
     return done.stdout if done.returncode == 0 else None
 
 
+def is_shallow(root: Path) -> bool:
+    """Say whether the repository holds only part of its history."""
+    return _git(root, "rev-parse", "--is-shallow-repository") == "true\n"
+
+
 def has_remote(root: Path) -> bool:
     """Say whether the repository has a remote named `origin`."""
     return _git(root, "remote", "get-url", "origin") is not None
@@ -699,14 +704,24 @@ def first_parents_since(root: Path, merge: str, left: str) -> tuple[str, ...]:
 
 
 def changes_between(root: Path, before: str, after: str) -> tuple[tuple[str, str], ...]:
-    """Give what differs from one commit to another, each `(status letter, path)`."""
-    listed = _git(
-        root,
-        *("-c", "core.quotePath=false", "diff", "--no-renames", "--name-status"),
-        *(before, after),
-    )
-    rows = (line.partition("\t") for line in (listed or "").split("\n") if line)
-    return tuple((status, path) for status, _, path in rows)
+    """Give what differs from one commit to another, each `(status letter, path)`.
+
+    A path is given as git holds it, and one that is not UTF-8 is left out.
+    """
+    # Read as bytes, not through `_git`, which translates line endings. With -z
+    # git neither quotes nor escapes a path.
+    command = ["git", "-C", str(root), "diff", "--no-renames", "--name-status", "-z"]
+    done = subprocess.run([*command, before, after], capture_output=True)
+    if done.returncode != 0:
+        return ()
+    fields = done.stdout.split(b"\0")[:-1]
+    changes: list[tuple[str, str]] = []
+    for status, path in zip(fields[::2], fields[1::2], strict=True):
+        try:
+            changes.append((status.decode(), path.decode()))
+        except UnicodeDecodeError:
+            continue
+    return tuple(changes)
 
 
 def merge(root: Path, ref: str) -> bool:

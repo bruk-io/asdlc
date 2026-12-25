@@ -1,8 +1,9 @@
-"""The folder a command is to read: whether it may be read.
+"""The folder a command is to read or write to: whether it may be.
 
 A folder with no documents reads as a repository with none, so a wrong root
-would pass as a clean one. Nothing here touches the disk: the facts are handed
-over as plain data.
+would pass as a clean one. A new document is written under the repository's top,
+so a root below it would be written outside of. Nothing here touches the disk:
+the facts are handed over as plain data.
 """
 
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from enum import StrEnum
 
 @dataclass(frozen=True)
 class Root:
-    """What is read about a root before any document is."""
+    """What is read about a root before any document is read or written."""
 
     folder: bool  # it is a folder that exists
     given: bool  # `--root` named it
@@ -38,3 +39,8 @@ def refusal(root: Root) -> Refusal | None:
     if root.below not in (None, "."):
         return Refusal.BELOW_TOP
     return None
+
+
+def refuses_new(root: Root) -> bool:
+    """Say whether a new command refuses a root: one `--root` named below its top."""
+    return root.given and root.below not in (None, ".")
