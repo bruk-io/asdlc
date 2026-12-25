@@ -8,6 +8,7 @@ from asdlc.domain.tasks import (
     done,
     intents,
     merged_branches,
+    of_intent,
     stated,
     tasks,
 )
@@ -208,3 +209,28 @@ def test_an_intent_is_as_far_as_its_last_document_then_its_tasks(paths, merged, 
         "a",
         stage,
     )
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "intent/claims",
+        "spec/claims",
+        "plan/claims",
+        "tasks/claims",
+        "task/claims/01-a",
+        "change/claims",
+    ],
+)
+def test_a_pull_request_on_a_branch_that_builds_an_intent_is_its(branch):
+    pull = Pull(branch, 7, "link", True)
+    assert of_intent("claims", [pull]) == (pull,)
+    assert of_intent("claim", [pull]) == ()
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["close/claims", "archive/claims", "claims", "fix/claims", "task/claims"],
+)
+def test_a_pull_request_on_any_other_branch_is_not_an_intents(branch):
+    assert of_intent("claims", [Pull(branch, 7, "link", False)]) == ()
