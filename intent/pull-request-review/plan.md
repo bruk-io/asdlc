@@ -41,22 +41,24 @@ The record says, for each of these:
 
 - whether `Read`, `Grep` and `Glob` are each refused outside the folder, by an absolute path and through `..`;
 - whether a phrase planted in the person's settings, in a parent folder, or in a `claude.md` or `.Claude/` under its own name reaches the reviewer on macOS's case-insensitive filesystem, and that nothing under `head/` does once renamed (`CLAUDE.md.under-review`, `dot-claude`);
+- whether the person's hooks, plugins and MCP servers all stay unloaded;
+- whether the run has no shell and no tool that writes;
 - whether `Read` returns a `diff.patch` that holds a binary file's bytes;
 - what `--json-schema` gives back, what an exhausted `--max-budget-usd` looks like, and whether the nested run signs in.
 
-If anything outside the folder is reachable, an instruction file loads once renamed, or `Read` does not return the diff, record it, stop, and take it back to the owner: R3 and R7 rest on this.
+If anything outside the folder is reachable, any of the person's hooks, plugins or MCP servers loads, the run has a shell or a tool that writes, an instruction file loads once renamed, or `Read` does not return the diff, record it, stop, and take it back to the owner: R3 and R7 rest on this.
 
 ### Step 2: The review rules
 - delivers: R1
 
-Write `REVIEW.md` at the root: the passes, the severities, what makes a finding Important, and the two rules about departures, as R1 says them. The changes to the review that count as Important are to `REVIEW.md`, `src/asdlc/domain/review.py`, `src/asdlc/io/review.py`, `src/asdlc/presentation/review.py`, the `review` command in `src/asdlc/cli.py` and `plugins/asdlc/skills/reviewing-a-pull-request/`. Leave out what `just check` and CI already enforce. Version 1's file, in git history (`git log --all -- REVIEW.md`), may be a starting point; its paths and requirement ids are not today's. It is on `main` before anything can be reviewed against it.
+Write `REVIEW.md` at the root: the passes, the severities, what makes a finding Important, and the two rules about departures, as R1 says them. A change to `REVIEW.md`, or to any code, prompt or skill that runs the review, is Important, whichever file it is in. Name these as examples and not as the whole list: `src/asdlc/domain/review.py`, `src/asdlc/io/review.py`, `src/asdlc/presentation/review.py`, the `review` command in `src/asdlc/cli.py`, `program` and `run` in `src/asdlc/io/evals.py`, the pull request read and `comment` in `src/asdlc/io/github.py`, and `plugins/asdlc/skills/reviewing-a-pull-request/`. Leave out what `just check` and CI already enforce. Version 1's file, in git history (`git log --all -- REVIEW.md`), may be a starting point; its paths and requirement ids are not today's. It is on `main` before anything can be reviewed against it.
 
 ### Step 3: Build the review folder
 - delivers: R4, R5
 
 Steps 3 and 4 of the spec's design, up to the folder; no command yet.
 
-- `src/asdlc/domain/review.py` (new), pure: from a branch name and the paths on `main` and at the head, which documents go in `accepted/` and `proposed/` and whether there is a spec or plan to compare with; the name each head path is written under, and the table back to the repository's path; the refusal for two paths that differ only in case. The branch names are those in the docstring of `src/asdlc/domain/guard.py`; a branch the loop does not name has no intent.
+- `src/asdlc/domain/review.py` (new), pure: from a branch name and the paths on `main` and at the head, which documents go in `accepted/` and `proposed/` and whether there is a spec or plan to compare with; the name each head path is written under, and the table back to the repository's path; the refusal for any two repository paths that map to the same written path, compared without regard to case, whether file against file or file against folder. That covers paths that differ only in case, and a tree that holds a name beside its renamed form (`CLAUDE.md` and `CLAUDE.md.under-review`, or `.claude/` and `dot-claude/`), so neither overwrites the other. `tests/domain/test_review.py` tests each of these. The branch names are those in the docstring of `src/asdlc/domain/guard.py`; a branch the loop does not name has no intent.
 - `src/asdlc/io/review.py` (new): list the tree at a commit with its modes, read blobs as bytes, write `diff.patch` from the merge base with the flags in the design, write the files, refuse a path that would leave the folder, and name a submodule without following it. It imports nothing from `domain`. `new_folder`, `remove_folder`, `file_bytes` and `write_files` in `src/asdlc/io/evals.py` already do part of this.
 
 ### Step 4: Run the reviewer and post the comment
