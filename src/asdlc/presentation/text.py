@@ -10,6 +10,7 @@ from asdlc.domain.documents import Finding
 from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
+from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Requirement, Standing
 from asdlc.domain.tasks import Intent, Task
 
@@ -28,6 +29,10 @@ def finding_line(finding: Finding) -> str:
 def requirement_line(requirement: Requirement) -> str:
     r = requirement
     return f"{r.id}\t{state(r)}\t{r.title}"
+
+
+def policy_line(policy: Policy) -> str:
+    return f"{policy.name}\t{policy.owner}"
 
 
 def ruling_line(ruling: Ruling) -> str:
