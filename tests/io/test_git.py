@@ -21,6 +21,17 @@ def test_what_git_knows_about_a_branch(repository):
     assert git.changed_since(repository, "main") == ("app.py", "intent/claims/spec.md")
 
 
+def test_a_clone_cut_to_one_commit_is_shallow_and_a_full_one_is_not(
+    repository, tmp_path_factory
+):
+    clone = tmp_path_factory.mktemp("shallow") / "clone"
+    url = repository.as_uri()
+    run_git(repository, "clone", "-q", "--depth", "1", url, str(clone))
+
+    assert not git.is_shallow(repository)
+    assert git.is_shallow(clone)
+
+
 def test_a_folder_outside_any_repository(tmp_path):
     assert git.repository(tmp_path) is None
     assert git.base(tmp_path) is None
