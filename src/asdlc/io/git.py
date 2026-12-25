@@ -2,11 +2,13 @@
 
 import os
 import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 FETCH_LIMIT = 20.0
+FETCH_TRIES = 3
 REMOTE_MAIN = "origin/main"
 
 
@@ -34,23 +36,31 @@ def has_remote(root: Path) -> bool:
 def fetch(root: Path, limit: float = FETCH_LIMIT) -> bool:
     """Bring what is known of the remote up to date; False when that did not work.
 
+    A fetch that git fails is tried again, `FETCH_TRIES` times in all: one can
+    lose the update of a ref to a fetch in another worktree of the clone. The
+    tries share `limit` seconds, and it gives up when they are spent.
+
     It never asks for credentials: git is told not to prompt, and it runs with no
-    terminal to ask on. It gives up after `limit` seconds. Nothing is read back,
-    so no pipe is left to wait on when git is stopped at the limit.
+    terminal to ask on. Nothing is read back, so no pipe is left to wait on when
+    git is stopped at the limit.
     """
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(root), "fetch", "--prune", "origin"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-            start_new_session=True,
-            timeout=limit,
-        )
-    except subprocess.TimeoutExpired:
-        return False
-    return done.returncode == 0
+    deadline = time.monotonic() + limit
+    for _ in range(FETCH_TRIES):
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(root), "fetch", "--prune", "origin"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                start_new_session=True,
+                timeout=deadline - time.monotonic(),
+            )
+        except subprocess.TimeoutExpired:
+            return False
+        if done.returncode == 0:
+            return True
+    return False
 
 
 def document_texts_at(
