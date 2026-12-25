@@ -56,7 +56,7 @@ In `src/asdlc/io/git.py`, `_texts` gives the failure for an object that is not U
 
 In `src/asdlc/cli.py`, `_remote_library` passes the pairs to `library` and, through `_warn_of`, the lines name main's ref. That covers `task list`, `task show`, `measure list` and `measure show`. Where there is no repository with a main it reads the files, and names no ref.
 
-`read_start` puts the pairs in a new field of `build.Found` in `src/asdlc/domain/build.py`, `unreadable`. `task_start` and `task_stop` parse `found.texts` with them. `start`, `resume` and `stop` refuse, with the paths and that they were read on main, when the function from step 2 finds an unreadable document of the target's intent. Ask it first after the checks that the remote and its main are there, so that an unreadable `task.md` is not answered with "no task". A refusal comes before any switch, merge or push.
+`read_start` puts the pairs in a new field of `build.Found` in `src/asdlc/domain/build.py`, `unreadable_documents`: `unreadable` there already holds what git said when it could not list the uncommitted changes. `task_start` and `task_stop` parse `found.texts` with them. `start`, `resume` and `stop` refuse, with the paths and that they were read on main, when the function from step 2 finds an unreadable document of the target's intent. Ask it first after the checks that the remote and its main are there, so that an unreadable `task.md` is not answered with "no task". A refusal comes before any switch, merge or push.
 
 Tests: `tests/io/test_git.py` for the reader, `tests/domain/test_build.py` for the three refusals on plain data, and one command each in `tests/test_task_start.py`, `tests/test_task_stop.py` and `tests/test_cli.py`.
 
