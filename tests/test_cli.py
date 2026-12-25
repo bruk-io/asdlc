@@ -45,6 +45,27 @@ def test_version_prints_the_version_alone():
     assert (done.exit_code, done.stdout.strip()) == (0, "2.0.3.dev0")
 
 
+@pytest.mark.parametrize(
+    "flags", [["-q"], ["-v"], ["--no-color"], ["--no-input"], ["--root", "."]]
+)
+def test_version_takes_each_universal_flag_and_prints_the_version_alone(flags):
+    done = run("version", *flags)
+    assert (done.exit_code, done.stdout) == (0, run("version").stdout)
+
+
+def test_version_as_json_is_one_object():
+    done = run("version", "--json")
+    assert done.exit_code == 0
+    assert json.loads(done.stdout) == {"version": run("version").stdout.strip()}
+
+
+def test_version_help_lists_every_universal_flag():
+    done = run("version", "-h")
+    assert done.exit_code == 0
+    for flag in ("-h", "--json", "-q", "-v", "--no-color", "--no-input", "--root"):
+        assert flag in done.stdout
+
+
 def test_document_check_prints_nothing_when_clean(example):
     done = run("document", "check", "--root", example)
     assert (done.exit_code, done.stdout) == (0, "")
