@@ -402,10 +402,6 @@ def suites(held: Sequence[Run]) -> tuple[Suite, ...]:
     )
 
 
-def plugin_version(manifest: str | None) -> str:
-    """Give the version a plugin's `plugin.json` names; empty when it names none."""
-    try:
-        version = json.loads(manifest or "")["version"]
-    except ValueError, KeyError, TypeError:
-        return ""
-    return str(version)
+def plugin_version(folder: str, commit: str) -> str:
+    """Give what a run records of its plugin: the commit, else the folder's name."""
+    return commit or folder
