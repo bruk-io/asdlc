@@ -332,7 +332,11 @@ def _requirements(options: Options) -> tuple[Requirement, ...]:
     finished = done(tasks(documents, merged=_merged(options)))
     accepted = None
     if _main(options) is not None:
-        on_main, _ = _remote_library(options)  # its findings are not the checkout's
+        # Of main's findings, which are not the checkout's, only the documents
+        # that cannot be read are named, where the reader says which ref it read.
+        on_main, broken, *read_at = _remote_library(options)
+        for ref in read_at:
+            _name_unreadable(broken, ref)
         accepted = requirement_ids(on_main)
     return requirements(documents, finished, _changed(options), accepted)
 
