@@ -28,6 +28,11 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str | Non
     return done.stdout if done.returncode == 0 else None
 
 
+def is_shallow(root: Path) -> bool:
+    """Say whether the repository holds only part of its history."""
+    return _git(root, "rev-parse", "--is-shallow-repository") == "true\n"
+
+
 def has_remote(root: Path) -> bool:
     """Say whether the repository has a remote named `origin`."""
     return _git(root, "remote", "get-url", "origin") is not None

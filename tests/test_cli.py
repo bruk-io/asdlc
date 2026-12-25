@@ -1140,6 +1140,36 @@ def test_measure_show_prints_the_changes_behind_a_value_and_since_limits_them(
     assert (none.exit_code, none.stdout) == (0, "")
 
 
+def test_measure_in_a_shallow_clone_gives_no_value_that_needs_the_history(
+    repository, tmp_path_factory
+):
+    clone = tmp_path_factory.mktemp("shallow") / "clone"
+    git(repository, "clone", "-q", "--depth", "1", repository.as_uri(), str(clone))
+    # With no `origin`, no `gh` is asked.
+    git(clone, "remote", "remove", "origin")
+    needing = {
+        "time-to-intent",
+        "intent-churn",
+        "intent-to-spec",
+        "spec-rework",
+        "diff-matches-plan",
+        "repeated-mistakes",
+    }
+
+    for since in ((), ("--since", "2000-01-01")):
+        done = run("measure", "list", *since, "--json", "--root", clone)
+        rows = [r for r in json.loads(done.stdout) if r["name"] in needing]
+
+        assert done.exit_code == 0
+        assert [(r["value"], r["count"], r["note"]) for r in rows] == [
+            (None, 0, "the clone is shallow")
+        ] * 6
+
+    shown = run("measure", "show", "repeated-mistakes", "--root", clone)
+
+    assert (shown.exit_code, shown.stdout) == (0, "")
+
+
 def test_measure_show_of_an_unknown_name_is_status_3(repository):
     done = run("measure", "show", "speed", "--root", repository)
 

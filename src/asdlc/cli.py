@@ -657,7 +657,13 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         for run in _recorded(root)
     ]
     return measures(
-        history, pulls, check_runs, planned, evaluated, end=int(time.time())
+        history,
+        pulls,
+        check_runs,
+        planned,
+        evaluated,
+        end=int(time.time()),
+        shallow=git.is_shallow(root),
     )
 
 
