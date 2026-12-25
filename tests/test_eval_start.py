@@ -236,7 +236,7 @@ def test_each_run_is_recorded_and_shown_and_measured(replay, repository):
     measured = CliRunner().invoke(cli, ["measure", "show", "eval-pass-rate", *given])
 
     assert (held["case"], held["verdict"], held["cost"]) == ("a", "passed", 0.5)
-    assert (held["model"], held["plugin"], held["why"]) == ("m-1", "9.9", "")
+    assert (held["model"], held["why"]) == ("m-1", "")
     assert held["at"] >= int(held["suite"]) > 1_700_000_000
     assert shown.stdout.split("\t")[1:4] == ["100%", "1/1", "$0.50"]
     assert measured.stdout.startswith("a\t100%\t")
@@ -264,3 +264,32 @@ def test_why_a_run_failed_is_recorded(replay, repository):
 
     record = repository / ".asdlc" / "eval-results.jsonl"
     assert "exited 1" in json.loads(record.read_text())["why"]
+
+
+def recorded_plugin(repository) -> str:
+    record = repository / ".asdlc" / "eval-results.jsonl"
+    return json.loads(record.read_text())["plugin"]
+
+
+def test_a_plugin_outside_a_checkout_is_recorded_by_its_folders_name(
+    replay, repository
+):
+    made, start_eval, seen = replay
+    made("echo x > done.txt")
+
+    start_eval()
+
+    assert recorded_plugin(repository) == seen.name
+
+
+def test_a_plugin_in_a_checkout_is_recorded_by_the_checkouts_head(replay, repository):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    checkout = {"pyproject.toml": "", "src/asdlc/__init__.py": ""}
+    commit_files(repository, checkout, "make a checkout")
+    plugin = repository / "plugins" / "asdlc"
+    plugin.mkdir(parents=True)
+
+    start_eval("--plugin-dir", str(plugin))
+
+    assert recorded_plugin(repository) == git(repository, "rev-parse", "HEAD").strip()
