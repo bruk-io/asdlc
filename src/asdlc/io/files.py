@@ -12,6 +12,12 @@ def document_texts(root: Path) -> tuple[tuple[str, str], ...]:
     )
 
 
+def named_texts(folder: Path, suffix: str) -> tuple[tuple[str, str], ...]:
+    """Read every file of a suffix in a folder as `(name without it, text)`."""
+    found = sorted(folder.glob(f"*{suffix}"))
+    return tuple((file.stem, file.read_text()) for file in found)
+
+
 def template(kind: str) -> str:
     """Give the template that ships with asdlc for a kind of document."""
     return resources.files("asdlc").joinpath("templates", f"{kind}.md").read_text()

@@ -218,6 +218,27 @@ def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | None:
     return tuple(found)
 
 
+def merged_pull(root: Path, number: int) -> tuple[str, str, str, str] | None:
+    """Give a merged pull request's branch, title, body and merge commit.
+
+    None when GitHub did not give it, or it is not merged.
+    """
+    answer = _answer(root, "api", f"{_PULLS}/{number}")
+    try:
+        row = json.loads(answer) if answer is not None else None
+    except ValueError:
+        return None
+    merge = _field(row, "merge_commit_sha")
+    if not merge or not _field(row, "merged_at"):
+        return None
+    return (
+        _field(row, "head", "ref"),
+        _field(row, "title"),
+        _field(row, "body"),
+        merge,
+    )
+
+
 # One thing on a timeline: GitHub's name for it, when, who, a commit's id, and
 # whether that commit is a merge.
 type EventRow = tuple[str, int, str, str, bool]

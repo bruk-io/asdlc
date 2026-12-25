@@ -613,6 +613,48 @@ def test_nothing_is_refused_where_main_has_no_intent(tmp_path, monkeypatch):
     assert _merge_hook(_bash("gh pr merge 5 && git push origin main", tmp_path)) == ""
 
 
+def test_eval_list_gives_each_case_and_says_which_file_is_not_one(repository):
+    cases = repository / ".asdlc" / "evals"
+    cases.mkdir(parents=True)
+    (cases / "a.toml").write_text(
+        'from = "0123456789"\nprompt = "Do it\\nnow"\n'
+        'checks = ["true"]\nmay_change = ["a"]\n'
+    )
+    (cases / "b.toml").write_text("from =")
+
+    done = run("eval", "list", "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, "a\t0123456\t1\tDo it\n")
+    assert ".asdlc/evals/b.toml" in done.stderr
+
+
+def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
+    commit_files(remote, {".asdlc/checks": "true\n"}, "checks")
+    git(remote, "push", "-q", "origin", "main")
+    git(remote, "switch", "-q", "-c", "fix/a")
+    commit_files(remote, {"a.py": "x", "tests/test_a.py": "y"}, "fix")
+    git(remote, "switch", "-q", "main")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", "fix/a")
+    merge = git(remote, "rev-parse", "HEAD").strip()
+    answer = remote.parent / "one.json"
+    answer.write_text(
+        '{"head": {"ref": "fix/a"}, "title": "Fix a", "body": "Because.",'
+        f' "merged_at": "2026-01-01T00:00:00Z", "merge_commit_sha": "{merge}"}}'
+    )
+    program = remote.parent / "one-gh"
+    program.write_text(f'#!/bin/sh\nexec cat "{answer}"\n')
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+    listed = run("eval", "list", "--root", remote)
+    again = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
+    assert listed.stdout.endswith("\t1\tFix a\n")
+    assert (again.exit_code, "there already" in again.stderr) == (1, True)
+
+
 def test_measure_list_gives_a_line_for_every_indicator(repository):
     done = run("measure", "list", "--root", repository)
 

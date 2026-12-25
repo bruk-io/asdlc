@@ -20,7 +20,7 @@ from pathlib import Path
 
 import click
 
-from asdlc.domain import build, scaffold
+from asdlc.domain import build, evals, scaffold
 from asdlc.domain.documents import (
     FILES,
     Document,
@@ -645,6 +645,89 @@ def measure_show(options: Options, name: str, date: datetime | None) -> None:
             quiet=options.quiet,
         )
     )
+
+
+def _cases(options: Options, root: Path) -> tuple[list[evals.Case], int]:
+    """Read the eval cases, say what is wrong with each that is not one.
+
+    Give the cases, and how many files were not.
+    """
+    found, broken = [], 0
+    for name, written in files.named_texts(root / evals.FOLDER, ".toml"):
+        case = evals.read(name, written)
+        if isinstance(case, str):
+            click.echo(text.warning(f"{evals.FOLDER}/{name}.toml: {case}"), err=True)
+            broken += 1
+        else:
+            found.append(case)
+    return found, broken
+
+
+@cli.group("eval", context_settings=_SETTINGS)
+def eval_() -> None:
+    """A real task replayed, to see whether the agent still does it."""
+
+
+@eval_.command("list", context_settings=_SETTINGS)
+@universal
+def eval_list(options: Options) -> None:
+    """List the eval cases: name, starting commit, checks, first line of the prompt."""
+    root, _ = _repository(options)
+    found, broken = _cases(options, root)
+    _emit(
+        output.listing(
+            found,
+            line=text.case_line,
+            identifier=lambda case: case.name,
+            document=data.case,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+    if broken:
+        raise click.exceptions.Exit(FAILED)
+
+
+@eval_.command("new", context_settings=_SETTINGS)
+@click.argument("name")
+@click.option("--pr", "number", type=int, required=True, help="A merged pull request.")
+@universal
+def eval_new(options: Options, name: str, number: int) -> None:
+    """Write an eval case from a merged pull request, for a person to read over."""
+    root, ref = _repository(options)
+    if not scaffold.well_named(name):
+        raise click.UsageError(f"'{name}' is not lowercase words joined by hyphens")
+    checks = build.check_lines(git.file_at(root, ref, build.CHECKS))
+    if not checks:
+        raise _fail(
+            f"main has no {build.CHECKS}, so there is nothing to judge a run by",
+            FAILED,
+        )
+    _fetched(options, must=False)
+    read = github.merged_pull(root, number)
+    if read is None:
+        raise _fail(
+            f"{github.program(root)} gave no merged pull request {number}", NO_TARGET
+        )
+    branch, title, body, merge = read
+    start = git.left_at(root, merge)
+    if start is None:
+        raise _fail(
+            f"the merge of pull request {number} is not in this clone as a merge "
+            "commit, so the commit it started from cannot be told",
+            FAILED,
+        )
+    task = None
+    if branch.startswith("task/"):
+        slug, _, folder = branch.removeprefix("task/").partition("/")
+        task = git.file_at(root, start, scaffold.path(Kind.TASK, slug, folder))
+    changed = git.merge_changes(root, merge)
+    pull = evals.Merged(number, branch, title, body, start, merge, changed, task)
+    path = f"{evals.FOLDER}/{name}.toml"
+    written = evals.written(evals.drafted(name, pull, checks))
+    if not files.write_new(root / path, written):
+        raise _fail(f"{path} is there already", FAILED)
+    click.echo(path)
 
 
 @cli.group(context_settings=_SETTINGS)

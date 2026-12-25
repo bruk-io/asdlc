@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from asdlc.domain.documents import Finding
+from asdlc.domain.evals import Case
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.requirements import Requirement, Standing
@@ -132,3 +133,8 @@ def measure_line(measure: Measure) -> str:
 def change_line(change: Change, unit: Unit) -> str:
     day = datetime.fromtimestamp(change.when, UTC).date().isoformat()
     return f"{change.what}\t{amount(change.number, unit)}\t{day}"
+
+
+def case_line(case: Case) -> str:
+    first = case.prompt.strip().split("\n")[0]
+    return f"{case.name}\t{case.start[:7]}\t{len(case.checks)}\t{first}"
