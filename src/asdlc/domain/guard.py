@@ -10,6 +10,7 @@ else. The branch name says what a branch is for:
     tasks/<slug>          adds the task.md files; the plan must be on main
     task/<slug>/<task>    builds one task; its task.md must be on main
     change/<slug>         builds a small intent, plan.md first; the spec must be on main
+    close/<slug>          adds closed.md; the intent must be on main
     archive/<slug>        retires documents on main, moving them out of intent/ or
                           deleting them; it adds none
 
@@ -81,7 +82,7 @@ def prerequisite(branch: str) -> str | None:
     loop does not name.
     """
     match branch.split("/"):
-        case ["spec", slug]:
+        case ["spec", slug] | ["close", slug]:
             return f"intent/{slug}/intent.md"
         case ["plan", slug] | ["change", slug]:
             return f"intent/{slug}/spec.md"
@@ -127,8 +128,7 @@ def rule(branch: str, path: str, on_main: frozenset[str]) -> Ruling:
     `path` is relative to the repository root.
     """
     ended = _closed_to(branch, on_main)
-    # A `close/` branch is refused when it is made, and has no rule of its own here.
-    if ended is not None and not branch.startswith("close/"):
+    if ended is not None:
         return _deny(path, ended)
     match branch.split("/"):
         case ["intent", slug]:
@@ -177,6 +177,10 @@ def rule(branch: str, path: str, on_main: frozenset[str]) -> Ruling:
                 f"a change adds its plan and its code. {path} is another document, "
                 "and changes on a branch of its own",
             )
+        case ["close", slug]:
+            only = f"intent/{slug}/closed.md"
+            needs = f"intent/{slug}/intent.md"
+            return _adds("a closing", only, needs, path, on_main, path == only)
         case ["archive", *_]:
             if not _document(path):
                 return _allow(path)
@@ -199,8 +203,9 @@ def rule(branch: str, path: str, on_main: frozenset[str]) -> Ruling:
         return _deny(
             path,
             "documents change on a branch named for what it adds: intent/<slug>, "
-            "spec/<slug>, plan/<slug> or tasks/<slug>, or archive/<slug> to "
-            f"retire them. The branch '{branch}' is none of them",
+            "spec/<slug>, plan/<slug> or tasks/<slug>, or close/<slug> to end an "
+            "intent, or archive/<slug> to retire them. The branch "
+            f"'{branch}' is none of them",
         )
     return _allow(path)
 
