@@ -1637,7 +1637,9 @@ def task_stop(options: Options, id: str, message: str) -> None:
         _stopped(options, theirs.link, "plan")
         return
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
-    left, _ = git.uncommitted(root)
+    left, said = git.uncommitted(root)
+    if said is not None:
+        raise _fail(build.unreadable(said), FAILED)
     changed = build.moved(commit, git.head(root))
     if changed is not None:
         raise _fail(changed, FAILED)
