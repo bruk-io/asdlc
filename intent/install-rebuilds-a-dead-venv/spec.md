@@ -9,9 +9,11 @@ kind: spec
 
 Missing means `venv/bin/python` in the plugin's data folder names no file that can be run, as when the link there points at a Python that was removed. This holds when the version and commit wanted are the ones already installed, and when the repository cannot be asked for its commit but `uv` can still install. Working means that both the command the hooks call and the session's copy run. This is for a session start, a resume or a fork.
 
-### R2: When the environment's Python is missing and cannot be rebuilt, `scripts/install` says why and exits 1
+### R2: When the environment's Python is missing, it cannot be rebuilt and no other working command can be used, `scripts/install` says why and exits 1
 
-### R3: After `/clear`, `scripts/install restore` says that the environment's Python is missing and exits 1
+Where another working command can be used in its place, `merged-changes-reach-installs.R4` holds: the session uses that one and is told so.
+
+### R3: After `/clear`, with the environment's Python missing and no other working command to use, `scripts/install restore` says that it is missing and exits 1
 
 `restore` fetches and installs nothing, so it cannot rebuild. Today it copies the broken environment and exits 0.
 
@@ -24,6 +26,9 @@ Missing means `venv/bin/python` in the plugin's data folder names no file that c
 - `restore` checks `venv/bin/python` as well as `venv/bin/asdlc`, and fails with a reason that names the missing Python and says to start a new session (R3).
 - A working environment passes both tests, so it is not installed again.
 - `tests/test_install.py` points the stand-in's `venv/bin/python` at a missing file, and checks that the next start rebuilds it, with the repository reachable and not; that it exits 1 with a reason when `uv` fails; and that `restore` exits 1.
+- The existing `test_after_clear_the_new_session_gets_a_copy_with_nothing_installed` there builds an environment with `venv/bin/asdlc` and no `venv/bin/python`, so it would fail under the new check in `restore`. Its setup adds a `venv/bin/python` that can be run.
+
+This design is for the script on `main` today, which has one environment and so no other command to use. `merged-changes-reach-installs` and `old-install-judges-push` are accepted and also change the script (C1).
 
 Not chosen: running the Python at each start to see that it works. The intent is about a Python that is missing.
 
@@ -37,7 +42,17 @@ Not chosen: running the Python at each start to see that it works. The intent is
 
 ## Areas of concern
 
-### C1: `merged-changes-reach-installs` rewrites the same script, and its design would keep this fault
+### C1: Two other accepted specs change the same script, and as designed would keep this fault
 - owner: Bruk Habtu
 
-That spec is accepted and partly built. It gives each plugin folder its own environment and says that a folder with the marker `installed` and the command is not installed again. A dead Python passes that test. Its fallback also copies another folder's environment, which may hold a dead Python. Whichever of the two is built second has to apply R1 to R3 to the script as it then is. The design above is for the script on `main` today. Which is built first is open. Proposed: this one first, since it is small, and the other then carries the test of `venv/bin/python` into each place it asks whether an environment is there.
+`merged-changes-reach-installs` is partly built. It gives each plugin folder its own environment and says that a folder with the marker `installed` and the command is not installed again. A dead Python passes that test. Its fallback also copies another folder's environment, which may hold a dead Python.
+
+`old-install-judges-push` is built after step 4 of `merged-changes-reach-installs`. It makes the marker hold a sum of what was installed, and keeps the marker through a failed reinstall of unchanged source, so that the install stays current and the session can push (`old-install-judges-push.R3`).
+
+Whichever is built after this one, or this one if it is built after them, has to apply R1 to R3 to the script as it then is. Which is built first is open.
+
+Proposed: this one first, since it is small. The others then carry the test of `venv/bin/python` into each place that asks whether an environment is there or working:
+
+- An environment with the marker and a missing Python is not a working current install, whatever sum its marker holds. It has to be rebuilt, and keeping its marker after a failed rebuild does not make it current.
+- When the rebuild fails, an environment whose Python can be run is used as `merged-changes-reach-installs.R4` says: `scripts/install` exits 0 and says which command is in use. One whose Python is missing is not copied or kept as that command. With no working one, R2 holds.
+- `restore` copies only a working environment, and with none R3 holds.
