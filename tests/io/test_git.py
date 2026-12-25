@@ -162,6 +162,46 @@ def test_a_fetch_that_cannot_reach_the_remote_says_so(remote):
     assert git.fetch(remote) is False
 
 
+def refuse_origin_main(clone, when="true"):
+    """Have git refuse an update of `origin/main` in a clone, when `when` holds."""
+    hook = clone / ".git" / "hooks" / "reference-transaction"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = prepared ] || exit 0\n'
+        "grep -q ' refs/remotes/origin/main$' || exit 0\n"
+        f"if {when}; then exit 1; fi\n"
+    )
+    hook.chmod(0o755)
+
+
+def move_main(remote):
+    """Push a commit to the remote's main from another clone, and give its id."""
+    other = second_clone(remote)
+    commit_files(other, {"api/status.py": "status = 'ok'\n"}, "the endpoint")
+    run_git(other, "push", "-q", "origin", "main")
+    return git.head(other)
+
+
+def test_a_fetch_that_is_refused_once_is_tried_again(remote):
+    theirs = move_main(remote)
+    # `mkdir` succeeds only the first time, so only the first update is refused.
+    refuse_origin_main(remote, when="mkdir .git/refused 2>/dev/null")
+
+    assert git.fetch(remote) is True
+    assert (remote / ".git" / "refused").is_dir()
+    assert git.commit_at(remote, "origin/main") == theirs
+
+
+def test_a_fetch_that_is_refused_every_time_says_so(remote):
+    before = git.commit_at(remote, "origin/main")
+    move_main(remote)
+    refuse_origin_main(remote)
+
+    assert git.fetch(remote) is False
+    assert git.commit_at(remote, "origin/main") == before
+
+
 def test_a_fetch_gives_up_at_its_limit(remote, monkeypatch):
     run_git(remote, "remote", "set-url", "origin", "ssh://nowhere.invalid/claims.git")
     monkeypatch.setenv("GIT_SSH_COMMAND", "sh -c 'sleep 5'")

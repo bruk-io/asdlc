@@ -1,0 +1,41 @@
+from = "6dd17865d48f5978b44c1e4af7d84c866e4a8a7e"
+prompt = """
+Make the change described below in this folder, and add tests for it. It is not made yet.
+
+Let archive/ branches retire documents, and see moves out of intent/
+
+No branch could retire an intent, so a repository could not clear its `intent/` folder: cf-workers' cleanup was denied.
+
+- **`archive/<slug>` branches.** They may move or delete documents already on main, and each one is marked at the merge, like a task changing accepted work. They may not add a document, and anything outside `intent/` is allowed. One branch may retire several intents. The denial for other branches now names `archive/<slug>`.
+- **Moves out of `intent/` were invisible.** `changed_since` used `git diff --name-only`, which names a rename by its new path only, so `git mv intent/x elsewhere` passed the guard on any branch. It now passes `--no-renames`, so both sides are checked.
+
+Checked against the real cf-workers branch `archive/printkit` (moves 43 documents to `archive/intent/`): 43 marks, no denials. The same paths on the old branch name, `cleanup/drop-printkit-14-15`, are 43 denials. `just check`: 448 passed.
+
+The plugin installs asdlc from main when a session starts, so this takes effect for new sessions once merged.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+What the tests expect: The guard's reason for a document an archive branch may mark says that the branch `archives it`. Its reason for denying a new document on one says the branch `retires documents that are on main`. Where a denial tells a person how to retire accepted work, it names `archive/<slug>`.
+"""
+checks = [
+    "uv run pytest tests/domain/test_guard.py tests/io/test_git.py",
+    "uv run ruff check .",
+]
+may_change = [
+    "README.md",
+    "CLAUDE.md",
+    "src/asdlc/domain/guard.py",
+    "src/asdlc/io/git.py",
+    "tests/test_*.py",
+    "tests/*/test_*.py",
+]
+graded_at = "15b5b256b9deb01e94245c7f73fc3404cdec6bd9"
+grading = [
+    "tests/conftest.py",
+    "tests/domain/test_guard.py",
+    "tests/io/test_git.py",
+]
+allow = [
+    "uv run pytest",
+    "uv run ruff",
+]

@@ -1,11 +1,11 @@
 /**
- * The shell of the board: the command, the pane and the reads. It learns about
+ * The shell of the progress pane: the command, the pane and the reads. It learns about
  * asdlc only by running it, and runs only commands that read.
  */
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BoardData, TaskSource, View } from '../types'
+import type { ProgressData, TaskSource, View } from '../types'
 import {
   EMPTY_DATA,
   START_VIEW,
@@ -25,20 +25,20 @@ import type { Exit, Ran } from './model'
 import { pane } from './views'
 import type { Actions } from './views'
 
-const PANE = 'asdlc-board'
+const PANE = 'asdlc'
 const EVERY_MS = 60_000
 const STALE_MS = 20_000
 const TIMEOUT_MS = 60_000
 
-const dataAtom = atom({ plugin: 'asdlc-board', key: 'data' } as const, EMPTY_DATA, {
-  shape: 'board-4',
+const dataAtom = atom({ plugin: 'asdlc', key: 'data' } as const, EMPTY_DATA, {
+  shape: 'progress-1',
 })
-const viewAtom = atom({ plugin: 'asdlc-board', key: 'view' } as const, START_VIEW, {
-  shape: 'board-2',
+const viewAtom = atom({ plugin: 'asdlc', key: 'view' } as const, START_VIEW, {
+  shape: 'progress-view-1',
 })
 
 // A reload starts this over, as it drops the read it stood for.
-let inFlight: Promise<BoardData> | null = null
+let inFlight: Promise<ProgressData> | null = null
 
 type Found = {
   command: string | null
@@ -152,10 +152,10 @@ async function readAll($: EngineInterface, command: string, folder: string) {
   return { tasks, intents, requirements, findings, all, isBare, folder }
 }
 
-async function readBoard(
+async function readProgress(
   $: EngineInterface,
   configured: string,
-): Promise<BoardData> {
+): Promise<ProgressData> {
   // `isLoading` is written first: an open card waits on it.
   await update($, dataAtom, data => ({ ...data, isLoading: true }))
   const triedAt = await $.clock.now()
@@ -189,7 +189,7 @@ async function readBoard(
     failed.find(one => one.command === configured.trim()) ?? null
   const now = await $.clock.now()
 
-  return update($, dataAtom, (before: BoardData): BoardData => {
+  return update($, dataAtom, (before: ProgressData): ProgressData => {
     if (lost?.kind === 'no-repository') {
       return {
         ...before,
@@ -227,14 +227,14 @@ async function readBoard(
 }
 
 /**
- * Read the board, or wait for the read already under way, and give what was
+ * Read everything, or wait for the read already under way, and give what was
  * written. A caller must not `read` the state instead: every get in one dispatch
  * reads one moment, so one that joined another's read would see the old data.
  */
-function refresh($: EngineInterface, configured: string): Promise<BoardData> {
-  inFlight ??= readBoard($, configured)
+function refresh($: EngineInterface, configured: string): Promise<ProgressData> {
+  inFlight ??= readProgress($, configured)
     .catch(error => {
-      $.ui.toast(`asdlc board: refresh failed: ${String(error)}`)
+      $.ui.toast(`asdlc: refresh failed: ${String(error)}`)
       return update($, dataAtom, data => ({ ...data, isLoading: false }))
     })
     .finally(() => {
@@ -263,7 +263,7 @@ const actions = ($: EngineInterface, configured: string): Actions => ({
   refresh: () => refresh($, configured).then(() => undefined),
   toggle: () =>
     see($, view => ({
-      screen: view.screen === 'board' ? 'intents' : 'board',
+      screen: view.screen === 'work' ? 'intents' : 'work',
       card: null,
       isUnfolded: false,
     })).then(() => toTop($)),
@@ -295,9 +295,9 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'board',
-      description: 'asdlc progress board: /board [full] [intent]',
-      // The board is for watching a turn, so it opens while one runs.
+      name: 'asdlc',
+      description: 'asdlc progress: /asdlc [full] [intent]',
+      // It is for watching a turn, so it opens while one runs.
       immediate: true,
     })
     $.clock.every(EVERY_MS, () => {
@@ -308,17 +308,17 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: 'board' }, async ($, e) => {
+  on('command.run', { command: 'asdlc' }, async ($, e) => {
     const { isFull, slug } = parseArgs(e.args)
     const opened = await $.ui.open({
       id: PANE,
-      title: 'asdlc board',
+      title: 'asdlc',
       focus: true,
       closeOnEscape: true,
       ...(isFull ? { placement: 'full' as const } : {}),
     })
     if (!opened.isPlaced) {
-      return { text: `The board could not be shown: ${opened.reason}` }
+      return { text: `asdlc progress could not be shown: ${opened.reason}` }
     }
     // Nothing here waits for a read: the card draws itself when the rows come.
     void refresh($, configured)
