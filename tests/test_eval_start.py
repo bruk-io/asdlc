@@ -16,6 +16,7 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
+from asdlc.domain.evals import run_limit
 from asdlc.io import evals
 from tests.conftest import commit_files, git
 
@@ -534,3 +535,83 @@ def test_a_copy_that_lacks_part_of_the_history_ends_the_command(
     assert (checks.read_text().count("ran") if checks.exists() else 0) == checked
     assert (seen / "args").exists() == ran
     assert len(copied) == damaged
+
+
+def held_lines(repository) -> list[tuple]:
+    record = repository / ".asdlc" / "eval-results.jsonl"
+    if not record.exists():
+        return []
+    lines = map(json.loads, record.read_text().splitlines())
+    return [(o["verdict"], o["why"], o["cost"], o["model"]) for o in lines]
+
+
+# The stand-in's own result is not reached: it is still asleep when interrupted.
+SLEEP = "touch {seen}/asleep; sleep 600"
+PRINTED = json.dumps(RESULT | {"total_cost_usd": 0.25})
+AT_THE_LIMIT = ("failed", "interrupted", run_limit(0.0), "m-1")
+
+
+@pytest.mark.parametrize(
+    ("action", "check", "expected"),
+    [
+        (SLEEP, "test -f done.txt", [AT_THE_LIMIT]),
+        (
+            f"echo '{PRINTED}'; {SLEEP}",
+            "test -f done.txt",
+            [("failed", "interrupted", 0.25, "m-1")],
+        ),
+        (
+            "echo x > done.txt",
+            f"test -f done.txt || exit 1; {SLEEP}",
+            [("failed", "interrupted", 0.5, "m-1")],
+        ),
+        ("echo x > done.txt", SLEEP, []),
+    ],
+    ids=["running", "cost printed", "checking the run", "checking untouched"],
+)
+def test_an_interrupted_run_is_recorded_once_its_program_has_started(
+    replay, repository, action, check, expected
+):
+    made, _, seen = replay
+    made(action.replace("{seen}", str(seen)), check.replace("{seen}", str(seen)))
+    given = ["eval", "start", "--root", str(repository), "--runs", "2"]
+    command = subprocess.Popen(
+        [sys.executable, "-c", AS_A_PROCESS, *given, "--plugin-dir", str(seen)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert waited(lambda: (seen / "asleep").exists() or command.poll() is not None)
+        assert (seen / "asleep").exists(), command.communicate()
+
+        command.send_signal(signal.SIGTERM)
+        printed = command.communicate(timeout=120)
+    finally:
+        command.kill()
+        command.wait()
+
+    assert command.returncode == 130, printed
+    assert held_lines(repository) == expected
+
+
+def test_a_signal_as_the_line_is_written_does_not_write_it_twice(
+    replay, repository, monkeypatch
+):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    append_line = evals.append_line
+
+    def then_a_signal(path, line):
+        append_line(path, line)
+        os.kill(os.getpid(), signal.SIGINT)
+
+    monkeypatch.setattr(evals, "append_line", then_a_signal)
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        done = start_eval("--runs", "2")
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+    assert done.exit_code != 0
+    assert held_lines(repository) == [("passed", "", 0.5, "m-1")]
