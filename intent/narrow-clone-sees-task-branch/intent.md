@@ -6,7 +6,7 @@ author: asdlc-loop
 
 ## Problem
 
-In a single-branch clone or a shallow clone, a task that was just started cannot be stopped or resumed: asdlc says its branch is not on the remote.
+In a single-branch clone or a shallow clone, a task that was just started cannot be stopped or resumed: asdlc says its branch is not on the remote. `git clone --depth` makes a single-branch clone unless told otherwise; a shallow clone that fetches every branch is not affected.
 
 An audit reproduced this with `--single-branch`, and separately with `--depth 1` over `file://`. `asdlc task start` exited 0 and opened the draft pull request, but no `refs/remotes/origin/task/...` ref appeared. `asdlc task stop` then exited 1 with "it is not started: its branch ... is not on the remote. Start it: asdlc task start", and `--resume` gave the same refusal. `asdlc task list` still showed the task as claimed, so the task was stuck in that clone. The audit found no mention of this limit in `intent/`, `src/` or `plugins/`.
 
