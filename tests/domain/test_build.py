@@ -326,6 +326,7 @@ CLEAR = Found(
     checks="# what a task has to pass\njust check\n",
     uncommitted=(),
     unreadable=None,
+    unreadable_documents=(),
     texts=TEXTS,
     branches=frozenset({"main"}),
     merges=(),
@@ -1069,3 +1070,46 @@ def test_the_task_branches_no_fetch_refspec_covers(refspecs, alone):
 
 def test_a_branch_that_is_not_a_tasks_is_never_given():
     assert uncovered(("main", "spec/claims", "x/task/a/01-b"), (MAIN_ONLY,)) == ()
+
+
+def decide_each(**changes: object):
+    """Give what a start, a resume and a stop of the one task each decide."""
+    return (
+        ("start", decide(**changes)),
+        ("resume", pick_up(**changes)),
+        ("stop", stopping(**changes)),
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/claims/spec.md",
+        "intent/claims/tasks/01-endpoint/task.md",
+        "intent/claims/tasks/02-panel/task.md",
+    ],
+)
+def test_an_unreadable_document_of_the_intent_refuses_a_start_resume_and_stop(path):
+    texts = tuple(row for row in CLEAR.texts if row[0] != path)
+    unread = ((path, "not-utf-8"),)
+
+    for doing, decided in decide_each(texts=texts, unreadable_documents=unread):
+        assert decided == Refused(
+            f"cannot {doing} claims/01-endpoint while these cannot be read on "
+            f"the remote's main: {path}"
+        )
+
+
+@pytest.mark.parametrize("path", ["intent/other/spec.md", "intent/claims/notes.md"])
+def test_an_unreadable_file_that_is_no_document_of_the_intent_refuses_nothing(path):
+    unread = ((path, "not-utf-8"),)
+
+    assert decide_each(unreadable_documents=unread) == decide_each()
+
+
+def test_an_unreadable_document_is_asked_after_the_remote_and_its_main():
+    unread = (("intent/claims/spec.md", "not-utf-8"),)
+
+    for changes in ({"remote": False}, {"main": False}):
+        with_one = decide_each(unreadable_documents=unread, **changes)
+        assert with_one == decide_each(**changes)
