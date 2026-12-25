@@ -139,9 +139,9 @@ _REPLACES = re.compile(
     r"\s*[-*+]\s+replaces\s*:\s*`?(?:[\w-]+\.)?r\d+\b", re.IGNORECASE
 )
 _FENCE = re.compile(r"\s*(```|~~~)")
-# The run that opens or closes a fence, and the same with spaces before it.
+# The run that opens or closes a fence, and the same with spaces or tabs before it.
 _RUN = re.compile(r"(`{3,}|~{3,})")
-_INDENTED_RUN = re.compile(r" *(`{3,}|~{3,})")
+_INDENTED_RUN = re.compile(r"[ \t]*(`{3,}|~{3,})")
 # The list markers a constraint may have besides '- ', and the '*' line that is not one.
 _OTHER_MARKER = re.compile(r"(?:[*+]|[0-9]+[.)]) ")
 _STAR_BREAK = re.compile(r"\*(?:\s*\*){2,}\s*")
@@ -215,7 +215,7 @@ def fences(
 
     Give too the opening run of a fence left open, or None. A fence is closed by a
     run of the same character at least as long as the one that opened it. A run is
-    read at the start of a line, or also after spaces when `indented` is true.
+    read at the start of a line, or also after spaces or tabs when `indented` is true.
     """
     pattern = _INDENTED_RUN if indented else _RUN
     fenced = set()
@@ -242,11 +242,9 @@ def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...], frozenset[int]]
     found = []
     problems = []
     read = set()
-    fenced = False
+    fenced, _ = fences(lines)
     for index, line in enumerate(lines):
-        if line.startswith("```"):
-            fenced = not fenced
-        if fenced:
+        if index in fenced:
             continue
         heading = _ITEM.fullmatch(line)
         if heading is None:
@@ -283,20 +281,16 @@ def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...], frozenset[int]]
 def unread_replaces(body: str, read: frozenset[int]) -> tuple[str, ...]:
     """Give the `replaces` lines that were not read as a property.
 
-    `read` holds the indices of the lines that were. A line inside a code fence is
-    an example: a fence is closed only by the marker that opened it.
+    `read` holds the indices of the lines that were. A line inside a code fence,
+    indented or not, is an example.
     """
-    found = []
-    fence: str | None = None
-    for index, line in enumerate(body.split("\n")):
-        if marker := _FENCE.match(line):
-            if fence is None:
-                fence = marker[1]
-            elif fence == marker[1]:
-                fence = None
-        elif fence is None and index not in read and _REPLACES.match(line):
-            found.append(line)
-    return tuple(found)
+    lines = body.split("\n")
+    fenced, _ = fences(lines, indented=True)
+    return tuple(
+        line
+        for index, line in enumerate(lines)
+        if index not in fenced and index not in read and _REPLACES.match(line)
+    )
 
 
 def sections(body: str) -> frozendict[str, tuple[str, ...]]:
@@ -306,11 +300,10 @@ def sections(body: str) -> frozendict[str, tuple[str, ...]]:
     """
     found: dict[str, list[str]] = {}
     current: list[str] | None = None
-    fenced = False
-    for line in body.split("\n"):
-        if line.startswith("```"):
-            fenced = not fenced
-        heading = None if fenced else _SECTION.fullmatch(line)
+    lines = body.split("\n")
+    fenced, _ = fences(lines)
+    for index, line in enumerate(lines):
+        heading = None if index in fenced else _SECTION.fullmatch(line)
         if heading is not None:
             current = found.setdefault(heading[1].strip(), [])
         elif current is not None and line.strip():
@@ -386,9 +379,14 @@ def table_rows(lines: Sequence[str]) -> tuple[tuple[str, ...], ...]:
 
 
 def title(body: str) -> str:
-    """Give a document's first heading without its kind; empty when it has none."""
-    for line in body.split("\n"):
-        if found := _TITLE.fullmatch(line):
+    """Give a document's first heading without its kind; empty when it has none.
+
+    A heading inside a code fence is text.
+    """
+    lines = body.split("\n")
+    fenced, _ = fences(lines)
+    for index, line in enumerate(lines):
+        if index not in fenced and (found := _TITLE.fullmatch(line)):
             return found[1].strip()
     return ""
 
