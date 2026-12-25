@@ -47,7 +47,16 @@ policies: [pii-in-logs]
 
 `R` is a requirement, `Q` an open question, `C` an area of concern, `Step` a plan step. A requirement's id is `<slug>.R<n>` and is never reused. A later spec ends an earlier requirement with `- replaces:`; the earlier spec is never edited.
 
-`policies` names the policy skills applied while the spec was written: rules of the adopting repository, each a skill under its `.claude/skills/`. This plugin ships none (`pii-in-logs` is an example name), and lint does not check that they exist.
+`policies` names the policy skills applied while the spec was written. A policy is what the adopting repository's `.asdlc/policies.md` lists, each with its owner:
+
+```markdown
+| Skill | Owner | Retired |
+|---|---|---|
+| pii-in-logs | Security team | |
+| claudecode-authoring:authoring-skills | Bruk Habtu | yes |
+```
+
+A repository's own skill is named as its folder under `.claude/skills/` is, and a plugin's as `<plugin>:<skill>`. This plugin ships none (`pii-in-logs` is an example name). Lint checks the names: every name in a spec's `policies` is in the list, and each repository skill in use has its `SKILL.md`. A plugin's skill is checked against the list only, so a misspelt, renamed or removed one passes lint. Retire a policy by writing `yes` under Retired and leave its row, or every accepted spec that names it fails lint. A repository that already has names in its specs has to list them.
 
 Lint also reads two sections, both named as the course names them:
 

@@ -17,6 +17,7 @@ kind: plan
 - src/asdlc/presentation/text.py
 - src/asdlc/cli.py
 - .claude/workflows/asdlc-loop.js
+- .claude/workflows/asdlc-workflow-generator.js
 - tests/domain/test_documents.py
 - tests/domain/test_scaffold.py
 - tests/domain/test_lint.py
