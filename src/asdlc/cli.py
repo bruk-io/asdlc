@@ -14,6 +14,7 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib.metadata import version as package_version
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from asdlc.domain.documents import (
 from asdlc.domain.guard import Verdict, guard, waiting
 from asdlc.domain.lint import library
 from asdlc.domain.measures import (
+    INDICATORS,
     Commit,
     Event,
     Measure,
@@ -39,6 +41,7 @@ from asdlc.domain.measures import (
     first_ready_commit,
     measures,
     planned_path,
+    since,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
 from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
@@ -533,7 +536,7 @@ def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
             merged,
             draft,
             tuple(Event(*row) for row in events[number]),
-            files.get(commit, ()) if merged is not None else (),
+            files.get(commit) if merged is not None else (),
         )
         for number, branch, author, opened, merged, commit, draft in rows
     ]
@@ -559,8 +562,9 @@ def _measures(options: Options) -> tuple[Measure, ...]:
     ref = git.base(root) if root else None
     if root is None or ref is None:
         raise _fail("no repository with a main to measure", NO_REPOSITORY)
+    _fetched(options, must=False)
     history = [Commit(*row) for row in git.history(root, ref)]
-    documents, broken = _library(options)
+    documents, broken = _remote_library(options)
     _warn_of(broken)
     pulls = _closed(options, root, ref)
     check_runs = {}
@@ -576,22 +580,67 @@ def measure() -> None:
     """One of the course's indicators of whether the work goes well."""
 
 
+def _limited(found: Sequence[Measure], date: datetime | None) -> list[Measure]:
+    """Keep the changes of each measure from a date on, when one is given."""
+    if date is None:
+        return list(found)
+    when = int(date.replace(tzinfo=UTC).timestamp())
+    return [since(measure, when) for measure in found]
+
+
+_SINCE = click.option(
+    "--since",
+    "date",
+    type=click.DateTime(["%Y-%m-%d"]),
+    help="Count only changes that ended on or after this day, in UTC.",
+)
+
+
 @measure.command("list", context_settings=_SETTINGS)
+@_SINCE
 @universal
-def measure_list(options: Options) -> None:
+def measure_list(options: Options, date: datetime | None) -> None:
     """List the indicators: name, stage, kind, value, count, note, title.
 
     Values are worked out from the commits on main as last fetched, and from the
     closed pull requests GitHub holds. The count is how many changes a value is
     from.
     """
-    found = _measures(options)
+    found = _limited(_measures(options), date)
     _emit(
         output.listing(
             found,
             line=text.measure_line,
             identifier=lambda m: m.indicator.name,
             document=data.measure,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+
+
+@measure.command("show", context_settings=_SETTINGS)
+@click.argument("name")
+@_SINCE
+@universal
+def measure_show(options: Options, name: str, date: datetime | None) -> None:
+    """Show the changes behind one value: what, its number, and the day it ended."""
+    names = [i.name for i in INDICATORS]
+    if name not in names:
+        raise _fail(
+            f"no measure '{name}'. The measures are: {', '.join(names)}", NO_TARGET
+        )
+    found = _limited(_measures(options), date)
+    [measure] = [m for m in found if m.indicator.name == name]
+    if measure.missing:
+        _note(options, f"{name} has no value: {measure.missing}")
+    unit = measure.unit
+    _emit(
+        output.listing(
+            measure.basis,
+            line=lambda change: text.change_line(change, unit),
+            identifier=lambda change: change.what,
+            document=data.change,
             as_json=options.json,
             quiet=options.quiet,
         )

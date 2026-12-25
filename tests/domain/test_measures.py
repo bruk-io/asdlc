@@ -10,6 +10,7 @@ from asdlc.domain.measures import (
     first_ready_commit,
     measures,
     planned_path,
+    since,
 )
 
 
@@ -152,7 +153,9 @@ def test_rework_is_the_times_a_ready_pull_request_got_further_commits(later, cyc
 def test_a_pull_request_never_marked_ready_was_ready_when_opened_unless_a_draft():
     of = asked(pull(1, "task/a/01-x"), pull(2, "change/b", draft=True))
 
-    assert of["review-time"].basis == (("#1 task/a/01-x", 900),)
+    assert [(c.what, c.number) for c in of["review-time"].basis] == [
+        ("#1 task/a/01-x", 900)
+    ]
 
 
 def test_a_plans_approval_is_timed_to_each_build_that_merged_after_it():
@@ -227,9 +230,38 @@ def test_merged_per_week_and_a_new_authors_first_merge():
     )
 
     assert of["merged-per-week"].value == 1
-    assert [who for who, _ in of["time-to-first-merge"].basis] == ["ann", "bo"]
+    assert [c.what for c in of["time-to-first-merge"].basis] == ["ann", "bo"]
 
 
 @pytest.mark.parametrize("entry", ["a.py", "a.py (new)", "a.py (removed)"])
 def test_a_note_after_a_path_in_a_plan_is_not_part_of_it(entry):
     assert planned_path(entry) == "a.py"
+
+
+def test_since_keeps_later_changes_and_works_the_value_out_again():
+    of = asked(
+        pull(1, "spec/a", merged=200),
+        pull(2, "task/a/01-x", merged=900),
+        pull(3, "task/a/02-y", merged=1100),
+    )
+
+    later = since(of["gate-waiting"], 900)
+
+    assert (later.value, len(later.basis)) == (900, 2)
+    assert later.parts == (("build", 900),)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("review-time", None), ("repeated-mistakes", 0)],
+)
+def test_since_a_time_with_no_change_only_a_count_is_still_a_number(name, value):
+    of = asked(pull(1, "task/a/01-x"))
+
+    assert since(of[name], 10_000).value == value
+
+
+def test_a_merge_the_clone_does_not_have_gives_no_match_or_miss():
+    built = pull(1, "task/a/01-x", files=None)
+
+    assert asked(built, planned={"a": ("x.py",)})["diff-matches-plan"].value is None

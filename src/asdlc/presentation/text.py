@@ -4,10 +4,11 @@ No header and no alignment, so the bytes are the same piped or not.
 """
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.guard import Ruling
-from asdlc.domain.measures import Measure, Unit
+from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.requirements import Requirement, Standing
 from asdlc.domain.tasks import Intent, Task
 
@@ -126,3 +127,8 @@ def measure_line(measure: Measure) -> str:
             i.title,
         )
     )
+
+
+def change_line(change: Change, unit: Unit) -> str:
+    day = datetime.fromtimestamp(change.when, UTC).date().isoformat()
+    return f"{change.what}\t{amount(change.number, unit)}\t{day}"
