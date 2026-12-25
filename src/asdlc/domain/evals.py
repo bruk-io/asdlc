@@ -307,6 +307,16 @@ def ended(lines: Sequence[str]) -> Ended:
     return Ended(started, None, "it gave no result", model)
 
 
+def interrupted(case: str, cost: float | None, limit: float, model: str) -> Outcome:
+    """Give the outcome of a run that was interrupted once its program had started.
+
+    When the program printed no cost, it is the run's limit, which is never less
+    than was spent.
+    """
+    known = limit if cost is None else cost
+    return Outcome(case, "failed", known, "interrupted", model)
+
+
 def outside(changed: Sequence[str], may_change: Sequence[str]) -> tuple[str, ...]:
     """Give the changed files no entry of `may_change` covers.
 
