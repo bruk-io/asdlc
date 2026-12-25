@@ -81,6 +81,17 @@ def broken(repository):
     return repository
 
 
+@pytest.mark.parametrize(
+    "command", [("document", "check"), ("requirement", "list")], ids=" ".join
+)
+def test_a_root_that_does_not_exist_is_refused_by_name(tmp_path, command):
+    missing = tmp_path / "no-such-folder"
+    result = run(*command, "--root", missing)
+    assert result.exit_code == 2
+    assert str(missing) in result.stderr
+    assert result.stdout == ""
+
+
 def test_document_check_fails_with_one_finding_per_line(repository):
     done = run("document", "check", "--root", broken(repository))
     assert done.exit_code == 1
