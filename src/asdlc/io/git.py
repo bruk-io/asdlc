@@ -265,15 +265,25 @@ def file_at(root: Path, ref: str, path: str) -> str | None:
     return _git(root, "show", f"{ref}:{path}")
 
 
-def uncommitted(root: Path) -> tuple[str, ...]:
-    """List the paths with a change that is not committed.
+def uncommitted(root: Path) -> tuple[tuple[str, ...], str | None]:
+    """List the paths with a change that is not committed, or say why it cannot.
+
+    The second value is None when git answered. When git exited non-zero it is
+    what git printed on stderr, which can be empty, and there are no paths.
 
     Untracked files are among them, and files git ignores are not. The user's
     `status.showUntrackedFiles` does not change the answer. An empty answer is a
-    clean checkout.
+    clean checkout when the second value is None.
     """
-    status = _git(root, "status", "--porcelain", "-z", "--untracked-files=normal")
-    entries = (status or "").split("\0")
+    done = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "-z"]
+        + ["--untracked-files=normal"],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        return (), done.stderr.strip()
+    entries = done.stdout.split("\0")
     paths: list[str] = []
     renamed_from = False
     for entry in entries:
@@ -281,7 +291,7 @@ def uncommitted(root: Path) -> tuple[str, ...]:
             paths.append(entry[3:])
         # After a rename or a copy, the next entry is the path it came from.
         renamed_from = not renamed_from and bool(set(entry[:2]) & set("RC"))
-    return tuple(paths)
+    return tuple(paths), None
 
 
 def position(root: Path) -> str:
