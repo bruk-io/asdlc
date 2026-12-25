@@ -19,15 +19,16 @@ kind: plan
 
 Groundwork for step 2, and the riskiest step, because the merge gate reads the same function (`parts` in `src/asdlc/domain/shell.py`, called by `_merge_hook` in `src/asdlc/cli.py`).
 
-- `_commands` now drops `&&`, `||`, `;`, `|`, `&` and new lines alike. Have it give the pipe and the background operators in their place, as it gives parentheses, so that `parts` can tell them from the others.
-- A `cd` in any command of a pipeline moves nothing after the pipeline. A background `&` puts the folder back to what it was before the whole `&&` and `||` list it ends, so `cd x && ls & git push` pushes from where the line started. `||`, `&>` and `2>&1` are neither.
+- `_commands` splits an unquoted `$(...)` at its parentheses, so `git -C $(pwd) push` is read as `git -C $`, `pwd` and `push`, and none of them is a push. It splits a backquoted command at its spaces, so `` git -C `git rev-parse --show-toplevel` push `` is not read as a push either. Have it keep each of the two, spaces, operators and quotes included, as part of the word it is written in, so that the words after it stay in the same command and `written` holds the folder as the line wrote it. `_substituted` gives the commands inside backquotes as well as inside `$(...)`, so the merge gate still sees them, and they are read in the word a redirect takes too, as in `> $(gh pr merge 5)`, which `_commands` now drops. One that is not closed is split as now.
+- `_commands` now drops `&&`, `||`, `;`, `|`, `&` and new lines alike. Have it give, in their place, as it gives parentheses, the pipe, the background `&`, and what else ends a list: `;` and a new line. A new line that follows `&&`, `||` or `|` with no command between ends nothing, whether `shlex` returns it in one token with the operator, as `&&\n`, or on its own. An operator in one token with a parenthesis, as `)&` or `);`, is given too. So `parts` knows where each `&&` and `||` list starts.
+- A `cd` in any command of a pipeline moves nothing after the pipeline. A background `&` puts the folder back to what it was before the whole `&&` and `||` list it ends, so `cd x && ls & git push` pushes from where the line started, and `cd x; ls & git push` from `x`. A list inside parentheses or a substitution is its own, and the list around it carries on after. `||`, `&>` and `2>&1` are neither a pipe nor a background `&`.
 - A `cd` with no folder goes to `~`.
 - `Part` gains two fields, both with a default. The tests that compare whole `Part`s for lines with a `cd` then give them too: `written`, the folder as the last `cd`, `pushd`, `popd` or `git -C` wrote it, and `unknown`, true when the folder cannot be worked out.
 - The folder is unknown when it is written with `$` or a backquote, when it is `cd -`, and after `pushd` or `popd`. A relative folder after an unknown one is unknown too. A `cd` or `git -C` to a path that starts with `/` or `~` is known again. The same holds for the folder of `git -C`.
-- A subshell and a `$(...)` start with the folder, `written` and `unknown` of where they are, and a closing parenthesis puts all three back.
+- A subshell, a `$(...)` and a backquoted command start with the folder, `written` and `unknown` of where they are, and its end puts all three back.
 - `folder` stays the string it is now where it can, including for a variable, so `_where` in `cli.py` judges a merge as it does today.
 
-Tests go in `tests/domain/test_shell.py`, and in `tests/domain/test_merge.py` for a `gh pr merge` or a push to main after a pipeline, a background job and a `cd` with no folder.
+Tests go in `tests/domain/test_shell.py`, among them `git -C $(pwd) push`, `` git -C `git rev-parse --show-toplevel` push ``, `cd $(pwd)/x && git push` with `written` as `$(pwd)/x`, `cd a && ls & git push` and `cd a; ls & git push`, and in `tests/domain/test_merge.py` for a `gh pr merge` or a push to main after a pipeline, a background job and a `cd` with no folder.
 
 ### Step 2: Judge every push of a line, or refuse it
 - delivers: R1, R2, R3, R4, R5, R6
@@ -57,7 +58,7 @@ The areas of concern are the owner's to decide. No step waits on one, since each
 - R1: `tests/domain/test_shell.py`, `push_folders` on `cd` followed by `&&`, `;` and a new line, a relative folder, `~`, a `cd` with no folder, and `git -C` after `cd`; `tests/test_cli.py`, a `cd` into a second checkout is denied for what that checkout holds.
 - R2: `tests/domain/test_shell.py`, a `cd` in parentheses, in a pipeline and in a background job does not move a later push, and a push inside the parentheses is read where the `cd` led. The trial at the start of step 2 shows whether the hook starts for it.
 - R3: `tests/test_cli.py`, a line with two pushes of which only the second is denied is refused.
-- R4: `tests/domain/test_shell.py`, a variable, `$(...)`, `cd -`, `pushd`, `popd` and the same in `git -C` are unknown, and a later absolute `cd` is not; `tests/test_cli.py`, a `cd` to a folder that is not there is denied.
-- R5: `tests/presentation/test_hook.py`, the reason holds the folder as written and `git -C <absolute path> push`.
+- R4: `tests/domain/test_shell.py`, a variable, `$(...)` and backquotes, quoted and not, `cd -`, `pushd`, `popd` and the same in `git -C` are unknown, and a later absolute `cd` is not; `tests/test_cli.py`, a `cd` to a folder that is not there is denied.
+- R5: `tests/presentation/test_hook.py`, the reason holds the folder as written and `git -C <absolute path> push`; `tests/domain/test_shell.py`, `push_folders` on `cd $(pwd)/x && git push` gives `$(pwd)/x` as `written`.
 - R6: `tests/domain/test_shell.py`, on lines with no `cd`, `pushd`, `popd` or `git -C`, `push_folders` agrees with `push_folder`, `env git push` and `(git push)` included; the tests of `push_folder` and of the guard hook pass unchanged.
 - All of them: `just check` exits 0.
