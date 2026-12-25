@@ -205,6 +205,9 @@ def make_copy(source: Path, start: str, folder: Path) -> bool:
     """
     steps = (
         ("init", "-q", "-b", "main"),
+        # Maintenance runs detached, and would change the copy as it is copied.
+        ("config", "maintenance.auto", "false"),
+        ("config", "gc.auto", "0"),
         ("fetch", "-q", "--no-tags", str(source), start),
         ("checkout", "-q", "-B", "main", "FETCH_HEAD"),
     )
