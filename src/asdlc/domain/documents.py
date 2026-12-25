@@ -139,9 +139,9 @@ _REPLACES = re.compile(
     r"\s*[-*+]\s+replaces\s*:\s*`?(?:[\w-]+\.)?r\d+\b", re.IGNORECASE
 )
 _FENCE = re.compile(r"\s*(```|~~~)")
-# The run that opens or closes a fence, and the same with spaces before it.
+# The run that opens or closes a fence, and the same with spaces or tabs before it.
 _RUN = re.compile(r"(`{3,}|~{3,})")
-_INDENTED_RUN = re.compile(r" *(`{3,}|~{3,})")
+_INDENTED_RUN = re.compile(r"[ \t]*(`{3,}|~{3,})")
 # The list markers a constraint may have besides '- ', and the '*' line that is not one.
 _OTHER_MARKER = re.compile(r"(?:[*+]|[0-9]+[.)]) ")
 _STAR_BREAK = re.compile(r"\*(?:\s*\*){2,}\s*")
@@ -215,7 +215,7 @@ def fences(
 
     Give too the opening run of a fence left open, or None. A fence is closed by a
     run of the same character at least as long as the one that opened it. A run is
-    read at the start of a line, or also after spaces when `indented` is true.
+    read at the start of a line, or also after spaces or tabs when `indented` is true.
     """
     pattern = _INDENTED_RUN if indented else _RUN
     fenced = set()

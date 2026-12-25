@@ -416,8 +416,14 @@ def test_a_replaces_line_under_its_heading_is_read_and_not_reported(lines):
 
 @pytest.mark.parametrize(
     ("opening", "closing"),
-    [("```", "```"), ("  ```text", "  ```"), ("~~~", "~~~")],
-    ids=["backticks", "indented", "tildes"],
+    [
+        ("```", "```"),
+        ("  ```text", "  ```"),
+        ("\t```", "\t```"),
+        ("\t~~~", "\t~~~"),
+        ("~~~", "~~~"),
+    ],
+    ids=["backticks", "indented", "tab-backticks", "tab-tildes", "tildes"],
 )
 @pytest.mark.parametrize(("shape", "line"), UNREAD)
 def test_a_replaces_line_inside_a_code_fence_is_an_example(
