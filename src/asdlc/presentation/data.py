@@ -12,6 +12,10 @@ from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
 
 
+def version(found: str) -> dict[str, str]:
+    return {"version": found}
+
+
 def finding(found: Finding) -> dict[str, str]:
     return {"path": found.path, "rule": found.rule, "message": found.message}
 
