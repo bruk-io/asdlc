@@ -163,12 +163,13 @@ def fetch_refspecs(root: Path) -> tuple[str, ...]:
 
 def document_texts_at(
     root: Path, ref: str, prefix: str = ""
-) -> tuple[tuple[str, str], ...]:
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
     """Read every Markdown file under `<prefix>intent/` at a ref.
 
-    Each is `(path from the prefix, text)`, the shape `files.document_texts`
-    gives. `prefix` is empty for the repository's root, and otherwise a folder
-    below it that ends in a slash.
+    Give `(path from the prefix, text)` for each that could be read, and
+    `(path from the prefix, reason)` for each that is not UTF-8, the shape
+    `files.document_texts` gives. `prefix` is empty for the repository's root,
+    and otherwise a folder below it that ends in a slash.
 
     It starts two git processes however many files there are: one lists them,
     and one prints the text of each.
@@ -182,16 +183,21 @@ def document_texts_at(
         for about, _, path in entries
         if path.endswith(".md")
     )
-    texts = _texts(root, [id for _, id in found])
-    return tuple(
-        (path.removeprefix(prefix), text)
-        for (path, _), text in zip(found, texts, strict=True)
-        if text is not None
-    )
+    texts: list[tuple[str, str]] = []
+    unreadable: list[tuple[str, str]] = []
+    read = _texts(root, [id for _, id in found])
+    for (path, _), text in zip(found, read, strict=True):
+        if isinstance(text, UnicodeDecodeError):
+            unreadable.append((path.removeprefix(prefix), "not-utf-8"))
+        elif text is not None:
+            texts.append((path.removeprefix(prefix), text))
+    return tuple(texts), tuple(unreadable)
 
 
-def _texts(root: Path, ids: Sequence[str]) -> list[str | None]:
+def _texts(root: Path, ids: Sequence[str]) -> list[str | UnicodeDecodeError | None]:
     """Give the text of each object named, in order; None for one git has not got.
+
+    For one that is not UTF-8 the failure to decode it is given in its place.
 
     One git process prints them all. For each it is asked for, `cat-file --batch`
     prints a line `<object> <type> <size>`, then that many bytes, then a newline;
@@ -206,7 +212,8 @@ def _texts(root: Path, ids: Sequence[str]) -> list[str | None]:
         input="".join(f"{id}\n" for id in ids).encode(),
         capture_output=True,
     )
-    printed, texts, at = done.stdout, [], 0
+    printed, at = done.stdout, 0
+    texts: list[str | UnicodeDecodeError | None] = []
     for _ in ids:
         end = printed.find(b"\n", at)
         about = printed[at:end].split(b" ") if end >= 0 else []
@@ -215,8 +222,12 @@ def _texts(root: Path, ids: Sequence[str]) -> list[str | None]:
             at = end + 1 if end >= 0 else len(printed)
             continue
         after = end + 1 + int(about[2])
-        raw = printed[end + 1 : after].decode()
-        texts.append(raw.replace("\r\n", "\n").replace("\r", "\n"))
+        try:
+            raw = printed[end + 1 : after].decode()
+        except UnicodeDecodeError as error:
+            texts.append(error)
+        else:
+            texts.append(raw.replace("\r\n", "\n").replace("\r", "\n"))
         at = after + 1
     return texts
 
