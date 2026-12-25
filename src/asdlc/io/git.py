@@ -486,6 +486,24 @@ def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
     return found
 
 
+def merges(root: Path, ref: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Give each merge on a ref's own line as its subject and its files.
+
+    The files are the ones the merge brought in or removed. Newest merge first.
+    """
+    listed = _git(
+        root,
+        *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
+        *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        *("--format=%x1e%s", ref),
+    )
+    found = []
+    for record in (listed or "").split("\x1e")[1:]:
+        subject, _, rest = record.partition("\n")
+        found.append((subject, tuple(line for line in rest.split("\n") if line)))
+    return tuple(found)
+
+
 def left_at(root: Path, merge: str) -> str | None:
     """Give the commit a merged branch left its base at; None when not to be had.
 
@@ -501,12 +519,31 @@ def left_at(root: Path, merge: str) -> str | None:
     return first[1] if len(first) > 1 else None
 
 
-def merge_changes(root: Path, merge: str) -> tuple[tuple[str, str], ...]:
-    """Give what a merge brought to its base, each `(status letter, path)`."""
+def merge_bases(root: Path, merge: str) -> tuple[str, ...]:
+    """Give every best common commit of a merge's two parents."""
+    listed = _git(root, "merge-base", "--all", f"{merge}^1", f"{merge}^2")
+    return tuple((listed or "").split())
+
+
+def merged_parents(root: Path, merge: str) -> tuple[str, ...]:
+    """Give every parent of every merge commit a merged branch brought."""
+    listed = _git(root, "rev-list", "--merges", "--parents", f"{merge}^1..{merge}^2")
+    rows = (line.split() for line in (listed or "").split("\n") if line)
+    return tuple(parent for row in rows for parent in row[1:])
+
+
+def first_parents_since(root: Path, merge: str, left: str) -> tuple[str, ...]:
+    """Give the commits on a merge's first-parent line that `left` does not reach."""
+    listed = _git(root, "rev-list", "--first-parent", f"{merge}^1", f"^{left}")
+    return tuple((listed or "").split())
+
+
+def changes_between(root: Path, before: str, after: str) -> tuple[tuple[str, str], ...]:
+    """Give what differs from one commit to another, each `(status letter, path)`."""
     listed = _git(
         root,
         *("-c", "core.quotePath=false", "diff", "--no-renames", "--name-status"),
-        *(f"{merge}^1", merge),
+        *(before, after),
     )
     rows = (line.partition("\t") for line in (listed or "").split("\n") if line)
     return tuple((status, path) for status, _, path in rows)
