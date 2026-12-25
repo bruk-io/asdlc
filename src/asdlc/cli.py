@@ -380,12 +380,14 @@ def read_start(root: Path, id: str) -> build.Found:
     )
     theirs = f"refs/remotes/origin/{branch_of(id)}"
     merging = git.merging(root)
+    uncommitted, unreadable = git.uncommitted(root)
     return build.Found(
         remote=git.has_remote(root),
         main=git.has_branch(root, main),
         pulls=_pulls(root),
         checks=git.file_at(root, main, build.CHECKS),
-        uncommitted=git.uncommitted(root),
+        uncommitted=uncommitted,
+        unreadable=unreadable,
         texts=git.document_texts_at(root, main),
         branches=git.remote_branches(root),
         merges=git.merge_subjects(root, main),
@@ -1618,7 +1620,7 @@ def task_stop(options: Options, id: str, message: str) -> None:
         _stopped(options, theirs.link, "plan")
         return
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
-    left = git.uncommitted(root)
+    left, _ = git.uncommitted(root)
     changed = build.moved(commit, git.head(root))
     if changed is not None:
         raise _fail(changed, FAILED)
