@@ -88,7 +88,7 @@ Every command takes `-h`, `--json`, `-q` (identifiers only), `-v` (diagnostics o
 
 - **stdout is the result and nothing else.** A check that finds nothing prints nothing.
 - **A list is one record per line, tab-separated,** with no header: `requirement list` prints id, state, title.
-- **`--json` is one array for a list, and one object for a `show` of one thing.**
+- **`--json` is one array for a list, and one object for `intent show`, `task show` and `requirement show`.** `measure show` and `eval show` print lists.
 
 | Status | Meaning |
 |---|---|
@@ -178,7 +178,7 @@ Built: the document format and its lint, scaffold commands, task and intent stat
 Not built yet:
 
 - **Several tasks at once, in the plugin.** It has no worker agent and no command that starts several tasks. Only the loop workflow does that, and only here.
-- **Measures that need more than git and GitHub.** `asdlc measure list` shows no value for those that need telemetry, an incident tracker or a deployment, and says which.
+- **Some measures.** `asdlc measure list` shows no value for one that needs what is not there, such as telemetry, an incident tracker, a deployment or policy skills, and says why.
 - **Requiring a pull request.** A ruleset on `main` requires the CI check to pass, but no pull request or `CODEOWNERS` review.
 - **Commit order, beyond two rules.** `asdlc task stop` holds a task to [two rules](#starting-a-task). The guard does not check that a plan was committed before the code.
 - **Evals in CI.** Both kinds run by hand. Nothing runs them on a pull request or a schedule.
