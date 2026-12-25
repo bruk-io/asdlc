@@ -325,6 +325,16 @@ def test_what_is_uncommitted_is_changed_staged_and_untracked_and_not_ignored(rem
     ]
 
 
+def test_an_untracked_file_is_listed_when_the_user_hides_untracked_files(remote):
+    run_git(remote, "config", "status.showUntrackedFiles", "no")
+    (remote / ".git" / "info" / "exclude").write_text("scratch/\n")
+    (remote / "scratch").mkdir()
+    (remote / "scratch" / "notes.txt").write_text("ignored\n")
+    (remote / "a new file.py").write_text("x = 1\n")
+
+    assert git.uncommitted(remote) == ("a new file.py",)
+
+
 def test_a_position_is_the_branch_or_the_commit_and_the_checkout_goes_back_to_it(
     remote,
 ):

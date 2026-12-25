@@ -5,6 +5,7 @@ No header and no alignment, so the bytes are the same piped or not.
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.evals import Case, Outcome, Suite
@@ -104,6 +105,11 @@ def unlisted_pulls(slug: str) -> str:
         "the open pull requests could not be listed, so look for those of "
         f"'{slug}' yourself"
     )
+
+
+def missing_folder(root: Path) -> str:
+    """Say that the folder a command was to read does not exist."""
+    return f"the folder {root} does not exist"
 
 
 def error(message: str) -> str:
