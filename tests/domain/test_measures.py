@@ -95,8 +95,11 @@ def event(kind: str, when: int, **more) -> Event:
     return Event(kind, when, **more)
 
 
-def made(when: int, sha: str = "", merge: bool = False) -> Event:
-    return Event("committed", when, sha=sha or f"s{when}", merge=merge)
+def made(
+    when: int, sha: str = "", merge: bool = False, parents: tuple[str, ...] = ()
+) -> Event:
+    sha = sha or f"s{when}"
+    return Event("committed", when, sha=sha, merge=merge, parents=parents)
 
 
 def pull(
@@ -194,6 +197,45 @@ def test_first_pass_ci_judges_the_commit_that_was_ready_by_each_checks_first_run
 
     assert first_ready_commit(built) == "first"
     assert asked(built, checks=checks)["first-pass-ci"].value == 0
+
+
+def head(*commits: Event) -> str:
+    return first_ready_commit(pull(1, "task/a/01-x", events=(*commits, READY)))
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_of_a_parent_and_child_made_in_one_second_the_child_is_judged(order):
+    commits = (made(200, "one"), made(200, "two", parents=("one",)))
+
+    assert head(*commits[::order]) == "two"
+
+
+def test_tied_commits_are_joined_through_a_commit_made_earlier():
+    commits = (
+        made(200, "last", parents=("between",)),
+        made(100, "between", parents=("first",)),
+        made(200, "first"),
+    )
+
+    assert head(*commits) == "last"
+
+
+def test_of_tied_commits_on_no_one_line_the_last_listed_is_judged():
+    assert head(made(200, "one"), made(200, "two")) == "two"
+
+
+def test_the_commit_made_latest_is_judged_wherever_it_is_listed():
+    assert head(made(300, "late"), made(200, "early")) == "late"
+
+
+def test_a_child_made_after_the_ready_time_is_not_judged():
+    commits = (
+        made(200, "one"),
+        made(200, "two", parents=("one",)),
+        made(500, "after", parents=("two",)),
+    )
+
+    assert head(*commits) == "two"
 
 
 @pytest.mark.parametrize(

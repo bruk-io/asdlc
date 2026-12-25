@@ -13,6 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
+from asdlc.domain.build import ROOM as COMMENT_ROOM
 from tests.conftest import (
     calls,
     commit_files,
@@ -475,6 +476,20 @@ def test_long_output_message_and_commit_still_fit_in_a_comment(started, gh):
         "m" * 10_000,
     ):
         assert words in comment
+
+
+def test_a_long_last_line_with_no_newline_leaves_the_comment_whole(started, gh):
+    checks_on_main(started, "seq 1 20000 | tr '\\n' ' '\n")
+    build(started, status="ok = True\n")
+
+    done = stop(started)
+
+    assert done.exit_code == 0, done.output
+    [comment] = comments(gh)
+    assert "19999 20000 \n```" in comment
+    assert "and the start of one" in comment
+    assert len(comment) <= COMMENT_ROOM
+    assert "the middle of this comment is cut" not in comment
 
 
 def test_a_message_that_is_too_long_is_bad_usage_and_nothing_is_done(started, gh):
