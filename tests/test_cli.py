@@ -352,6 +352,74 @@ def test_intent_new_writes_nothing_when_git_cannot_tell_who_commits(
     assert not (repository / "intent" / "slow-claims" / "intent.md").exists()
 
 
+def close_claims(repository):
+    """Put the closing of the `claims` intent on main."""
+    closing = {"intent/claims/closed.md": "---\nkind: closed\nauthor: a\n---\n"}
+    commit_files(repository, closing, "close claims")
+    return known_to_git(repository)
+
+
+def refs_and_changes(repository) -> tuple[str, str, str]:
+    """Give what a command could leave behind: branches, the checkout and files."""
+    return (
+        git(repository, "for-each-ref"),
+        git(repository, "branch", "--show-current"),
+        git(repository, "status", "--porcelain", "--untracked-files=all"),
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("branch", "new", "spec/claims"),
+        ("spec", "new", "claims"),
+        ("plan", "new", "claims"),
+        ("task", "new", "claims/01-endpoint", "--step", "1", "--size", "2"),
+        ("intent", "new", "claims"),
+        ("intent", "new", "claims-export", "--parent", "claims"),
+    ],
+)
+def test_nothing_new_is_started_under_a_closed_intent(repository, command):
+    close_claims(repository)
+    before = refs_and_changes(repository)
+
+    done = run(*command, "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert "the intent 'claims' is closed" in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_a_closed_slug_is_not_taken_up_again_on_a_branch_that_is_left(repository):
+    git(repository, "branch", "intent/claims")
+    close_claims(repository)
+    before = refs_and_changes(repository)
+
+    done = run("intent", "new", "claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert "the intent 'claims' is closed" in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_a_closing_that_is_not_on_main_refuses_nothing(repository):
+    git(repository, "switch", "-q", "-c", "close/claims")
+    close_claims(repository)
+    git(repository, "switch", "-q", "main")
+
+    done = run("branch", "new", "spec/claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout.strip()) == (0, "spec/claims")
+
+
+def test_a_closed_intent_can_still_have_an_archive_branch(repository):
+    close_claims(repository)
+
+    done = run("branch", "new", "archive/claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout.strip()) == (0, "archive/claims")
+
+
 EXPORT = {"intent/claims/tasks/03-export/task.md": task_text(2, "R2", 3, "the export")}
 
 
