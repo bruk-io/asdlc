@@ -17,6 +17,7 @@ kind: plan
 - tests/domain/test_lint.py
 - tests/domain/test_scaffold.py
 - tests/domain/test_measures.py
+- tests/io/test_files.py (new)
 - tests/presentation/test_text.py
 - tests/test_cli.py
 - examples/claims/.asdlc/policies.md (new)
