@@ -134,6 +134,13 @@ def task_prompt(task_id: str, task: str) -> str:
     )
 
 
+# A pull request's words are often of what was done, which a run could take as done.
+_NOT_YET = (
+    "Make the change described below in this folder, and add tests for it. "
+    "It is not made yet."
+)
+
+
 @dataclass(frozen=True)
 class Merged:
     """A merged pull request, as much as a case is made from."""
@@ -151,7 +158,7 @@ class Merged:
 def drafted(name: str, pull: Merged, checks: Sequence[str]) -> Case:
     """Make a case from a merged pull request, for a person to read over."""
     if pull.task is None:
-        prompt = f"{pull.title}\n\n{pull.body}".strip()
+        prompt = f"{_NOT_YET}\n\n{pull.title}\n\n{pull.body}".strip()
     else:
         prompt = task_prompt(pull.branch.removeprefix("task/"), pull.task)
     changed = tuple(path for _, path in pull.changed)
@@ -395,10 +402,6 @@ def suites(held: Sequence[Run]) -> tuple[Suite, ...]:
     )
 
 
-def plugin_version(manifest: str | None) -> str:
-    """Give the version a plugin's `plugin.json` names; empty when it names none."""
-    try:
-        version = json.loads(manifest or "")["version"]
-    except ValueError, KeyError, TypeError:
-        return ""
-    return str(version)
+def plugin_version(folder: str, commit: str) -> str:
+    """Give what a run records of its plugin: the commit, else the folder's name."""
+    return commit or folder
