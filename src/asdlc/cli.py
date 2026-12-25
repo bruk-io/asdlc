@@ -415,17 +415,21 @@ def read_start(root: Path, id: str) -> build.Found:
     )
 
 
-def _after_losing(root: Path, flag: str) -> tuple[Pull, ...]:
+def _after_losing(
+    root: Path, flag: str, branch: str
+) -> tuple[tuple[Pull, ...], str | None]:
     """Read what another start left, once a push has lost to it.
 
     The fetch is so the task reads as claimed here from now on, and the pull
-    requests are for the reason to name the one that won. Neither is read when
-    the remote gave no answer about the branch at all.
+    requests are for the reason to name the one that won. The remote is also
+    asked what it has the branch at, which tells a claim by another start from a
+    refusal of the remote's own. Nothing is read when the push got no answer
+    about the branch at all.
     """
     if flag not in ("=", "!"):
-        return ()
+        return (), None
     git.fetch(root)
-    return _pulls(root) or ()
+    return _pulls(root) or (), git.remote_branch(root, branch)
 
 
 def _carry_out(root: Path, start: build.Start) -> str:
@@ -454,7 +458,8 @@ def _carry_out(root: Path, start: build.Start) -> str:
     if flag != "*":
         if pushed.err.strip():
             click.echo(pushed.err.strip(), err=True)
-        raise _fail(build.lost_claim(task.id, flag, _after_losing(root, flag)), FAILED)
+        pulls, held = _after_losing(root, flag, task.branch)
+        raise _fail(build.lost_claim(task.id, flag, pulls, held), FAILED)
     opened = github.open_draft(
         root, task.branch, pull.title(task), pull.description(task)
     )
@@ -1468,7 +1473,7 @@ def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
     if not denied:
         return tuple(one.path for one in found if one.verdict is Verdict.MARK)
     for ruling in denied:
-        click.echo(text.ruling_line(ruling))
+        click.echo(text.ruling_line(ruling), err=True)
     raise _fail(
         f"the guard denies what '{branch}' changes, so it is not pushed", FAILED
     )

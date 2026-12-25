@@ -165,16 +165,27 @@ def claimed(porcelain: str, branch: str) -> bool:
     return answer(porcelain, branch) == "*"
 
 
-def lost_claim(id: str, flag: str, pulls: Sequence[Pull]) -> str:
+def lost_claim(id: str, flag: str, pulls: Sequence[Pull], held: str | None) -> str:
     """Say why a start whose push claimed nothing is not a start.
 
     `flag` is what the push answered for the branch. `pulls` are the open pull
     requests, read after the push: when another start made the branch first,
-    the reason gives that start's pull request.
+    the reason gives that start's pull request. `held` is what the remote,
+    asked after the push, has the branch at: a commit, `""` for no such branch,
+    or None when it could not be asked. A refused push only ever tried to make
+    the branch, so one the remote has now was made by another start.
     """
     branch = branch_of(id)
     if flag not in ("=", "!"):
         return f"the push did not make '{branch}' on the remote, so {id} is not started"
+    refused = f"the remote refused the push of '{branch}', so {id} is not started"
+    if flag == "!" and held == "":
+        return refused
+    if flag == "!" and held is None:
+        return (
+            f"{refused}. The remote could not be asked about the branch, so it "
+            "could not be checked whether another start claimed the task"
+        )
     how = "the remote had the branch already" if flag == "=" else "the remote refused"
     link = next((pull.link for pull in pulls if pull.branch == branch), "")
     theirs = f"Its pull request: {link}" if link else "It has no pull request yet"
