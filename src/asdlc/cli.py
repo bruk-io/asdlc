@@ -56,6 +56,7 @@ from asdlc.domain.tasks import (
     done,
     intents,
     merged_branches,
+    of_intent,
     stated,
     tasks,
 )
@@ -1124,6 +1125,40 @@ def intent_new(
     _start(options, Kind.INTENT, slug, None, branch, fields, title)
 
 
+@intent.command("close", context_settings=_SETTINGS)
+@click.argument("slug")
+@click.option("--author", help="Who asked for this. Defaults to git's user.name.")
+@universal
+def intent_close(options: Options, slug: str, author: str | None) -> None:
+    """Start the closing of an intent on its own branch. Prints the file it wrote.
+
+    The target is the intent's slug. Its intent must be on main and not closed.
+    The open pull requests on the intent's branches are named on stderr. Nothing
+    is committed or pushed: the intent is closed when a person merges the closing.
+    """
+    slug, task = _split(slug)
+    if task is not None:
+        raise click.UsageError("an intent is named by a slug alone")
+    root, ref = _repository(options)
+    branch = f"close/{slug}"
+    # Asked here because `_on_branch` does not ask for a branch that exists.
+    reason = waiting(branch, git.documents_on(root, ref))
+    if reason is not None:
+        raise _fail(f"cannot close intent '{slug}': {reason}", FAILED)
+    author = author or git.user_name(root)
+    if not author:
+        raise click.UsageError("no --author given, and git has no user.name")
+    _on_branch(root, ref, branch)
+    title = _title_of(root, slug)
+    _start(options, Kind.CLOSED, slug, None, branch, {"author": author}, title)
+    pulls = _pulls(root)
+    if pulls is None:
+        click.echo(text.unlisted_pulls(slug), err=True)
+        return
+    for found in of_intent(slug, pulls):
+        click.echo(text.open_pull_line(found), err=True)
+
+
 @cli.group(context_settings=_SETTINGS)
 def spec() -> None:
     """An intent's requirements and design."""
@@ -1145,6 +1180,39 @@ def spec_new(options: Options, slug: str, title: str) -> None:
     _on_branch(root, ref, f"spec/{slug}")
     title = title or _title_of(root, slug)
     _start(options, Kind.SPEC, slug, None, f"spec/{slug}", {}, title)
+
+
+@spec.command("set", context_settings=_SETTINGS)
+@click.argument("slug")
+@click.option(
+    "--policy",
+    "names",
+    multiple=True,
+    help="A policy the spec applied. Repeats. With none, the list is empty.",
+)
+@universal
+def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
+    """Write the policies a spec applied into it. Prints the file's path.
+
+    The target is the intent's slug. Its spec must not be on main yet.
+    """
+    slug, task = _split(slug)
+    if task is not None:
+        raise click.UsageError("a spec belongs to an intent: give its slug alone")
+    root, ref = _repository(options)
+    relative = scaffold.path(Kind.SPEC, slug)
+    decided = policies.spec_set(
+        slug,
+        files.read_exact(root / relative),
+        relative in git.documents_on(root, ref),
+        files.read_text(root / policies.PATH),
+        names,
+    )
+    if isinstance(decided, policies.Refusal):
+        raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
+    files.write_exact(root / relative, decided)
+    _note(options, f"wrote {relative}")
+    click.echo(json.dumps(relative) if options.json else relative)
 
 
 @cli.group(context_settings=_SETTINGS)
