@@ -66,3 +66,19 @@ def test_an_entry_that_cannot_be_read_is_handed_back_with_why(tmp_path, make, re
         (("intent/claims/intent.md", "caf\u00e9\n"),),
         (("intent/claims/spec.md", reason),),
     )
+
+
+@pytest.mark.parametrize(
+    ("content", "read"),
+    [
+        (b"a\r\nb\n", ("a\nb\n", False)),
+        (None, (None, False)),
+        (b"a\xff\n", (None, True)),
+    ],
+    ids=["UTF-8", "no file", "not UTF-8"],
+)
+def test_read_utf8_tells_a_file_that_is_not_utf8_from_no_file(tmp_path, content, read):
+    path = tmp_path / "policies.md"
+    if content is not None:
+        path.write_bytes(content)
+    assert files.read_utf8(path) == read

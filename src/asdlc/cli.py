@@ -167,6 +167,21 @@ def _refuse_root(options: Options) -> None:
             raise click.UsageError(text.below_top(top))
 
 
+def _refuse_nested_root(options: Options) -> None:
+    """Refuse a `--root` below the top before a new command changes anything."""
+    root = options.root
+    top = git.top(root)
+    facts = roots.Root(
+        folder=files.is_folder(root),
+        given=options.root_given,
+        in_git_folder=git.inside_git_folder(root),
+        below=files.inside(root, top) if top else None,
+    )
+    if roots.refuses_new(facts):
+        assert top is not None  # `below` is read from it
+        raise click.UsageError(text.root_below_top(top))
+
+
 def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
     texts, unreadable = files.document_texts(options.root)
     documents, found = library(texts, unreadable=unreadable)
@@ -180,11 +195,13 @@ def _checked(root: Path) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
     Only lint does this. The other readers of the library warn about no policy.
     """
     texts, unreadable = files.document_texts(root)
+    listed, undecodable = files.read_utf8(root / policies.PATH)
     return library_under_policies(
         texts,
-        files.read_text(root / policies.PATH),
+        listed,
         files.skill_names(root),
         unreadable,
+        list_undecodable=undecodable,
     )
 
 
@@ -663,7 +680,7 @@ def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
             tuple(Event(*row) for row in events[number]),
             files.get(commit) if merged is not None else (),
         )
-        for number, branch, author, opened, merged, commit, draft in rows
+        for number, branch, author, opened, merged, commit, draft, _, _ in rows
     ]
 
 
@@ -712,7 +729,13 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         for run in _recorded(root)
     ]
     return measures(
-        history, pulls, check_runs, planned, evaluated, end=int(time.time())
+        history,
+        pulls,
+        check_runs,
+        planned,
+        evaluated,
+        end=int(time.time()),
+        shallow=git.is_shallow(root),
     )
 
 
@@ -986,6 +1009,7 @@ def _checkout_commit(plugin: Path) -> str:
 )
 @click.option("--keep", is_flag=True, help="Leave each run's copy and its output.")
 @universal
+@copies.interruptible()
 def eval_start(
     options: Options,
     name: str | None,
@@ -1240,6 +1264,7 @@ def intent_new(
     The target is the new intent's slug: lowercase words joined by hyphens.
     The branch's first commit is an empty one, so git holds when the intent began.
     """
+    _refuse_nested_root(options)
     slug, task = _split(slug)
     if task is not None:
         raise click.UsageError("an intent is named by a slug alone")
@@ -1312,6 +1337,7 @@ def spec_new(options: Options, slug: str, title: str) -> None:
 
     The target is the intent's slug. Its intent must be on main.
     """
+    _refuse_nested_root(options)
     slug, task = _split(slug)
     if task is not None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
@@ -1340,12 +1366,14 @@ def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
     root, ref = _repository(options)
     relative = scaffold.path(Kind.SPEC, slug)
+    listed, undecodable = files.read_utf8(root / policies.PATH)
     decided = policies.spec_set(
         slug,
         files.read_exact(root / relative),
         relative in git.documents_on(root, ref),
-        files.read_text(root / policies.PATH),
+        listed,
         names,
+        list_undecodable=undecodable,
     )
     if isinstance(decided, policies.Refusal):
         raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
@@ -1369,6 +1397,7 @@ def plan_new(options: Options, target: str, title: str) -> None:
     The target is an intent's slug, for the intent's plan on its own branch; or
     <slug>/<task>, for a task's own plan on that task's branch.
     """
+    _refuse_nested_root(options)
     slug, task = _split(target)
     branch = f"plan/{slug}" if task is None else f"task/{slug}/{task}"
     root, ref = _repository(options)
@@ -1761,6 +1790,7 @@ def task_new(
 
     The target is <slug>/<task>. What the task delivers is copied from the step.
     """
+    _refuse_nested_root(options)
     slug, name = _split(id)
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
@@ -1859,8 +1889,8 @@ def policy() -> None:
 @universal
 def policy_list(options: Options) -> None:
     """List the policies in use: name, owner."""
-    listed = files.read_text(options.root / policies.PATH)
-    declared, found = policies.policies(listed)
+    listed, undecodable = files.read_utf8(options.root / policies.PATH)
+    declared, found = policies.policies(listed, undecodable)
     if found:
         for finding in found:
             click.echo(text.error(f"{finding.path}: {finding.message}"), err=True)
@@ -2079,13 +2109,36 @@ def hook_new(options: Options, name: str, force: bool) -> None:
     click.echo(json.dumps(str(path)) if options.json else str(path))
 
 
+def _flush_or_discard() -> None:
+    """Flush stdout and stderr, and point one that cannot be written at `/dev/null`.
+
+    Python flushes them again as it exits, and a failure there makes the status 120.
+    A stream that was closed when Python started is `None`, and is left alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except OSError:
+            with open(os.devnull, "w") as nowhere:
+                os.dup2(nowhere.fileno(), stream.fileno())
+
+
 def main() -> None:
     """Run the command and turn how it ended into an exit status."""
     try:
-        status = cli.main(standalone_mode=False)
-    except click.exceptions.Abort:
-        sys.exit(INTERRUPTED)
-    except click.ClickException as failure:
-        failure.show()
-        sys.exit(failure.exit_code)
-    sys.exit(status if isinstance(status, int) else 0)
+        try:
+            status = cli.main(standalone_mode=False)
+        except click.exceptions.Abort:
+            sys.exit(INTERRUPTED)
+        except click.ClickException as failure:
+            failure.show()
+            sys.exit(failure.exit_code)
+        sys.exit(status if isinstance(status, int) else 0)
+    finally:
+        # After a signal the status is 130 however the command ended: with stderr
+        # gone, click raises `OSError` or `SystemExit` in place of `Abort`.
+        if copies.took_a_signal():
+            _flush_or_discard()
+            sys.exit(INTERRUPTED)

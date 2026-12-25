@@ -21,6 +21,17 @@ def test_what_git_knows_about_a_branch(repository):
     assert git.changed_since(repository, "main") == ("app.py", "intent/claims/spec.md")
 
 
+def test_a_clone_cut_to_one_commit_is_shallow_and_a_full_one_is_not(
+    repository, tmp_path_factory
+):
+    clone = tmp_path_factory.mktemp("shallow") / "clone"
+    url = repository.as_uri()
+    run_git(repository, "clone", "-q", "--depth", "1", url, str(clone))
+
+    assert not git.is_shallow(repository)
+    assert git.is_shallow(clone)
+
+
 def test_a_folder_outside_any_repository(tmp_path):
     assert git.repository(tmp_path) is None
     assert git.base(tmp_path) is None
@@ -122,6 +133,22 @@ def test_each_merge_on_the_line_comes_with_its_subject_and_files(repository):
         (removal, ("app.py",)),
         (subject, ("app.py", "intent/small/plan.md")),
     )
+
+
+def test_the_commits_a_ref_holds_include_merges_and_what_they_brought(repository):
+    for branch in ("merged", "left"):
+        run_git(repository, "switch", "-q", "-c", branch, "main")
+        commit_files(repository, {f"{branch}.py": "x = 1\n"}, branch)
+    run_git(repository, "switch", "-q", "main")
+    run_git(repository, "merge", "-q", "--no-ff", "-m", "merge it", "merged")
+
+    held = git.commit_ids(repository, "main")
+
+    def tip(ref):
+        return run_git(repository, "rev-parse", ref).strip()
+
+    assert {tip("main"), tip("merged")} <= held
+    assert tip("left") not in held
 
 
 def test_switching_to_a_branch_that_exists(repository):
@@ -706,6 +733,33 @@ def test_a_merge_says_where_its_branch_left_main_and_what_it_brought(repository)
 
     assert git.left_at(repository, merge) == left
     assert git.changes_between(repository, f"{merge}^1", merge) == (("A", "a.py"),)
+
+
+def test_changes_give_each_name_exactly(repository):
+    names = ("app/[id]/page.tsx", 'say "hi".txt', "back\\slash.txt", "a\ttab.txt")
+    before = git.commit_at(repository, "HEAD")
+    commit_files(repository, dict.fromkeys(names, "x"), "odd names")
+
+    changes = git.changes_between(repository, before, "HEAD")
+
+    assert sorted(changes) == sorted(("A", name) for name in names)
+
+
+def test_changes_leave_out_a_path_that_is_not_utf_8(repository):
+    before = git.commit_at(repository, "HEAD")
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    # macOS makes no such file on disk, so the commit is built in the index. The
+    # surrogate reaches git as the byte 0xff.
+    for name in ("bad\udcff.txt", "plain.txt"):
+        entry = f"100644,{blob},{name}"
+        run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    run_git(repository, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    assert git.changes_between(repository, before, "HEAD") == (("A", "plain.txt"),)
+
+
+def test_changes_from_a_commit_that_is_not_there_are_none(repository):
+    assert git.changes_between(repository, "no-such-commit", "HEAD") == ()
 
 
 def commit_on(repository, branch, name):

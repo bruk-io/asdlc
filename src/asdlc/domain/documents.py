@@ -11,7 +11,7 @@ place to be written here: an unknown key or property is a finding.
 """
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -145,6 +145,8 @@ _INDENTED_RUN = re.compile(r"[ \t]*(`{3,}|~{3,})")
 # The list markers a constraint may have besides '- ', and the '*' line that is not one.
 _OTHER_MARKER = re.compile(r"(?:[*+]|[0-9]+[.)]) ")
 _STAR_BREAK = re.compile(r"\*(?:\s*\*){2,}\s*")
+# A title or a value that is still a template's: the whole of it is in brackets.
+_PLACEHOLDER = re.compile(r"\s*<[^<>]*>\s*")
 
 
 def label(item: Item) -> str:
@@ -391,6 +393,28 @@ def title(body: str) -> str:
     return ""
 
 
+def placeholders(
+    heading: str,
+    cited: Iterable[Item],
+    meta: Mapping[str, str | tuple[str, ...]],
+) -> tuple[str, ...]:
+    """Say which titles and values are still a template's placeholder, and where."""
+    written = [("the title", heading)]
+    for item in cited:
+        written.append((f"the title of {label(item)}", item.title))
+        written += [
+            (f"'- {key}:' of {label(item)}", value) for key, value in item.props.items()
+        ]
+    for key, value in meta.items():
+        entries = (value,) if isinstance(value, str) else value
+        written += [(f"'{key}' in the frontmatter", entry) for entry in entries]
+    return tuple(
+        f"{where} is still the template's placeholder '{value}': replace it"
+        for where, value in written
+        if _PLACEHOLDER.fullmatch(value)
+    )
+
+
 def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
     """Read one document from its path and text, with everything wrong inside it.
 
@@ -479,9 +503,10 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
             f"a plan names the files it changes, so a review can compare the "
             f"change with it: add '## {FILES}' with one '- path' line for each",
         )
-    document = Document(
-        path, kind, slug, task, title(body), frozendict(meta), found, parts
-    )
+    heading = title(body)
+    for message in placeholders(heading, found, meta):
+        wrong("placeholder", message)
+    document = Document(path, kind, slug, task, heading, frozendict(meta), found, parts)
     return document, tuple(findings)
 
 

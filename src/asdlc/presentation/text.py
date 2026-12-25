@@ -12,12 +12,14 @@ from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.policies import Policy
-from asdlc.domain.requirements import Requirement, Standing
+from asdlc.domain.requirements import Progress, Requirement, Standing
 from asdlc.domain.tasks import Intent, Pull, Task
 
 
 def state(requirement: Requirement) -> str:
     """Say where a requirement stands in one word or two."""
+    if requirement.progress is Progress.NOT_ACCEPTED:
+        return requirement.progress
     if requirement.standing is Standing.IN_FORCE:
         return requirement.progress
     return requirement.standing
@@ -123,6 +125,14 @@ def below_top(top: Path) -> str:
     return (
         f"this folder is below the repository's top, {top}: run the command there, "
         "or give --root"
+    )
+
+
+def root_below_top(top: Path) -> str:
+    """Say that a new command was given a `--root` below the repository's top."""
+    return (
+        f"--root is below the repository's top, {top}: "
+        "the new commands write only there"
     )
 
 
