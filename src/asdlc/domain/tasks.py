@@ -208,20 +208,29 @@ def done(known: Iterable[Task]) -> frozenset[str]:
     return frozenset(task.id for task in known if task.state is State.DONE)
 
 
-def _stage(kinds: set[Kind], mine: Sequence[Task]) -> Stage:
+def _stage(kinds: set[Kind], mine: Sequence[Task], changed: bool) -> Stage:
     if Kind.CLOSED in kinds:
         return Stage.CLOSED
     if mine and all(task.state is State.DONE for task in mine):
         return Stage.BUILT
     if mine:
         return Stage.TASKS
+    if changed:
+        return Stage.BUILT
     if Kind.PLAN in kinds:
         return Stage.PLAN
     return Stage.SPEC if Kind.SPEC in kinds else Stage.INTENT
 
 
-def intents(documents: Sequence[Document], known: Sequence[Task]) -> tuple[Intent, ...]:
-    """List every intent with how far it has got and the tasks under it."""
+def intents(
+    documents: Sequence[Document],
+    known: Sequence[Task],
+    changed: frozenset[str] = frozenset(),
+) -> tuple[Intent, ...]:
+    """List every intent with how far it has got and the tasks under it.
+
+    `changed` are the slugs of the intents whose change is merged.
+    """
     found = []
     for document in of_kind(documents, Kind.INTENT):
         kinds = {
@@ -236,7 +245,7 @@ def intents(documents: Sequence[Document], known: Sequence[Task]) -> tuple[Inten
                 title=document.title,
                 author=author if isinstance(author, str) else "",
                 parent=parent if isinstance(parent, str) else "",
-                stage=_stage(kinds, mine),
+                stage=_stage(kinds, mine, document.slug in changed),
                 tasks=mine,
             )
         )
