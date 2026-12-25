@@ -42,7 +42,8 @@ class Event:
     """One thing on a pull request's timeline.
 
     `kind` is GitHub's name for it, such as `committed`, `reviewed` or
-    `ready_for_review`. A commit has its id, and `merge` says it has two parents.
+    `ready_for_review`. A commit has its id, `merge` says it has two parents,
+    and `parents` holds their ids.
     """
 
     kind: str
@@ -50,6 +51,7 @@ class Event:
     who: str = ""
     sha: str = ""
     merge: bool = False
+    parents: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -559,18 +559,45 @@ def stand_ins(text: str, checkout: str, main: str, home: str) -> str:
     return text
 
 
+def _from(lines: Sequence[str], room: int) -> int:
+    """Give where the whole lines that fit a room begin, counting from the end."""
+    at = len(lines)
+    while at and len(lines[at - 1]) <= room:
+        room -= len(lines[at - 1])
+        at -= 1
+    return at
+
+
 def _cut(output: str, room: int) -> str:
-    """Cut an output from the top, on a line, to fit a room."""
+    """Cut an output from the top to fit a room, on a line where one will fit.
+
+    Blank lines after the last line with text give way to that line. When the line
+    still does not fit, its end is kept.
+    """
     if len(output) <= room:
         return output
     lines = output.splitlines(keepends=True)
     # The note's own length is taken from the room, at its longest.
     left = room - len(f"[{len(lines)} lines cut]\n")
-    kept = len(lines)
-    while kept and len(lines[kept - 1]) <= left:
-        left -= len(lines[kept - 1])
-        kept -= 1
-    return f"[{kept} lines cut]\n" + "".join(lines[kept:])
+    first = _from(lines, left)
+    tail = "".join(lines[first:])
+    if tail.strip() or not output.strip():
+        return f"[{first} lines cut]\n{tail}"
+    last = max(at for at, line in enumerate(lines) if line.strip())
+    upto = lines[: last + 1]
+    first = _from(upto, left)
+    if first <= last:
+        cut = len(lines) - len(upto[first:])
+        return f"[{cut} lines cut]\n" + "".join(upto[first:])
+    text = lines[last].splitlines()[0]
+    ending = lines[last][len(text) :]
+    note = f"[{len(lines)} lines cut, and the start of one]\n"
+    size = room - len(note) - len(ending)
+    # text[-0:] is the whole line, so no room for a character is tested for.
+    if size <= 0:
+        return f"[{len(lines)} lines cut]\n"
+    note = f"[{len(lines) - 1} lines cut, and the start of one]\n"
+    return note + text[-size:] + ending
 
 
 def fitted(outputs: Sequence[str], room: int) -> tuple[str, ...]:
