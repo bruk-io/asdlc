@@ -219,6 +219,14 @@ def test_a_task_that_is_not_among_those_on_main_names_the_merge_it_waits_for():
     assert reason == "it is not on main yet. It waits for the merge of 'tasks/claims'"
 
 
+@pytest.mark.parametrize("resume", [False, True], ids=["start", "resume"])
+def test_a_task_of_a_closed_intent_is_neither_started_nor_resumed(resume):
+    closed = replace(ENDPOINT, state=State.CLOSED, pull_request=LINK)
+    assert refusal(closed.id, (closed,), resume=resume) == (
+        "its intent 'claims' is closed"
+    )
+
+
 def test_a_checkout_on_the_branch_of_another_task_that_is_claimed_is_refused():
     building = replace(ENDPOINT, state=State.CLAIMED, pull_request=LINK)
     reason = refusal(PANEL.id, (building, PANEL), on=BRANCH)
