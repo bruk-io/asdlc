@@ -18,13 +18,14 @@ import type {
 
 export const WIDE_COLUMNS = 100
 
-const STAGES: readonly Stage[] = ['intent', 'spec', 'plan', 'tasks', 'built']
+const STAGES: readonly Stage[] = ['intent', 'spec', 'plan', 'tasks', 'built', 'closed']
 const STATES: readonly TaskState[] = [
   'waiting',
   'ready',
   'claimed',
   'in review',
   'done',
+  'closed',
 ]
 
 const emptySlot = <T>(): Slot<T> => ({ rows: [], at: null, error: null })
@@ -276,6 +277,7 @@ const missing = (data: ProgressData, stage: Stage): string =>
     plan: 'needs tasks',
     tasks: `tasks not on ${mainOf(data)}`,
     built: '',
+    closed: '',
   })[stage]
 
 export function requirementsOf(data: ProgressData, slug: string): Requirement[] {
@@ -300,21 +302,34 @@ const unfinished = (data: ProgressData, task: Task): string[] =>
     id => data.tasks.rows.find(other => other.id === id)?.state !== 'done',
   )
 
+/** Whether nothing more will happen to it: built, or closed. */
+export const isOver = (intent: Intent): boolean =>
+  intent.stage === 'built' || intent.stage === 'closed'
+
+/** Whether nothing more will happen to the task: merged, or its intent closed. */
+export const isSettled = (task: { state: TaskState }): boolean =>
+  task.state === 'done' || task.state === 'closed'
+
 /**
  * The intents, staged by the task rows where those say more. `intent list`
- * knows only the tasks in the checkout, and the rows are those on main: an open
- * task there means `tasks`, and any task there means `tasks` at least.
+ * reads the checkout, and the rows are those on main: a closed task there means
+ * `closed`, an open one `tasks`, and any task there `tasks` at least.
  */
 export const intentsOf = (data: ProgressData): Intent[] => [
   ...data.intents.rows.map((intent): Intent => {
-    const tasks = tasksOf(data, intent.slug)
-    const isHeld =
-      tasks.some(task => task.state !== 'done') ||
-      (tasks.length > 0 && intent.stage !== 'built')
-    return isHeld ? { ...intent, stage: 'tasks' } : intent
+    const stage = stageOf(intent.stage, tasksOf(data, intent.slug))
+    return stage === intent.stage ? intent : { ...intent, stage }
   }),
   ...elsewhere(data),
 ]
+
+function stageOf(listed: Stage, tasks: readonly Task[]): Stage {
+  if (tasks.some(task => task.state === 'closed')) return 'closed'
+  if (tasks.some(task => task.state !== 'done')) return 'tasks'
+  // A checkout on the branch that closes it is ahead of main only for open tasks.
+  if (tasks.length === 0 || listed === 'closed') return listed
+  return listed === 'built' ? 'built' : 'tasks'
+}
 
 /**
  * The intents that task rows name and `intent list` does not: they are on main
@@ -330,7 +345,7 @@ const elsewhere = (data: ProgressData): Intent[] =>
           slug,
           title: 'not in this checkout',
           parent: null,
-          stage: 'tasks',
+          stage: stageOf('tasks', tasksOf(data, slug)),
           isElsewhere: true,
         }))
 
@@ -343,6 +358,7 @@ const doneOnlyOnMain = (data: ProgressData): string[] =>
       const stage = data.intents.rows.find(one => one.slug === intent.slug)?.stage
       return (
         stage !== 'built' &&
+        stage !== 'closed' &&
         tasks.length > 0 &&
         tasks.every(task => task.state === 'done')
       )
@@ -393,6 +409,7 @@ const taskCard = (data: ProgressData, task: Task): Card => {
   const notes: Record<TaskState, (string | null)[]> = {
     ready: [`size ${task.size}`, `step ${task.step}`],
     waiting: ['waiting', after ? `after ${after}` : null],
+    closed: ['closed'],
     claimed: [
       'claimed',
       pr ?? (data.isGitHubUnread ? 'PR unknown' : 'no PR'),
@@ -421,7 +438,12 @@ const intentCard = (data: ProgressData, intent: Intent): Card => {
   return {
     key: `intent:${intent.slug}`,
     name: intent.slug,
-    note: intent.stage === 'built' ? '' : `${missing(data, intent.stage)}${count}`,
+    note:
+      intent.stage === 'closed'
+        ? 'closed'
+        : intent.stage === 'built'
+          ? ''
+          : `${missing(data, intent.stage)}${count}`,
     // A backlog card stays short: the title is on the card it opens.
     title: '',
     hotkey: null,
@@ -435,7 +457,7 @@ const intentCard = (data: ProgressData, intent: Intent): Card => {
 export const needingDocument = (data: ProgressData): Intent[] =>
   intentsOf(data).filter(
     intent =>
-      intent.stage !== 'built' &&
+      !isOver(intent) &&
       (intent.stage !== 'tasks' ||
         (data.tasks.at !== null && tasksOf(data, intent.slug).length === 0)),
   )
@@ -444,9 +466,18 @@ export const needingDocument = (data: ProgressData): Intent[] =>
 function progressLines(data: ProgressData): string[] {
   if (data.tasks.at === null) return ['tasks not read']
   const done = data.tasks.rows.filter(task => task.state === 'done').length
-  const active = [...new Set(data.tasks.rows.map(task => slugOf(task.id)))]
+  const closed = data.tasks.rows.filter(task => task.state === 'closed').length
+  const closedSlugs = new Set(
+    intentsOf(data)
+      .filter(intent => intent.stage === 'closed')
+      .map(intent => intent.slug),
+  )
+  const active = [...new Set(data.tasks.rows.map(task => slugOf(task.id)))].filter(
+    slug => !closedSlugs.has(slug),
+  )
   return [
     ...(done ? [plural(done, 'done task')] : []),
+    ...(closed ? [plural(closed, 'closed task')] : []),
     ...active.flatMap(slug => {
       const all = tasksOf(data, slug)
       const finished = all.filter(task => task.state === 'done').length
@@ -498,6 +529,7 @@ export function layout(
   const ready = cards('ready')
   const needs = needingDocument(data).map(one => intentCard(data, one))
   const builtIntents = intentsOf(data).filter(one => one.stage === 'built')
+  const closedIntents = intentsOf(data).filter(one => one.stage === 'closed')
   const noTasks = data.tasks.at === null ? 'not read' : null
   const noIntents = data.intents.at === null ? 'not read' : null
 
@@ -546,12 +578,17 @@ export function layout(
       'DONE',
       builtIntents.length,
       null,
-      isUnfolded ? builtIntents.map(one => intentCard(data, one)) : [],
+      isUnfolded
+        ? [...builtIntents, ...closedIntents].map(one => intentCard(data, one))
+        : [],
       [
         ...progressLines(data),
         ...(noIntents ? ['intents not read'] : []),
         ...(builtIntents.length
           ? [plural(builtIntents.length, 'built intent')]
+          : []),
+        ...(closedIntents.length
+          ? [plural(closedIntents.length, 'closed intent')]
           : []),
       ],
     ),
@@ -574,7 +611,7 @@ export function layout(
 /** Whether anything is folded away for `d` to unfold. */
 export const hasFolded = (data: ProgressData): boolean =>
   data.tasks.rows.some(task => task.state === 'waiting') ||
-  intentsOf(data).some(intent => intent.stage === 'built')
+  intentsOf(data).some(isOver)
 
 export function summary(data: ProgressData): string {
   if (isNothingFound(data)) {
@@ -693,20 +730,33 @@ export function bar(done: number, total: number, width = 8): string {
   return `[${'#'.repeat(filled)}${'-'.repeat(width - filled)}]`
 }
 
-const ROW_ORDER: readonly Stage[] = ['tasks', 'plan', 'spec', 'intent', 'built']
+const ROW_ORDER: readonly Stage[] = [
+  'tasks',
+  'plan',
+  'spec',
+  'intent',
+  'built',
+  'closed',
+]
 
-/** Intents nearest to built first, with all but one built intent folded away. */
+/**
+ * Intents nearest to built first, then the closed, with all but one of the built
+ * and closed folded away.
+ */
 export function intentRows(
   data: ProgressData,
   isUnfolded: boolean,
-): { rows: IntentRow[]; folded: number } {
+): { rows: IntentRow[]; folded: number; foldedAs: string } {
   const sorted = intentsOf(data).sort(
     (a, b) => ROW_ORDER.indexOf(a.stage) - ROW_ORDER.indexOf(b.stage),
   )
-  const open = sorted.filter(intent => intent.stage !== 'built').length
+  const open = sorted.filter(intent => !isOver(intent)).length
   const shown = isUnfolded ? sorted : sorted.slice(0, open + 1)
   return {
     folded: sorted.length - shown.length,
+    foldedAs: [
+      ...new Set(sorted.slice(shown.length).map(intent => intent.stage)),
+    ].join(' or '),
     rows: shown.map((intent, index) => {
       const tasks = tasksOf(data, intent.slug)
       const done = tasks.filter(task => task.state === 'done').length
@@ -760,6 +810,7 @@ const NEXT_STEP: Record<Exclude<Stage, 'tasks'>, string> = {
   spec: 'write the plan',
   plan: 'write the tasks',
   built: 'nothing, it is built',
+  closed: 'nothing, it is closed',
 }
 
 /** The same rows, with those that are over moved to the end. */
@@ -804,7 +855,7 @@ export function detail(data: ProgressData, key: string): Detail | null {
     tasks:
       data.tasks.at === null
         ? null
-        : lastIf(tasks, task => task.state === 'done').map(one => ({
+        : lastIf(tasks, isSettled).map(one => ({
             name: one.id.slice(one.id.indexOf('/') + 1),
             state: one.state,
           })),
