@@ -162,6 +162,22 @@ def tasks(
     return tuple(found)
 
 
+def of_intent(slug: str, pulls: Iterable[Pull]) -> tuple[Pull, ...]:
+    """Pick the pull requests on the branches that build the intent `slug`."""
+    found = []
+    for pull in pulls:
+        match pull.branch.split("/"):
+            case ["intent" | "spec" | "plan" | "tasks" | "change", named]:
+                pass
+            case ["task", named, _]:
+                pass
+            case _:
+                continue
+        if named == slug:
+            found.append(pull)
+    return tuple(found)
+
+
 def stated(
     documents: Sequence[Document],
     branches: frozenset[str],

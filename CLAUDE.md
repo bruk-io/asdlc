@@ -31,9 +31,9 @@ A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. This is v
 
 ## The loop
 
-- An intent, its spec, its plan and its tasks are files under `intent/<slug>/`. Each is added on a branch named for it (`intent/<slug>`, `spec/<slug>`, `plan/<slug>`, `tasks/<slug>`) and accepted by a person merging that branch.
+- An intent, its spec, its plan and its tasks are files under `intent/<slug>/`. Each is added on a branch named for it (`intent/<slug>`, `spec/<slug>`, `plan/<slug>`, `tasks/<slug>`) and accepted by a person merging that branch. An intent is ended by a `closed.md` added on `close/<slug>`, accepted by a person's merge in the same way.
 - A task is built on `task/<slug>/<task>` once its `task.md` is on `main`. A small intent is built on `change/<slug>` with its plan as the first commit.
-- Documents hold what a person declared. State (in force, replaced, built; ready, claimed, in review, done) is worked out in `src/asdlc/domain` from the files and from git, and never written into a file.
+- Documents hold what a person declared. State (in force, replaced, retired, built; ready, claimed, in review, done, closed) is worked out in `src/asdlc/domain` from the files and from git, and never written into a file.
 
 ## Layout
 
