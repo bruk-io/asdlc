@@ -21,9 +21,9 @@ class Ran:
     err: str
 
 
-def _git(root: Path, *args: str) -> str | None:
+def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
     done = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True
+        ["git", "-C", str(root), *args], capture_output=True, text=True, env=env
     )
     return done.stdout if done.returncode == 0 else None
 
@@ -137,6 +137,35 @@ def repository(folder: Path) -> Path | None:
     """Give the root of the git repository a folder is in; None when it is in none."""
     top = _git(folder, "rev-parse", "--show-toplevel")
     return Path(top.strip()) if top else None
+
+
+def _from_the_folder(folder: Path) -> dict[str, str] | None:
+    """Give the environment in which git answers for the folder it is run in.
+
+    With `GIT_DIR` set and no work tree named, git takes the folder it runs in as
+    the repository's top. `GIT_DIR` is then left out, so git finds the repository
+    from the folder. None is the environment as it is.
+    """
+    if "GIT_WORK_TREE" in os.environ or setting(folder, "core.worktree"):
+        return None
+    return {name: value for name, value in os.environ.items() if name != "GIT_DIR"}
+
+
+def top(folder: Path) -> Path | None:
+    """Give the top of the work tree a folder is in, whatever `GIT_DIR` says.
+
+    None when it is in none, as a folder inside git's own folder is.
+    """
+    env = _from_the_folder(folder)
+    found = _git(folder, "rev-parse", "--show-toplevel", env=env)
+    return Path(found.strip()) if found else None
+
+
+def inside_git_folder(folder: Path) -> bool:
+    """Say whether a folder is inside git's own folder, whatever `GIT_DIR` says."""
+    env = _from_the_folder(folder)
+    answer = _git(folder, "rev-parse", "--is-inside-git-dir", env=env)
+    return (answer or "").strip() == "true"
 
 
 def base(root: Path) -> str | None:
