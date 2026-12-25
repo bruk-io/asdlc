@@ -2,8 +2,10 @@
 
 import json
 import os
+import shutil
 import sys
 import traceback
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -357,3 +359,43 @@ def test_a_crash_is_printed_with_its_traceback(replay, monkeypatch, capsys):
     assert done.stderr in printed
     for part in ("Traceback", "RuntimeError", "the replay broke"):
         assert part in printed
+
+
+@pytest.mark.parametrize(
+    ("damaged", "checked", "ran"),
+    [(1, 0, False), (2, 1, False), (3, 1, True)],
+    ids=["untouched", "run in", "restored"],
+)
+def test_a_copy_that_lacks_part_of_the_history_ends_the_command(
+    replay, monkeypatch, damaged, checked, ran
+):
+    made, start_eval, seen = replay
+    made("echo x > done.txt")
+    real, copied, depth = shutil.copytree, [], []
+
+    def copytree(source, target, *args, **kwargs):
+        # `copytree` calls itself by name for each folder: count the outer calls.
+        depth.append(target)
+        try:
+            done = real(source, target, *args, **kwargs)
+        finally:
+            depth.pop()
+        if not depth:
+            copied.append(target)
+            if len(copied) == damaged:
+                # A whole copy holds `.git`; a restored `.git` is the target.
+                top = Path(target)
+                held = top / ".git" if (top / ".git").is_dir() else top
+                (held / "refs" / "heads" / "main").unlink()
+        return done
+
+    monkeypatch.setattr(shutil, "copytree", copytree)
+
+    done = start_eval()
+
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "lacks part of its history" in done.stderr
+    checks = seen / "checks"
+    assert (checks.read_text().count("ran") if checks.exists() else 0) == checked
+    assert (seen / "args").exists() == ran
+    assert len(copied) == damaged
