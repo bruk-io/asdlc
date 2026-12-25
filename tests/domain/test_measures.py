@@ -229,6 +229,13 @@ def test_gate_waiting_is_given_for_each_kind_of_branch():
     assert of["gate-waiting"].indicator.stand_in
 
 
+def test_gate_waiting_counts_the_time_a_closing_waited():
+    of = asked(pull(1, "close/a", merged=300))
+
+    assert of["gate-waiting"].parts == (("close", 200),)
+    assert [c.what for c in of["gate-waiting"].basis] == ["#1 close/a"]
+
+
 def test_merged_per_week_and_a_new_authors_first_merge():
     week = 7 * 86400
     of = asked(
