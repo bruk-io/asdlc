@@ -23,7 +23,7 @@ class Unit(StrEnum):
 
 @dataclass(frozen=True)
 class Commit:
-    """A commit on main that is not a merge, and the files it changed."""
+    """A commit on main that is not a merge, and the files it added or changed."""
 
     id: str
     when: int
@@ -134,14 +134,18 @@ def _slug(path: str, name: str) -> str:
     return parts[1] if len(parts) == 3 and parts[::2] == ["intent", name] else ""
 
 
-def _touched(history: Sequence[Commit], name: str) -> dict[str, list[tuple[int, int]]]:
-    """Give, for each intent, where in history each commit of one document is."""
-    found: dict[str, list[tuple[int, int]]] = {}
-    for at, commit in enumerate(history):
+def _touched(history: Sequence[Commit], name: str) -> dict[str, list[int]]:
+    """Give, for each intent, when one document was committed, earliest first.
+
+    Commits are compared by their dates: between branches that were open at the
+    same time, the order git lists them in says nothing about which came first.
+    """
+    found: dict[str, list[int]] = {}
+    for commit in history:
         for path in commit.files:
             if slug := _slug(path, name):
-                found.setdefault(slug, []).append((at, commit.when))
-    return found
+                found.setdefault(slug, []).append(commit.when)
+    return {slug: sorted(times) for slug, times in found.items()}
 
 
 def _durations(
@@ -154,14 +158,14 @@ def _durations(
 
 
 def _time_to_intent(indicator: Indicator, history: Sequence[Commit]) -> Measure:
-    started = {
-        c.subject.removeprefix(_START): c.when
-        for c in history
-        if c.subject.startswith(_START)
-    }
+    started: dict[str, int] = {}
+    for c in history:
+        if c.subject.startswith(_START):
+            slug = c.subject.removeprefix(_START)
+            started[slug] = min(c.when, started.get(slug, c.when))
     written = _touched(history, "intent.md")
     basis = [
-        (slug, written[slug][0][1] - when)
+        (slug, written[slug][0] - when)
         for slug, when in started.items()
         if slug in written
     ]
@@ -171,9 +175,7 @@ def _time_to_intent(indicator: Indicator, history: Sequence[Commit]) -> Measure:
 def _between(indicator: Indicator, history, first: str, then: str) -> Measure:
     one, other = _touched(history, first), _touched(history, then)
     basis = [
-        (slug, commits[0][1] - one[slug][0][1])
-        for slug, commits in other.items()
-        if slug in one
+        (slug, times[0] - one[slug][0]) for slug, times in other.items() if slug in one
     ]
     return _durations(indicator, basis, f"no intent with both {first} and {then}")
 
@@ -184,7 +186,7 @@ def _changes_after(
     """Count the commits of one document made after another first appeared."""
     changed, later = _touched(history, name), _touched(history, after)
     basis = [
-        (slug, sum(at > later[slug][0][0] for at, _ in changed.get(slug, ())))
+        (slug, sum(when > later[slug][0] for when in changed.get(slug, ())))
         for slug in later
     ]
     if not basis:

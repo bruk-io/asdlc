@@ -62,3 +62,14 @@ def test_every_indicator_has_one_measure_and_one_without_a_number_says_why():
 
 def test_indicator_names_are_distinct():
     assert len({i.name for i in INDICATORS}) == len(INDICATORS)
+
+
+def test_commits_are_compared_by_date_not_by_the_order_they_are_listed_in():
+    """A spec change made on a branch open beside the plan's is listed before it."""
+    history = (
+        commit(100, "intent/claims/spec.md"),
+        commit(300, "intent/claims/spec.md"),
+        commit(200, "intent/claims/plan.md"),
+    )
+
+    assert found(history)["spec-rework"].value == 1

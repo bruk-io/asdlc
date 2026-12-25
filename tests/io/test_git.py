@@ -544,3 +544,13 @@ def test_history_gives_each_commit_with_its_time_and_files_oldest_first(reposito
     assert (first[2], first[3]) == ("intent", ("intent/claims/intent.md",))
     assert last[3] == ("a b.md",)
     assert 0 < first[1] <= last[1]
+
+
+def test_history_leaves_out_the_files_a_commit_removed(repository):
+    commit_files(repository, {"a.md": "x"}, "add it")
+    run_git(repository, "rm", "-q", "a.md")
+    run_git(repository, "commit", "-q", "-m", "remove it")
+
+    *_, last = git.history(repository, "main")
+
+    assert (last[2], last[3]) == ("remove it", ())
