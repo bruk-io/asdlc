@@ -1,6 +1,7 @@
 """`asdlc eval start`, on a real repository with a stand-in for `claude`."""
 
 import json
+import os
 import sys
 import traceback
 
@@ -8,6 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
+from asdlc.io import evals
 from tests.conftest import commit_files, git
 
 INIT = {
@@ -129,6 +131,28 @@ def test_a_case_whose_checks_pass_untouched_is_refused_and_nothing_is_run(replay
     done = start_eval("--runs", "3")
 
     assert (done.exit_code, done.stdout.count("refused")) == (1, 1)
+    assert not (seen / "args").exists()
+
+
+def test_a_file_in_git_that_cannot_be_copied_ends_the_command_before_any_run(
+    replay, monkeypatch
+):
+    made, start_eval, seen = replay
+    made("echo x > done.txt")
+    make_copy = evals.make_copy
+
+    def with_a_pipe(source, start, folder):
+        copied = make_copy(source, start, folder)
+        os.mkfifo(folder / ".git" / "pipe")
+        return copied
+
+    monkeypatch.setattr(evals, "make_copy", with_a_pipe)
+
+    done = start_eval()
+
+    assert done.exit_code != 0
+    assert "is a named pipe" in str(done.exception)
+    assert not (seen / "checks").exists()
     assert not (seen / "args").exists()
 
 
