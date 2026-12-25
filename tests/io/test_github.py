@@ -324,7 +324,7 @@ def test_a_comment_that_cannot_be_added_gives_what_the_program_said(gh, remote):
 PULLS = """[{"number": 7, "head": {"ref": "task/a/01-x"}, "user": {"login": "ann"},
  "created_at": "2026-01-01T00:00:00Z", "merged_at": "2026-01-01T01:00:00Z",
  "merge_commit_sha": "abc", "draft": false}]"""
-TIMELINE = """[{"event": "committed", "sha": "s1", "parents": [{}],
+TIMELINE = """[{"event": "committed", "sha": "s1", "parents": [{"sha": "s0"}],
  "committer": {"date": "2026-01-01T00:10:00Z"}},
  {"event": "ready_for_review", "created_at": "2026-01-01T00:20:00Z",
   "actor": {"login": "ann"}},
@@ -371,9 +371,9 @@ def test_a_timeline_gives_each_dated_event_with_who_and_the_commit(repository, a
 
     assert github.timelines(repository, [7]) == {
         7: (
-            ("committed", NEW_YEAR + 600, "", "s1", False),
-            ("ready_for_review", NEW_YEAR + 1200, "ann", "", False),
-            ("reviewed", NEW_YEAR + 1800, "bo", "", False),
+            ("committed", NEW_YEAR + 600, "", "s1", False, ("s0",)),
+            ("ready_for_review", NEW_YEAR + 1200, "ann", "", False, ()),
+            ("reviewed", NEW_YEAR + 1800, "bo", "", False, ()),
         )
     }
 
