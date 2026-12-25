@@ -6,7 +6,7 @@ author: asdlc-loop
 
 ## Problem
 
-The accepted requirement `unaccepted-work-on-main.R2` says that without a grant, an agent's `git push` that would move `main` is refused. A matching push pushes every branch whose name exists on both sides, `main` among them, and the merge gate does not see it. With `task/x` checked out, `acts` in `src/asdlc/domain/merge.py` returns nothing for each of these:
+The accepted requirement `unaccepted-work-on-main.R2` says that without a grant, an agent's `git push` that would move `main` is refused. A matching push pushes every branch whose name exists on both sides, `main` among them, and a configured refspec such as `refs/heads/*:refs/heads/*` pushes every local branch. The merge gate sees neither. With `task/x` checked out, `acts` in `src/asdlc/domain/merge.py` returns nothing for each of these:
 
 - `git push origin :`
 - `git push origin +:`
