@@ -12,6 +12,7 @@ compare with; 130 interrupted.
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ from asdlc.domain.guard import Verdict, guard, waiting
 from asdlc.domain.lint import library
 from asdlc.domain.measures import (
     INDICATORS,
+    Change,
     Commit,
     Event,
     Measure,
@@ -557,6 +559,16 @@ def _planned(
     }
 
 
+def _recorded(root: Path) -> tuple[evals.Run, ...]:
+    """Read the record of eval runs, and say when a line of it is not one."""
+    held, broken = evals.runs(files.read_text(root / evals.RECORD))
+    if broken:
+        click.echo(
+            text.warning(f"{evals.RECORD}: {broken} lines are not a run"), err=True
+        )
+    return held
+
+
 def _measures(options: Options) -> tuple[Measure, ...]:
     """Read what the measures are worked out from, and work them out."""
     root = git.repository(options.root)
@@ -573,7 +585,11 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         judged = filter(None, map(first_ready_commit, pulls))
         check_runs = github.check_runs(root, judged)
     planned = _planned(documents, _tasks(options, documents))
-    return measures(history, pulls, check_runs, planned)
+    evaluated = [
+        Change(run.case, float(run.verdict == "passed"), int(run.at))
+        for run in _recorded(root)
+    ]
+    return measures(history, pulls, check_runs, planned, evaluated)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -755,7 +771,7 @@ def _replay(
         cost = limit if how.cost is None else how.cost
 
         def failed(why: str) -> evals.Outcome:
-            return evals.Outcome(case.name, "failed", cost, why)
+            return evals.Outcome(case.name, "failed", cost, why, how.model)
 
         if stopped:
             return failed(stopped)
@@ -776,7 +792,7 @@ def _replay(
             return failed("a grading file would be written outside the copy")
         if why := _failing(ran, case, env):
             return failed(f"{why}; {how.error}" if how.error else why)
-        return evals.Outcome(case.name, "passed", cost)
+        return evals.Outcome(case.name, "passed", cost, "", how.model)
     finally:
         if keep:
             kept = (
@@ -848,9 +864,28 @@ def eval_start(
         raise _fail(f"{which} under {evals.FOLDER}", NO_TARGET)
     plugin = _plugin(root, plugin_dir)
     outcomes, spent = [], 0.0
+    began, asked = time.time(), len(found) * runs
+    version = evals.plugin_version(
+        files.read_text(Path(plugin) / ".claude-plugin" / "plugin.json")
+    )
 
     def told(outcome: evals.Outcome) -> None:
         outcomes.append(outcome)
+        # Written as each run ends, so money spent is on record if this is stopped.
+        line = evals.recorded(
+            evals.Run(
+                began,
+                asked,
+                int(time.time()),
+                outcome.case,
+                outcome.verdict,
+                outcome.cost,
+                outcome.why,
+                outcome.model or model,
+                version,
+            )
+        )
+        copies.append_line(root / evals.RECORD, line)
         _emit(
             output.listing(
                 [outcome],
@@ -872,10 +907,15 @@ def eval_start(
         outcome = _replay(root, case, limit, plugin, model, keep)
         spent += outcome.cost
         told(outcome)
-    share = evals.rate(outcomes, len(found) * runs)
+    if not copies.ignores(root, evals.RECORD):
+        click.echo(
+            text.warning(f"git does not ignore {evals.RECORD}: add it to .gitignore"),
+            err=True,
+        )
+    share = evals.rate(outcomes, asked)
     passed = sum(o.verdict == "passed" for o in outcomes)
     click.echo(
-        f"passed {passed} of {len(found) * runs} ({share:.0%}), spent ${spent:.2f}",
+        f"passed {passed} of {asked} ({share:.0%}), spent ${spent:.2f}",
         err=True,
     )
     if spent > ceiling:
@@ -884,6 +924,26 @@ def eval_start(
         )
     if share < threshold or broken:
         raise click.exceptions.Exit(FAILED)
+
+
+@eval_.command("show", context_settings=_SETTINGS)
+@universal
+def eval_show(options: Options) -> None:
+    """Show the pass rate over time, a line for each `eval start` recorded here.
+
+    Each is: when, rate, passed of asked, cost, models, plugin versions.
+    """
+    root, _ = _repository(options)
+    _emit(
+        output.listing(
+            evals.suites(_recorded(root)),
+            line=text.suite_line,
+            identifier=lambda suite: str(suite.at),
+            document=data.suite,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 @eval_.command("new", context_settings=_SETTINGS)

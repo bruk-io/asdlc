@@ -8,6 +8,7 @@ from asdlc.domain.evals import (
     Case,
     Merged,
     Outcome,
+    Run,
     command,
     drafted,
     ended,
@@ -17,8 +18,11 @@ from asdlc.domain.evals import (
     outside,
     rate,
     read,
+    recorded,
     run_limit,
+    runs,
     settings_problem,
+    suites,
     written,
 )
 
@@ -189,3 +193,32 @@ def test_the_installed_plugin_is_found_in_claude_codes_record():
 
     assert installed_plugin(json.dumps(record)) == "/x"
     assert installed_plugin("{}") is None
+
+
+def run_of(case: str, verdict: str, suite: int = 100, asked: int = 2) -> Run:
+    return Run(suite, asked, suite + 5, case, verdict, 0.5, "", "m", "1.0")
+
+
+def test_a_recorded_run_reads_back_and_a_line_that_is_not_one_is_counted():
+    held = run_of("a", "passed")
+
+    assert runs(f"{recorded(held)}\nnot json\n{{}}\n") == ((held,), 2)
+    assert runs(None) == ((), 0)
+
+
+def test_a_suite_is_judged_over_the_runs_it_was_asked_for():
+    held = [run_of("a", "passed", 200), run_of("a", "refused"), run_of("b", "passed")]
+
+    first, second = suites(held)
+
+    assert (first.at, first.passed, first.asked, first.rate) == (100, 1, 2, 0.5)
+    assert (second.at, second.rate, second.cost) == (200, 0.5, 0.5)
+
+
+@pytest.mark.parametrize(
+    "change", [{"cost": "0.5"}, {"asked": None}, {"at": "now"}, {"why": 1}]
+)
+def test_a_line_edited_to_hold_the_wrong_thing_is_not_a_run(change):
+    line = json.dumps(json.loads(recorded(run_of("a", "passed"))) | change)
+
+    assert runs(line) == ((), 1)

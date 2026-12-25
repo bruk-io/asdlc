@@ -8,11 +8,12 @@ case holds is written here.
 import json
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
 FOLDER = ".asdlc/evals"
+RECORD = ".asdlc/eval-results.jsonl"
 _LISTS = ("checks", "may_change", "grading", "allow")
 CEILING = 15.0
 RUN_LIMIT = 4.0
@@ -246,19 +247,21 @@ class Ended:
     started: bool  # it said how it was set up
     cost: float | None
     error: str
+    model: str = ""
 
 
 def ended(lines: Sequence[str]) -> Ended:
     """Read a run's output: whether it started, what it cost, and how it ended."""
     events = _events(lines)
-    started = any(e.get("subtype") == "init" for e in events)
+    inits = [e for e in events if e.get("subtype") == "init"]
+    started, model = bool(inits), str(inits[0].get("model", "")) if inits else ""
     for event in reversed(events):
         if event.get("type") == "result":
             cost = event.get("total_cost_usd")
             error = event.get("subtype", "error") if event.get("is_error") else ""
             known = cost if isinstance(cost, int | float) else None
-            return Ended(started, known, error)
-    return Ended(started, None, "it gave no result")
+            return Ended(started, known, error, model)
+    return Ended(started, None, "it gave no result", model)
 
 
 def outside(changed: Sequence[str], may_change: Sequence[str]) -> tuple[str, ...]:
@@ -294,9 +297,108 @@ class Outcome:
     verdict: str
     cost: float = 0.0
     why: str = ""
+    model: str = ""
 
 
 def rate(outcomes: Sequence[Outcome], asked: int) -> float:
     """Give the share of the runs asked for that passed: one not run did not."""
     passed = sum(outcome.verdict == "passed" for outcome in outcomes)
     return passed / asked if asked else 0.0
+
+
+@dataclass(frozen=True)
+class Run:
+    """One run of a case as the record holds it.
+
+    `suite` is when the `eval start` it was part of began, to a fraction of a
+    second so that two are told apart, and `asked` how many runs that was to
+    make. Both times are seconds.
+    """
+
+    suite: float
+    asked: int
+    at: int
+    case: str
+    verdict: str
+    cost: float
+    why: str
+    model: str
+    plugin: str  # the plugin's version
+
+
+def _typed(run: Run) -> bool:
+    """Say whether each field of a run holds what it should; a file can be edited."""
+    number = (int, float)
+    return (
+        all(isinstance(v, number) for v in (run.suite, run.at, run.cost))
+        and isinstance(run.asked, int)
+        and all(
+            isinstance(v, str)
+            for v in (run.case, run.verdict, run.why, run.model, run.plugin)
+        )
+    )
+
+
+def recorded(run: Run) -> str:
+    """Give a run's line in the record."""
+    return json.dumps(asdict(run))
+
+
+def runs(text: str | None) -> tuple[tuple[Run, ...], int]:
+    """Read the record; give its runs, and how many lines were not one."""
+    found, broken = [], 0
+    for line in (text or "").splitlines():
+        try:
+            held = json.loads(line)
+            run = Run(**held)
+        except ValueError, TypeError:
+            broken += 1
+            continue
+        if not _typed(run):
+            broken += 1
+            continue
+        found.append(run)
+    return tuple(found), broken
+
+
+@dataclass(frozen=True)
+class Suite:
+    """What one `eval start` came to."""
+
+    at: float
+    passed: int
+    asked: int
+    cost: float
+    models: tuple[str, ...]
+    plugins: tuple[str, ...]
+
+    @property
+    def rate(self) -> float:
+        return self.passed / self.asked if self.asked else 0.0
+
+
+def suites(held: Sequence[Run]) -> tuple[Suite, ...]:
+    """Give the record one `eval start` at a time, oldest first."""
+    grouped: dict[float, list[Run]] = {}
+    for run in held:
+        grouped.setdefault(run.suite, []).append(run)
+    return tuple(
+        Suite(
+            at,
+            sum(run.verdict == "passed" for run in found),
+            found[0].asked,
+            sum(run.cost for run in found),
+            tuple(sorted({run.model for run in found if run.model})),
+            tuple(sorted({run.plugin for run in found if run.plugin})),
+        )
+        for at, found in sorted(grouped.items())
+    )
+
+
+def plugin_version(manifest: str | None) -> str:
+    """Give the version a plugin's `plugin.json` names; empty when it names none."""
+    try:
+        version = json.loads(manifest or "")["version"]
+    except ValueError, KeyError, TypeError:
+        return ""
+    return str(version)

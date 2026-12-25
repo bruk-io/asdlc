@@ -8,7 +8,13 @@ from click.testing import CliRunner
 from asdlc.cli import cli
 from tests.conftest import commit_files, git
 
-INIT = {"type": "system", "subtype": "init", "mcp_servers": [], "tools": ["Bash"]}
+INIT = {
+    "type": "system",
+    "subtype": "init",
+    "mcp_servers": [],
+    "tools": ["Bash"],
+    "model": "m-1",
+}
 RESULT = {"type": "result", "total_cost_usd": 0.5, "is_error": False}
 
 
@@ -17,6 +23,8 @@ def replay(repository, tmp_path_factory):
     """Set up a case that wants `done.txt`, and a `claude` that does `action`."""
     # Outside the repository, so what the stand-in records is not in its checkout.
     seen = tmp_path_factory.mktemp("seen")
+    (seen / ".claude-plugin").mkdir()
+    (seen / ".claude-plugin" / "plugin.json").write_text('{"version": "9.9"}')
     commit_files(repository, {".gitignore": "build/\n"}, "ignore build")
     start = git(repository, "rev-parse", "HEAD").strip()
     program = seen / "claude"
@@ -214,3 +222,45 @@ def test_a_case_its_grading_files_pass_untouched_is_refused(replay, repository):
     done = start_eval()
 
     assert (verdict(done)[1], (seen / "args").exists()) == ("refused", False)
+
+
+def test_each_run_is_recorded_and_shown_and_measured(replay, repository):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    start_eval()
+
+    record = repository / ".asdlc" / "eval-results.jsonl"
+    [held] = [json.loads(line) for line in record.read_text().splitlines()]
+    given = ["--root", str(repository)]
+    shown = CliRunner().invoke(cli, ["eval", "show", *given])
+    measured = CliRunner().invoke(cli, ["measure", "show", "eval-pass-rate", *given])
+
+    assert (held["case"], held["verdict"], held["cost"]) == ("a", "passed", 0.5)
+    assert (held["model"], held["plugin"], held["why"]) == ("m-1", "9.9", "")
+    assert held["at"] >= int(held["suite"]) > 1_700_000_000
+    assert shown.stdout.split("\t")[1:4] == ["100%", "1/1", "$0.50"]
+    assert measured.stdout.startswith("a\t100%\t")
+
+
+@pytest.mark.parametrize(("ignored", "warned"), [(False, True), (True, False)])
+def test_a_record_git_would_not_ignore_is_warned_about(
+    replay, repository, ignored, warned
+):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    if ignored:
+        (repository / ".git" / "info" / "exclude").write_text(".asdlc/*.jsonl\n")
+
+    done = start_eval()
+
+    assert ("does not ignore" in done.stderr) == warned
+
+
+def test_why_a_run_failed_is_recorded(replay, repository):
+    made, start_eval, _ = replay
+    made("true")
+
+    start_eval()
+
+    record = repository / ".asdlc" / "eval-results.jsonl"
+    assert "exited 1" in json.loads(record.read_text())["why"]

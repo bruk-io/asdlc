@@ -560,6 +560,7 @@ def measures(
     pulls: Sequence[PullRequest] | None = None,
     checks: Mapping[str, Checks | None] | None = None,
     planned: Mapping[str, Sequence[str]] | None = None,
+    evaluated: Sequence[Change] = (),
 ) -> tuple[Measure, ...]:
     """Give one measure for each indicator.
 
@@ -567,7 +568,8 @@ def measures(
     requests, None when GitHub did not give them, and then every value that needs
     them is missing, not zero. `checks` holds the check runs of the commits
     `first_ready_commit` names. `planned` is, for each intent with every task
-    done, the files its plan lists.
+    done, the files its plan lists. `evaluated` is one change for each eval run
+    recorded: 1 when it passed and 0 when not.
     """
     from_commits: dict[str, Callable[[Indicator], Measure]] = {
         "time-to-intent": lambda i: _time_to_intent(i, history),
@@ -575,6 +577,9 @@ def measures(
         "intent-to-spec": lambda i: _between(i, history, "intent.md", "spec.md"),
         "spec-rework": lambda i: _changes_after(i, history, "spec.md", "plan.md"),
         "repeated-mistakes": lambda i: _claude_changes(i, history),
+        "eval-pass-rate": lambda i: _share(
+            i, list(evaluated), "no eval run is recorded"
+        ),
     }
     from_pulls: dict[str, Callable[[Indicator], Measure]] = {
         "intent-survival": lambda i: _survival(i, pulls),
