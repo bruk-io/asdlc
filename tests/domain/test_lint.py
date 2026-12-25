@@ -86,6 +86,48 @@ def test_every_requirement_reaches_a_step_and_every_step_a_task():
     assert found(old__plan=plan, old__tasks__a__task=task(1, "R1")) == ["coverage"]
 
 
+ONLY_R1 = PLAN + "### Step 1: x\n- delivers: R1\n"
+REPLACES_R2 = SPEC + "### R1: x\n- replaces: old.R2\n"
+RETIRES_R2 = "---\nkind: spec\nretires: [old.R2]\n---\n"
+
+
+@pytest.mark.parametrize("spec", [REPLACES_R2, RETIRES_R2], ids=["replaced", "retired"])
+def test_a_plan_need_not_deliver_a_requirement_a_later_spec_ended(spec):
+    assert found(old__plan=ONLY_R1, new__intent=INTENT, new__spec=spec) == []
+
+
+def test_a_plan_need_not_deliver_a_closed_intents_requirement():
+    plan = PLAN + "### Step 1: x\n"
+    closed = CLOSED + "## Why\n\nNobody means to build it.\n"
+    assert found(old__plan=plan, old__closed=closed) == []
+
+
+def test_a_requirement_in_force_is_still_asked_of_the_plan_beside_an_ended_one():
+    files = {
+        "intent/old/spec.md": SPEC + "### R1: one\n### R2: two\n### R3: three\n",
+        "intent/old/plan.md": ONLY_R1,
+        "intent/new/intent.md": INTENT,
+        "intent/new/spec.md": REPLACES_R2,
+    }
+    findings = library((BASE | files).items())[1]
+    assert [(f.rule, f.message) for f in findings] == [
+        ("coverage", "no step delivers old.R3")
+    ]
+
+
+def test_a_plan_and_a_task_may_still_name_a_replaced_requirement():
+    plan = PLAN + "### Step 1: x\n- delivers: R1, R2\n"
+    assert (
+        found(
+            old__plan=plan,
+            old__tasks__a__task=task(1, "R2"),
+            new__intent=INTENT,
+            new__spec=REPLACES_R2,
+        )
+        == []
+    )
+
+
 def test_a_task_cites_a_real_step_and_real_siblings():
     plan = PLAN + "### Step 1: x\n- delivers: R1, R2\n"
     good = task(1, "R1")
