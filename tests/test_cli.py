@@ -93,6 +93,63 @@ def test_a_root_that_does_not_exist_is_refused_by_name(tmp_path, command):
     assert result.stdout == ""
 
 
+CHECK_AND_LIST = [("document", "check"), ("requirement", "list")]
+
+
+def nested_project(repository):
+    """Put a folder with an `intent/` of its own below the repository's top."""
+    folder = repository / "examples" / "one"
+    intent = folder / "intent" / "refunds"
+    intent.mkdir(parents=True)
+    (intent / "intent.md").write_text(
+        "---\nkind: intent\nauthor: a\n---\n# Intent: refunds\n"
+    )
+    (intent / "spec.md").write_text(
+        "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    )
+    return folder
+
+
+@pytest.mark.parametrize("command", CHECK_AND_LIST, ids=" ".join)
+@pytest.mark.parametrize(
+    ("below", "why"),
+    [
+        ("intent/claims", "below the repository's top"),
+        ("examples/one", "below the repository's top"),
+        (".git", "inside git's own folder"),
+    ],
+)
+def test_a_bare_run_away_from_the_top_is_refused(
+    repository, monkeypatch, command, below, why
+):
+    nested_project(repository)
+    monkeypatch.chdir(repository / below)
+    result = run(*command)
+    assert result.exit_code == 2
+    assert why in result.stderr
+    assert result.stdout == ""
+
+
+def test_a_named_folder_below_the_top_has_its_own_documents_read(
+    repository, monkeypatch
+):
+    folder = nested_project(repository)
+    monkeypatch.chdir(folder)
+    listed = run("requirement", "list", "--root", ".")
+    assert listed.exit_code == 0
+    assert listed.stdout.split("\t")[0] == "refunds.R1"
+    checked = run("document", "check", "--root", folder, "-v")
+    assert f"read 2 documents under {folder}/intent" in checked.stderr
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["bare", "named"])
+def test_a_repository_with_no_intent_folder_passes(repository, monkeypatch, named):
+    shutil.rmtree(repository / "intent")
+    monkeypatch.chdir(repository)
+    result = run("document", "check", *(["--root", repository] if named else []))
+    assert (result.exit_code, result.stdout, result.stderr) == (0, "", "")
+
+
 def test_document_check_fails_with_one_finding_per_line(repository):
     done = run("document", "check", "--root", broken(repository))
     assert done.exit_code == 1
