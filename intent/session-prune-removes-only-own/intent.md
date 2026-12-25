@@ -11,7 +11,7 @@ The plugin's session-start script, `plugins/asdlc/scripts/install`, removes ever
 - An unrelated folder `asdlc-scratch/` holding a file, and an earlier session's copy `asdlc-s1`, were both dated two weeks back.
 - Running the script for session `s2` removed both, with no output.
 
-Only the top folder's modification time counts, so by the same rule a session open for more than 8 days loses the copy of `asdlc` on its `PATH`. This follows from the script and was not reproduced on its own.
+Only the top folder's modification time counts, so by the same rule a session open for more than 8 days can lose the copy of `asdlc` on its `PATH` when another session starts. This follows from the script and was not reproduced on its own.
 
 The unrelated-folder case needs a user's folder named `asdlc-*` directly in `TMPDIR`, which on Linux is mostly `/tmp`.
 
