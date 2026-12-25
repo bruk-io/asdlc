@@ -154,6 +154,9 @@ def test_a_merged_change_leaves_an_intent_with_a_task_as_it_was(done: frozenset[
 )
 def test_a_requirement_inside_a_fence_is_not_listed(fenced):
     text = f"---\nkind: spec\n---\n# Spec: x\n### R1: a\n{fenced}### R2: b\n"
-    read, findings = library([("intent/x/spec.md", text)])
+    intent = "---\nkind: intent\nauthor: a\n---\n# Intent: x\n"
+    read, findings = library(
+        [("intent/x/intent.md", intent), ("intent/x/spec.md", text)]
+    )
     assert findings == ()
     assert [r.id for r in requirements(read, frozenset())] == ["x.R1", "x.R2"]
