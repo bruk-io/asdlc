@@ -434,6 +434,64 @@ def test_a_closed_intent_can_still_have_an_archive_branch(repository):
     assert (done.exit_code, done.stdout.strip()) == (0, "archive/claims")
 
 
+CLOSING = "intent/claims/closed.md"
+
+
+@pytest.mark.parametrize(
+    ("flags", "author"), [((), "Dana"), (("--author", "Ann"), "Ann")]
+)
+def test_intent_close_writes_the_closing_on_a_branch_from_main(remote, flags, author):
+    done = run("intent", "close", "claims", *flags, "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, f"{CLOSING}\n"), done.output
+    assert git(remote, "branch", "--show-current").strip() == "close/claims"
+    assert git(remote, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+    written = (remote / CLOSING).read_text()
+    assert f"author: {author}\n" in written
+    assert "# Closed: claims\n" in written
+
+
+@pytest.mark.parametrize("left", [False, True])
+@pytest.mark.parametrize(
+    ("slug", "reason"),
+    [
+        ("unknown", "intent/unknown/intent.md is not on main yet"),
+        ("claims", "the intent 'claims' is closed"),
+    ],
+)
+def test_intent_close_refuses_and_leaves_nothing(repository, slug, reason, left):
+    if left:
+        git(repository, "branch", f"close/{slug}")
+    close_claims(repository)
+    before = refs_and_changes(repository)
+
+    done = run("intent", "close", slug, "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert reason in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_intent_close_names_the_open_pull_requests_of_its_slug_alone(remote, gh):
+    other = pull_row("spec/claims-export", 8)
+    write_pulls(gh, pull_row(ENDPOINT, 7), other)
+
+    done = run("intent", "close", "claims", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, f"{CLOSING}\n"), done.output
+    assert done.stderr == f"Open pull request on {ENDPOINT}: {LINK}\n"
+
+
+def test_intent_close_writes_the_closing_when_no_pull_request_is_listed(remote, gh):
+    gh.fail.write_text("list\n")
+
+    done = run("intent", "close", "claims", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, f"{CLOSING}\n"), done.output
+    assert "the open pull requests could not be listed" in done.stderr
+    assert (remote / CLOSING).exists()
+
+
 EXPORT = {"intent/claims/tasks/03-export/task.md": task_text(2, "R2", 3, "the export")}
 
 

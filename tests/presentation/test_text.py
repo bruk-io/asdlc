@@ -4,7 +4,7 @@ from dataclasses import replace
 from asdlc.domain.documents import Finding
 from asdlc.domain.guard import Ruling, Verdict
 from asdlc.domain.requirements import Progress, Requirement, Standing
-from asdlc.domain.tasks import Intent, Stage, State, Task
+from asdlc.domain.tasks import Intent, Pull, Stage, State, Task
 from asdlc.presentation import data, hook, output, text
 
 
@@ -240,3 +240,16 @@ def test_an_intent_is_slug_stage_parent_title():
         "stage": "tasks",
         "tasks": [{"id": "claims/02-panel", "state": "waiting"}],
     }
+
+
+def test_an_open_pull_request_of_a_closing_intent_is_its_branch_and_link():
+    pull = Pull("spec/claims", 7, "https://example.invalid/pull/7", False)
+    assert text.open_pull_line(pull) == (
+        "Open pull request on spec/claims: https://example.invalid/pull/7"
+    )
+
+
+def test_pull_requests_that_cannot_be_listed_are_said_to_be():
+    said = text.unlisted_pulls("claims")
+    assert said.startswith("Warning: the open pull requests could not be listed")
+    assert "'claims'" in said
