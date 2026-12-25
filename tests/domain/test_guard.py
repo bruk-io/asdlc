@@ -1,6 +1,13 @@
 import pytest
 
-from asdlc.domain.guard import Verdict, guard, prerequisite, rule, waiting
+from asdlc.domain.guard import (
+    Verdict,
+    closed,
+    guard,
+    prerequisite,
+    rule,
+    waiting,
+)
 
 ON_MAIN = frozenset(
     {
@@ -171,3 +178,94 @@ def test_a_branch_can_start_once_what_it_waits_for_is_on_main():
     assert waiting("intent/anything", frozenset()) is None
     reason = waiting("plan/new", ON_MAIN)
     assert reason.startswith("intent/new/spec.md is not on main yet.")
+
+
+CLOSED = ON_MAIN | {"intent/claims/closed.md"}
+BUILDING = [
+    "intent/claims",
+    "spec/claims",
+    "plan/claims",
+    "tasks/claims",
+    TASK,
+    "change/claims",
+]
+
+
+def test_an_intent_is_closed_when_its_closing_is_on_main():
+    assert closed("claims", ON_MAIN) is None
+    assert closed("small", CLOSED) is None
+    assert "the intent 'claims' is closed" in closed("claims", CLOSED)
+
+
+@pytest.mark.parametrize("branch", [*BUILDING, "close/claims"])
+def test_no_branch_that_works_on_a_closed_intent_can_start(branch):
+    assert "is closed" in waiting(branch, CLOSED)
+
+
+@pytest.mark.parametrize("branch", ["archive/claims", "fix-typo", "spec/small"])
+def test_a_closing_lets_every_other_branch_start(branch):
+    assert waiting(branch, CLOSED) is None
+
+
+@pytest.mark.parametrize("branch", BUILDING)
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/app.py",
+        "README.md",
+        "intent/claims/intent.md",
+        "intent/claims/spec.md",
+        "intent/claims/plan.md",
+        "intent/claims/closed.md",
+        "intent/claims/tasks/01-endpoint/task.md",
+        "intent/claims/tasks/01-endpoint/plan.md",
+        "intent/claims/tasks/03-nav/task.md",
+    ],
+)
+def test_a_branch_that_builds_a_closed_intent_is_denied_every_file(branch, path):
+    ruling = rule(branch, path, CLOSED)
+    assert ruling.verdict is Verdict.DENY
+    assert "is closed" in ruling.reason
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/claims/intent.md",
+        "intent/claims/closed.md",
+        "intent/claims/tasks/02-panel/task.md",
+        "intent/claims/notes.md",
+    ],
+)
+@pytest.mark.parametrize("branch", ["archive/claims", "archive/old-work"])
+def test_an_archive_branch_changes_nothing_under_a_closed_intent(branch, path):
+    ruling = rule(branch, path, CLOSED)
+    assert ruling.verdict is Verdict.DENY
+    assert "is closed" in ruling.reason
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("intent/small/spec.md", Verdict.MARK),
+        ("intent/new/intent.md", Verdict.DENY),
+        ("src/app.py", Verdict.ALLOW),
+        ("archive/intent/claims/spec.md", Verdict.ALLOW),
+    ],
+)
+def test_an_archive_branch_judges_other_paths_as_before(path, expected):
+    assert rule("archive/claims", path, CLOSED) == rule("archive/claims", path, ON_MAIN)
+    assert rule("archive/claims", path, CLOSED).verdict is expected
+
+
+@pytest.mark.parametrize(
+    ("branch", "path"),
+    [
+        ("spec/small", "intent/small/spec.md"),
+        ("change/small", "src/app.py"),
+        ("fix-typo", "src/app.py"),
+        ("fix-typo", "intent/claims/spec.md"),
+    ],
+)
+def test_a_closing_changes_no_ruling_for_another_branch(branch, path):
+    assert rule(branch, path, CLOSED) == rule(branch, path, ON_MAIN)
