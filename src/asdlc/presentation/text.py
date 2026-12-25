@@ -12,7 +12,7 @@ from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Requirement, Standing
-from asdlc.domain.tasks import Intent, Task
+from asdlc.domain.tasks import Intent, Pull, Task
 
 
 def state(requirement: Requirement) -> str:
@@ -92,6 +92,18 @@ def intent_record(intent: Intent) -> str:
         *(("task", f"{task.id}\t{task.state}") for task in intent.tasks),
     ]
     return "\n".join(f"{name}\t{value}" for name, value in fields)
+
+
+def open_pull_line(pull: Pull) -> str:
+    """Name a pull request that is still open on a branch of a closing intent."""
+    return f"Open pull request on {pull.branch}: {pull.link}"
+
+
+def unlisted_pulls(slug: str) -> str:
+    return warning(
+        "the open pull requests could not be listed, so look for those of "
+        f"'{slug}' yourself"
+    )
 
 
 def error(message: str) -> str:
