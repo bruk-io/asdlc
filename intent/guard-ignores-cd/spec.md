@@ -47,7 +47,7 @@ No requirement in force is ended.
 
 | Constraint | Met by |
 |---|---|
-| A push from the session's own folder is judged as now. | R6: a line that changes no folder goes through today's reading. A line that does change folder and pushes from the session's own folder, such as `(cd x && ls); git push`, gets the same verdict through R2 |
+| A push from the session's own folder is judged as now. | Not met for every line. R6 meets it for a line with no `cd`, `pushd`, `popd` or `git -C`. On a line with one of them, some pushes from the session's own folder are judged or refused differently from now (C5) |
 
 ## Open questions from intent
 
@@ -78,10 +78,12 @@ The outcome says "judged on what it pushes". The guard judges the branch checked
 
 `env -C`, `git --git-dir` or `--work-tree`, `bash -c`, an alias, a function or a script can push from a folder the reading does not see, and `cd x || git push` pushes only when the `cd` failed, but is read as pushing from `x`. So the outcome does not hold for these. The documentation also does not say that `if` looks inside parentheses, so `(cd x && git push)` may not start the guard at all. Proposed: accept the first as the limit of reading a command, and have the plan's first step try the parentheses.
 
-### C5: Some pushes from the session's own folder are not judged today, and stay so
+### C5: The constraint is not met for every push from the session's own folder
 - owner: Bruk Habtu
 
-`push_folder` does not see `env git push` or `(git push)`, which `parts` does. Judging them would change how a push from the session's own folder is judged, which the constraint rules out, so R6 keeps two readings of a command in the code. Proposed: keep the constraint as written. To have one reading, the constraint has to allow these pushes to be judged.
+`push_folder` does not see `env git push` or `(git push)`, and it judges only the first push it does see. On a line with no `cd`, `pushd`, `popd` or `git -C` this stays so (R6). Any other line is read with `parts`, which sees every push (R3). So `(cd x && ls); env git push`, `(cd x && ls); (git push)` and `git -C <other> log; env git push` are not judged today and will be, in the session's own folder. So will the second push of `git -C <other> push; git push`. Each can then be refused. A push after `pushd x; popd` runs from the session's own folder and is refused by R4.
+
+Proposed: accept this for lines that change folder, and keep R6 for the rest, at the price of two readings of a command in the code. To meet the constraint in full, R3 and R4 have to be narrowed and the design has to keep today's reading for pushes from the session's own folder on every line. To have one reading, the constraint has to allow `env git push` and `(git push)` to be judged on any line.
 
 ### C6: With a failed install, a push after a `cd` is still judged by the session's folder
 - owner: Bruk Habtu
