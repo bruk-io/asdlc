@@ -42,10 +42,12 @@ class Requirement:
     progress: Progress
 
 
-def _standing(id: str, replaced: dict[str, str], retired: dict[str, str]) -> Standing:
+def _standing(
+    id: str, replaced: dict[str, str], retired: dict[str, str], closed: bool
+) -> Standing:
     if id in replaced:
         return Standing.REPLACED
-    if id in retired:
+    if id in retired or closed:
         return Standing.RETIRED
     return Standing.IN_FORCE
 
@@ -65,8 +67,12 @@ def requirements(
 
     `done` is the tasks already merged, as `<slug>/<task>`. Git knows that, so the
     caller supplies it.
+
+    A closed intent's requirements are retired, unless replaced. What its spec
+    replaces and retires is left as it is.
     """
     specs = of_kind(documents, Kind.SPEC)
+    closed = {d.slug for d in of_kind(documents, Kind.CLOSED)}
     replaced = {
         qualify(spec.slug, item.props["replaces"]): qualify(spec.slug, label(item))
         for spec in specs
@@ -105,7 +111,7 @@ def requirements(
                     retired_by=retired.get(id),
                     steps=tuple(steps.get(id, ())),
                     tasks=mine,
-                    standing=_standing(id, replaced, retired),
+                    standing=_standing(id, replaced, retired, spec.slug in closed),
                     progress=_progress(mine, id in steps, done),
                 )
             )
