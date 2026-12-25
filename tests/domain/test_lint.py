@@ -1,3 +1,5 @@
+import pytest
+
 from asdlc.domain.lint import library
 
 INTENT = "---\nkind: intent\nauthor: a\n---\n"
@@ -99,3 +101,27 @@ def test_a_step_may_hand_over_to_a_child_intent():
     assert found(**files, child__intent=INTENT) == ["child"]
     child = "---\nkind: intent\nauthor: a\nparent: old\n---\n"
     assert found(**files, child__intent=child) == []
+
+
+CLOSED = "---\nkind: closed\nauthor: a\n---\n# Closed: old\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "## Why\n",
+        "## Why\n\n   \n## Other\nA reason in the wrong place.\n",
+        "## Why\n\n<Why this intent is ended.>\n",
+    ],
+)
+def test_a_closing_gives_a_reason(body):
+    assert found(old__closed=CLOSED + body) == ["why"]
+
+
+def test_a_closing_with_a_reason_is_clean():
+    assert found(old__closed=CLOSED + "## Why\n\nNobody means to build it.\n") == []
+
+
+def test_a_closing_needs_its_intent():
+    assert found(new__closed=CLOSED + "## Why\nDropped.\n") == ["chain"]
