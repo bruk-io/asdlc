@@ -1,10 +1,10 @@
 /**
- * Everything the board decides, as functions from data to data: reading what
+ * Everything the progress pane decides, as functions from data to data: reading what
  * asdlc printed, sorting work into columns and saying what comes next. Nothing
  * here runs a command, touches the engine or draws.
  */
 import type {
-  BoardData,
+  ProgressData,
   Finding,
   Intent,
   Part,
@@ -29,7 +29,7 @@ const STATES: readonly TaskState[] = [
 
 const emptySlot = <T>(): Slot<T> => ({ rows: [], at: null, error: null })
 
-export const EMPTY_DATA: BoardData = {
+export const EMPTY_DATA: ProgressData = {
   tasks: emptySlot(),
   intents: emptySlot(),
   requirements: emptySlot(),
@@ -48,9 +48,9 @@ export const EMPTY_DATA: BoardData = {
 }
 
 export const START_VIEW: View = {
-  screen: 'board',
+  screen: 'work',
   card: null,
-  from: 'board',
+  from: 'work',
   isUnfolded: false,
   isCardUnfolded: false,
   message: null,
@@ -266,10 +266,10 @@ const plural = (count: number, word: string): string =>
   `${count} ${word}${count === 1 ? '' : 's'}`
 
 /** The name of the main that tasks are read from. */
-const mainOf = (data: BoardData): string =>
+const mainOf = (data: ProgressData): string =>
   data.tasksFrom === 'main' ? 'main' : 'origin/main'
 
-const missing = (data: BoardData, stage: Stage): string =>
+const missing = (data: ProgressData, stage: Stage): string =>
   ({
     intent: 'needs a spec',
     spec: 'needs a plan',
@@ -278,13 +278,13 @@ const missing = (data: BoardData, stage: Stage): string =>
     built: '',
   })[stage]
 
-export function requirementsOf(data: BoardData, slug: string): Requirement[] {
+export function requirementsOf(data: ProgressData, slug: string): Requirement[] {
   return data.requirements.rows.filter(
     one => one.standing === 'in force' && one.id.startsWith(`${slug}.`),
   )
 }
 
-export function built(data: BoardData, slug: string): { built: number; total: number } {
+export function built(data: ProgressData, slug: string): { built: number; total: number } {
   const all = requirementsOf(data, slug)
   return {
     built: all.filter(one => one.progress === 'built').length,
@@ -292,10 +292,10 @@ export function built(data: BoardData, slug: string): { built: number; total: nu
   }
 }
 
-const tasksOf = (data: BoardData, slug: string): Task[] =>
+const tasksOf = (data: ProgressData, slug: string): Task[] =>
   data.tasks.rows.filter(task => slugOf(task.id) === slug)
 
-const unfinished = (data: BoardData, task: Task): string[] =>
+const unfinished = (data: ProgressData, task: Task): string[] =>
   task.depends.filter(
     id => data.tasks.rows.find(other => other.id === id)?.state !== 'done',
   )
@@ -305,22 +305,44 @@ const unfinished = (data: BoardData, task: Task): string[] =>
  * knows only the tasks in the checkout, and the rows are those on main: an open
  * task there means `tasks`, and any task there means `tasks` at least.
  */
-export const intentsOf = (data: BoardData): Intent[] =>
-  data.intents.rows.map(intent => {
+export const intentsOf = (data: ProgressData): Intent[] => [
+  ...data.intents.rows.map((intent): Intent => {
     const tasks = tasksOf(data, intent.slug)
     const isHeld =
       tasks.some(task => task.state !== 'done') ||
       (tasks.length > 0 && intent.stage !== 'built')
     return isHeld ? { ...intent, stage: 'tasks' } : intent
-  })
+  }),
+  ...elsewhere(data),
+]
+
+/**
+ * The intents that task rows name and `intent list` does not: they are on main
+ * and not in this checkout. No command reads their documents from here, so the
+ * task rows are all that is known of them. None while the list is unread.
+ */
+const elsewhere = (data: ProgressData): Intent[] =>
+  data.intents.at === null
+    ? []
+    : [...new Set(data.tasks.rows.map(task => slugOf(task.id)))]
+        .filter(slug => !data.intents.rows.some(intent => intent.slug === slug))
+        .map(slug => ({
+          slug,
+          title: 'not in this checkout',
+          parent: null,
+          stage: 'tasks',
+          isElsewhere: true,
+        }))
 
 /** Intents with every task on main done that the checkout does not call built. */
-const doneOnlyOnMain = (data: BoardData): string[] =>
-  data.intents.rows
+const doneOnlyOnMain = (data: ProgressData): string[] =>
+  intentsOf(data)
     .filter(intent => {
       const tasks = tasksOf(data, intent.slug)
+      // The checkout's own stage: `intentsOf` moves a plan with rows to tasks.
+      const stage = data.intents.rows.find(one => one.slug === intent.slug)?.stage
       return (
-        intent.stage !== 'built' &&
+        stage !== 'built' &&
         tasks.length > 0 &&
         tasks.every(task => task.state === 'done')
       )
@@ -331,12 +353,12 @@ const doneOnlyOnMain = (data: BoardData): string[] =>
  * Whether every read came back empty. asdlc answers so outside a repository,
  * without a main and below the top, so it is no proof of an empty project.
  */
-export const isNothingFound = (data: BoardData): boolean =>
+export const isNothingFound = (data: ProgressData): boolean =>
   [data.tasks, data.intents, data.requirements].every(
     slot => slot.at !== null && slot.rows.length === 0,
   ) && data.findings.rows.length === 0
 
-// The board.
+// The work, in columns.
 
 export type ColumnId = 'needs' | 'ready' | 'claimed' | 'review' | 'done'
 
@@ -362,7 +384,7 @@ export type Column = {
   folded: string[]
 }
 
-const taskCard = (data: BoardData, task: Task): Card => {
+const taskCard = (data: ProgressData, task: Task): Card => {
   const pr = task.pull_request ? `PR ${prNumber(task.pull_request)}` : null
   const delivers = task.delivers.join(' ')
   const after = unfinished(data, task)
@@ -388,7 +410,7 @@ const taskCard = (data: BoardData, task: Task): Card => {
   }
 }
 
-const intentCard = (data: BoardData, intent: Intent): Card => {
+const intentCard = (data: ProgressData, intent: Intent): Card => {
   const reqs = built(data, intent.slug)
   const count =
     data.requirements.at === null
@@ -410,7 +432,7 @@ const intentCard = (data: BoardData, intent: Intent): Card => {
  * Intents waiting on a document: not built, and with no task rows to show. One
  * at `tasks` is only known to have none once the task list has been read.
  */
-export const needingDocument = (data: BoardData): Intent[] =>
+export const needingDocument = (data: ProgressData): Intent[] =>
   intentsOf(data).filter(
     intent =>
       intent.stage !== 'built' &&
@@ -419,7 +441,7 @@ export const needingDocument = (data: BoardData): Intent[] =>
   )
 
 /** The done tasks, and how far along each intent with tasks still open is. */
-function progressLines(data: BoardData): string[] {
+function progressLines(data: ProgressData): string[] {
   if (data.tasks.at === null) return ['tasks not read']
   const done = data.tasks.rows.filter(task => task.state === 'done').length
   const active = [...new Set(data.tasks.rows.map(task => slugOf(task.id)))]
@@ -460,7 +482,7 @@ function numbered(columns: Column[]): Column[] {
  * has to act and leaves the empty ones out.
  */
 export function layout(
-  data: BoardData,
+  data: ProgressData,
   isWide: boolean,
   isUnfolded: boolean,
 ): Column[] {
@@ -550,11 +572,11 @@ export function layout(
 }
 
 /** Whether anything is folded away for `d` to unfold. */
-export const hasFolded = (data: BoardData): boolean =>
+export const hasFolded = (data: ProgressData): boolean =>
   data.tasks.rows.some(task => task.state === 'waiting') ||
   intentsOf(data).some(intent => intent.stage === 'built')
 
-export function summary(data: BoardData): string {
+export function summary(data: ProgressData): string {
   if (isNothingFound(data)) {
     return `No asdlc documents found in ${data.folder ?? 'the session folder'}.`
   }
@@ -588,8 +610,17 @@ const COMMANDS: Record<Part, string> = {
   findings: 'document check',
 }
 
-/** What the person should know before believing the board. */
-export function banners(data: BoardData): string[] {
+/**
+ * That the checkout is not on main, in one line, with what matters first: the
+ * line is cut where the pane is narrow. Null on main, or where git did not say.
+ */
+export const offMain = ({ branch }: ProgressData): string | null =>
+  branch === null || branch === 'main'
+    ? null
+    : `! Not on main: ${branch === 'HEAD' ? 'detached HEAD' : branch}`
+
+/** What else the person should know before believing what is shown. */
+export function banners(data: ProgressData): string[] {
   const failed = (Object.keys(COMMANDS) as Part[]).flatMap(part => {
     const { error, at } = data[part]
     if (error === null) return []
@@ -620,14 +651,7 @@ export function banners(data: BoardData): string[] {
   )
   const warnings = [...new Set([...onMain, ...local])]
 
-  const known = new Set(data.intents.rows.map(intent => intent.slug))
-  const unknown = data.intents.at === null
-    ? []
-    : [...new Set(data.tasks.rows.map(task => slugOf(task.id)))].filter(
-        slug => !known.has(slug),
-      )
-
-  const { skipped, branch } = data
+  const { skipped } = data
   return [
     ...(skipped
       ? [
@@ -636,12 +660,6 @@ export function banners(data: BoardData): string[] {
         ]
       : []),
     ...failed,
-    ...(branch !== null && branch !== 'main'
-      ? [
-          `! This checkout is on ${branch === 'HEAD' ? 'a detached HEAD' : branch}, ` +
-            'not main: intents and requirements may be unmerged or out of date',
-        ]
-      : []),
     ...(data.tasksFrom === 'files'
       ? [
           '! No main branch: asdlc read the working files, so task states ' +
@@ -653,7 +671,6 @@ export function banners(data: BoardData): string[] {
     ...(data.isGitHubUnread
       ? ['! GitHub not read: no task shows as in review']
       : []),
-    ...(unknown.length ? [`! not in this checkout: ${unknown.join(', ')}`] : []),
   ]
 }
 
@@ -680,7 +697,7 @@ const ROW_ORDER: readonly Stage[] = ['tasks', 'plan', 'spec', 'intent', 'built']
 
 /** Intents nearest to built first, with all but one built intent folded away. */
 export function intentRows(
-  data: BoardData,
+  data: ProgressData,
   isUnfolded: boolean,
 ): { rows: IntentRow[]; folded: number } {
   const sorted = intentsOf(data).sort(
@@ -707,7 +724,7 @@ export function intentRows(
               ? `${bar(done, tasks.length)} ${done}/${tasks.length}`
               : '-',
         requirements:
-          data.requirements.at === null
+          data.requirements.at === null || intent.isElsewhere
             ? '?'
             : reqs.total
               ? `${reqs.built}/${reqs.total}`
@@ -751,7 +768,7 @@ const lastIf = <T>(rows: T[], isOver: (row: T) => boolean): T[] => [
   ...rows.filter(isOver),
 ]
 
-export function detail(data: BoardData, key: string): Detail | null {
+export function detail(data: ProgressData, key: string): Detail | null {
   const task = data.tasks.rows.find(one => `task:${one.id}` === key)
   if (task) {
     const slug = slugOf(task.id)
@@ -792,7 +809,7 @@ export function detail(data: BoardData, key: string): Detail | null {
             state: one.state,
           })),
     requirements:
-      data.requirements.at === null
+      data.requirements.at === null || intent.isElsewhere
         ? null
         : lastIf(
             requirementsOf(data, intent.slug),
@@ -805,7 +822,7 @@ export function detail(data: BoardData, key: string): Detail | null {
   }
 }
 
-function nextFor(data: BoardData, intent: Intent, tasks: Task[]): string {
+function nextFor(data: ProgressData, intent: Intent, tasks: Task[]): string {
   if (intent.stage !== 'tasks') return NEXT_STEP[intent.stage]
   if (tasks.length) {
     return tasks.every(task => task.state === 'done')

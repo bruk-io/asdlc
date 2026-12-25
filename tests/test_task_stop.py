@@ -173,6 +173,21 @@ def test_a_denied_file_is_printed_and_nothing_is_pushed_or_merged(started, gh):
     assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
 
 
+def test_a_closed_intent_is_not_pushed(started, gh):
+    other = second_clone(started)
+    commit_files(other, {"intent/claims/closed.md": "closed\n"}, "close")
+    git(other, "push", "-q", "origin", "main")
+    build(started, status="ok = True\n")
+    before, mine = theirs(started), head(started)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert "api/status.py" in done.stdout + done.stderr
+    assert "is closed" in done.stdout + done.stderr
+    assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
+
+
 def test_a_branch_that_changes_no_file_is_refused(started, gh):
     done = stop(started)
 
