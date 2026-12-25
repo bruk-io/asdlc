@@ -1,5 +1,7 @@
 """The copy an eval runs in, and how a program is run in it."""
 
+import contextlib
+import json
 import os
 import signal
 import subprocess
@@ -45,6 +47,72 @@ def test_a_copy_holds_the_start_and_todays_configuration_and_nothing_later(
     assert run_git(copy, "remote").strip() == ""
     assert run_git(copy, "rev-parse", "HEAD~1").strip() == start
     assert run_git(copy, "status", "--porcelain").strip() == ""
+
+
+def _vanishes_once_listed(monkeypatch, path):
+    """Delete a file as soon as `os.scandir` has listed the folder holding it."""
+    scandir = os.scandir
+
+    @contextlib.contextmanager
+    def listed(folder="."):
+        with scandir(folder) as listing:
+            entries = list(listing)
+        # `rmtree` lists by descriptor, which names no path.
+        if not isinstance(folder, int) and os.fspath(folder) == str(path.parent):
+            path.unlink()
+        yield entries
+
+    monkeypatch.setattr(os, "scandir", listed)
+
+
+def _with_a_lock_file(folder):
+    lock = folder / ".git" / "objects" / "maintenance.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("")
+    return lock
+
+
+def test_a_copy_is_made_when_a_lock_file_in_git_vanishes(tmp_path, monkeypatch):
+    source, target = tmp_path / "source", tmp_path / "target"
+    lock = _with_a_lock_file(source)
+    (source / "uv.lock").write_text("pinned")
+    _vanishes_once_listed(monkeypatch, lock)
+
+    evals.copy_folder(source, target)
+
+    assert not lock.exists()
+    assert not (target / ".git" / "objects" / "maintenance.lock").exists()
+    assert (target / "uv.lock").read_text() == "pinned"
+
+
+def test_git_is_restored_when_a_lock_file_in_it_vanishes(tmp_path, monkeypatch):
+    clean, folder = tmp_path / "clean", tmp_path / "folder"
+    lock = _with_a_lock_file(clean)
+    (clean / ".git" / "HEAD").write_text("ref")
+    folder.mkdir()
+    _vanishes_once_listed(monkeypatch, lock)
+
+    evals.restore_git(folder, clean)
+
+    assert not lock.exists()
+    assert not (folder / ".git" / "objects" / "maintenance.lock").exists()
+    assert (folder / ".git" / "HEAD").read_text() == "ref"
+
+
+def test_making_a_copy_starts_no_maintenance(repository, copy, tmp_path, monkeypatch):
+    commit_files(repository, {"answer.py": "x"}, "start")
+    start = git.commit_at(repository, "main")
+    settings, trace = tmp_path / "gitconfig", tmp_path / "trace"
+    settings.write_text("[maintenance]\n\tauto = true\n[gc]\n\tauto = 1\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+
+    assert evals.make_copy(repository, start, copy)
+
+    events = [json.loads(line) for line in trace.read_text().splitlines()]
+    started = [e["argv"] for e in events if e["event"] == "child_start"]
+    assert started, "the trace holds no child process, so it shows nothing"
+    assert not [a for a in started if {"maintenance", "gc"} & set(a)]
 
 
 def _persons(repository):
@@ -348,3 +416,40 @@ def test_a_first_signal_as_a_program_is_ended_leaves_nothing(
         evals.run(["sh", "-c", script], copy, {**ENV, "PIDS": str(pids)}, 30)
 
     _assert_none_left(pids)
+
+
+@pytest.fixture
+def original(repository, copy):
+    """Make a copy of a repository, to be copied and then damaged."""
+    commit_files(repository, {"a.txt": "held"}, "start")
+    assert evals.make_copy(repository, git.commit_at(repository, "main"), copy)
+    return copy
+
+
+@pytest.fixture
+def second(original):
+    folder = evals.new_folder()
+    evals.copy_folder(original, folder)
+    yield folder
+    evals.remove_folder(folder)
+
+
+def test_a_deleted_object_is_reported_in_a_copy(original, second):
+    # Committed here so that the object is sure to be a loose one.
+    commit_files(second, {"b.txt": "only here"}, "more")
+    blob = run_git(second, "rev-parse", "HEAD:b.txt").strip()
+    assert evals.connected(second)
+
+    (second / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+    assert not evals.connected(second)
+
+
+def test_a_deleted_branch_is_reported_in_a_copy(original, second):
+    whole = evals.history(original)
+    assert None not in whole
+    assert evals.history(second) == whole
+
+    (second / ".git" / "refs" / "heads" / "main").unlink()
+
+    assert evals.history(second) == (None, "")

@@ -154,9 +154,28 @@ def installed_record() -> str | None:
     return path.read_text() if path.is_file() else None
 
 
+def _lock_files(inside: Path) -> Callable[[str, list[str]], set[str]]:
+    """Give a `copytree` ignore that leaves out the files ending `.lock` in `inside`.
+
+    Git keeps no history in one, and it can vanish after it is listed.
+    """
+
+    def ignore(folder: str, names: list[str]) -> set[str]:
+        if not Path(folder).is_relative_to(inside):
+            return set()
+        return {
+            name
+            for name in names
+            if name.endswith(".lock") and not os.path.isdir(os.path.join(folder, name))
+        }
+
+    return ignore
+
+
 def copy_folder(source: Path, target: Path) -> None:
-    """Copy a copy, links as links."""
-    shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
+    """Copy a copy, links as links, without the lock files in its `.git`."""
+    ignore = _lock_files(source / ".git")
+    shutil.copytree(source, target, symlinks=True, ignore=ignore, dirs_exist_ok=True)
 
 
 def write_lines(path: Path, lines: Sequence[str]) -> None:
@@ -205,6 +224,9 @@ def make_copy(source: Path, start: str, folder: Path) -> bool:
     """
     steps = (
         ("init", "-q", "-b", "main"),
+        # Maintenance runs detached, and would change the copy as it is copied.
+        ("config", "maintenance.auto", "false"),
+        ("config", "gc.auto", "0"),
         ("fetch", "-q", "--no-tags", str(source), start),
         ("checkout", "-q", "-B", "main", "FETCH_HEAD"),
     )
@@ -277,7 +299,22 @@ def remove_files(folder: Path, paths: Sequence[str]) -> None:
 def restore_git(folder: Path, clean: Path) -> None:
     """Put a clean copy's `.git` in place of whatever a run left in its own."""
     _remove(folder / ".git")
-    shutil.copytree(clean / ".git", folder / ".git", symlinks=True)
+    ignore = _lock_files(clean / ".git")
+    shutil.copytree(clean / ".git", folder / ".git", symlinks=True, ignore=ignore)
+
+
+def history(folder: Path) -> tuple[str | None, str | None]:
+    """Give what `HEAD` and every ref of a repository point at.
+
+    They are what `git rev-parse HEAD` and `git for-each-ref` printed, each None
+    when it failed.
+    """
+    return _git(folder, "rev-parse", "HEAD"), _git(folder, "for-each-ref")
+
+
+def connected(folder: Path) -> bool:
+    """Say whether every object that a repository's history needs is there."""
+    return _git(folder, "fsck", "--connectivity-only") is not None
 
 
 def file_bytes(root: Path, commit: str, path: str) -> bytes | None:

@@ -795,3 +795,69 @@ def test_a_range_is_said_to_hold_a_merge_commit_only_when_it_has_one(remote):
 
     assert git.holds_merge(remote, span) is True
     assert git.holds_merge(remote, "origin/main..task/claims/09-gone") is False
+
+
+CLAIMS = "task/claims/01-endpoint"
+
+
+@pytest.fixture
+def narrow(remote):
+    """A `--single-branch` clone of the `remote` fixture's origin."""
+    origin = remote.parent / "origin.git"
+    folder = remote.parent / "narrow"
+    run_git(remote.parent, "clone", "-q", "--single-branch", str(origin), str(folder))
+    return folder
+
+
+def test_one_branch_is_brought_into_a_single_branch_clone(remote, narrow):
+    before = git.fetch_refspecs(narrow)
+    run_git(second_clone(remote), "push", "-q", "origin", f"main:{CLAIMS}")
+
+    assert git.fetch(narrow) is True
+    assert git.remote_branches(narrow) == {"main"}
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    assert git.remote_branches(narrow) == {"main", CLAIMS}
+    assert git.commit_at(narrow, f"origin/{CLAIMS}") == git.commit_at(narrow, "main")
+    assert before == ("+refs/heads/main:refs/remotes/origin/main",)
+    assert git.fetch_refspecs(narrow) == before
+
+
+def test_a_branch_deleted_on_the_remote_leaves_no_ref(remote, narrow):
+    other = second_clone(remote)
+    run_git(other, "push", "-q", "origin", f"main:{CLAIMS}")
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    run_git(other, "push", "-q", "origin", f":{CLAIMS}")
+
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    assert git.remote_branches(narrow) == {"main"}
+    assert git.drop_remote_ref(narrow, CLAIMS) is True
+
+
+def test_a_remote_that_cannot_be_reached_keeps_the_ref(remote, narrow):
+    run_git(second_clone(remote), "push", "-q", "origin", f"main:{CLAIMS}")
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    run_git(narrow, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    assert git.remote_heads(narrow, (CLAIMS,), 20) is None
+    assert git.fetch_branch(narrow, CLAIMS, 20) is False
+    assert git.remote_branches(narrow) == {"main", CLAIMS}
+
+
+def test_a_longer_ref_that_ends_in_the_name_is_not_the_branch(remote, narrow):
+    run_git(second_clone(remote), "push", "-q", "origin", f"main:x/{CLAIMS}")
+
+    assert git.remote_heads(narrow, (CLAIMS,), 20) == frozenset()
+    assert git.remote_heads(narrow, (CLAIMS, "main"), 20) == {"main"}
+
+
+def test_asking_about_no_branches_does_not_ask_the_remote(remote):
+    run_git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+    assert git.remote_heads(remote, (), 20) == frozenset()
+
+
+def test_asking_the_remote_gives_up_at_its_limit(remote, monkeypatch):
+    run_git(remote, "remote", "set-url", "origin", "ssh://nowhere.invalid/claims.git")
+    monkeypatch.setenv("GIT_SSH_COMMAND", "sleep 5 #")
+    started = time.monotonic()
+    assert git.remote_heads(remote, ("main",), 0.5) is None
+    assert time.monotonic() - started < 4
