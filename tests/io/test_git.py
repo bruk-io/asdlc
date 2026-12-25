@@ -554,3 +554,19 @@ def test_history_leaves_out_the_files_a_commit_removed(repository):
     *_, last = git.history(repository, "main")
 
     assert (last[2], last[3]) == ("remove it", ())
+
+
+def test_a_merge_says_where_its_branch_left_main_and_what_it_brought(repository):
+    left = git.commit_at(repository, "main")
+    run_git(repository, "switch", "-q", "-c", "side")
+    commit_files(repository, {"a.py": "x"}, "a")
+    run_git(repository, "switch", "-q", "main")
+    commit_files(repository, {"other.py": "y"}, "other")
+    run_git(repository, "switch", "-q", "side")
+    run_git(repository, "merge", "-q", "--no-edit", "main")
+    run_git(repository, "switch", "-q", "main")
+    run_git(repository, "merge", "-q", "--no-ff", "--no-edit", "side")
+    merge = git.commit_at(repository, "main")
+
+    assert git.left_at(repository, merge) == left
+    assert git.merge_changes(repository, merge) == (("A", "a.py"),)

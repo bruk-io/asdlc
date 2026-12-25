@@ -6,6 +6,7 @@ No header and no alignment, so the bytes are the same piped or not.
 from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
+from asdlc.domain.evals import Case
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Measure, Unit
 from asdlc.domain.requirements import Requirement, Standing
@@ -126,3 +127,8 @@ def measure_line(measure: Measure) -> str:
             i.title,
         )
     )
+
+
+def case_line(case: Case) -> str:
+    first = case.prompt.strip().split("\n")[0]
+    return f"{case.name}\t{case.start[:7]}\t{len(case.checks)}\t{first}"

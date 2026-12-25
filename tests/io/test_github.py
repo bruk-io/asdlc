@@ -349,6 +349,7 @@ def answers(repository, tmp_path):
         f'  *check-runs*) exec cat "{folder}/checks" ;;\n'
         f'  *timeline*) exec cat "{folder}/timeline" ;;\n'
         f'  *state=closed*) exec cat "{folder}/pulls" ;;\n'
+        f'  */pulls/7) exec cat "{folder}/pull" ;;\n'
         "esac\n"
         "exit 1\n"
     )
@@ -402,3 +403,14 @@ def test_a_merge_lists_the_files_it_brought_to_main(repository):
     merged = git.merged_files(repository, "main")
 
     assert list(merged.values()) == [("a.py",)]
+
+
+def test_a_merged_pull_request_is_its_branch_title_body_and_merge(repository, answers):
+    (answers / "pull").write_text(
+        '{"head": {"ref": "task/a/01-x"}, "title": "T", "body": null,'
+        ' "merged_at": "2026-01-01T00:00:00Z", "merge_commit_sha": "abc"}'
+    )
+
+    assert github.merged_pull(repository, 7) == ("task/a/01-x", "T", "", "abc")
+    (answers / "pull").write_text('{"merged_at": null, "merge_commit_sha": "abc"}')
+    assert github.merged_pull(repository, 7) is None

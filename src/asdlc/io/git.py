@@ -476,6 +476,32 @@ def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
     return found
 
 
+def left_at(root: Path, merge: str) -> str | None:
+    """Give the commit a merged branch left its base at; None when not to be had.
+
+    That is what the branch's first commit was made on, whatever was merged into
+    the branch later.
+    """
+    listed = _git(
+        root,
+        *("rev-list", "--reverse", "--topo-order", "--no-merges", "--parents"),
+        f"{merge}^1..{merge}^2",
+    )
+    first = (listed or "").split("\n")[0].split()
+    return first[1] if len(first) > 1 else None
+
+
+def merge_changes(root: Path, merge: str) -> tuple[tuple[str, str], ...]:
+    """Give what a merge brought to its base, each `(status letter, path)`."""
+    listed = _git(
+        root,
+        *("-c", "core.quotePath=false", "diff", "--no-renames", "--name-status"),
+        *(f"{merge}^1", merge),
+    )
+    rows = (line.partition("\t") for line in (listed or "").split("\n") if line)
+    return tuple((status, path) for status, _, path in rows)
+
+
 def merge(root: Path, ref: str) -> bool:
     """Merge a ref into the checkout's branch; False when it did not merge cleanly.
 
