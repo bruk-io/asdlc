@@ -9,7 +9,7 @@ from asdlc.domain.documents import (
     Finding,
     Kind,
     Mark,
-    bullets,
+    constraint_items,
     filled,
     label,
     listed,
@@ -189,7 +189,9 @@ def lint(
                 )
         rows = table_rows(spec.sections.get(CONSTRAINTS_MET, ()))
         met = {_plain(row[0]) for row in rows}
-        for constraint in filled(bullets(intent.sections.get(CONSTRAINTS, ()))):
+        for constraint in filled(
+            constraint_items(intent.sections.get(CONSTRAINTS, ()))
+        ):
             if _plain(constraint) not in met:
                 wrong(
                     spec,
