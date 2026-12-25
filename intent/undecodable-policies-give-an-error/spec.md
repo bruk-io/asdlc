@@ -60,3 +60,5 @@ From the requirements in force: `policies-in-specs.R3` has `asdlc policy list` e
 - owner: Bruk Habtu
 
 The intent names three commands. `asdlc hook run lint` reads the list through the same function as `document check`, after Claude writes a document. R5 covers it, which goes one step past the intent's list. I would keep it: the same change fixes both, and a hook is meant to say why and never fail silently. To hold to the three commands, drop R5.
+
+Decided 2026-12-25 by an agent in the owner's place: keep R5, so the lint hook is covered too. Not taken: dropping R5 to hold to the three commands the intent names.
