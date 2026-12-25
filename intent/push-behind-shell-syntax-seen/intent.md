@@ -18,7 +18,7 @@ The guard hook finds a push with `push_folder` in `src/asdlc/domain/shell.py`. I
 
 The hook also starts only for commands its `if` filters match, `Bash(git push*)` and `Bash(git -C * push*)`. From Claude Code's permissions documentation, and not tried, `env git push` likely never starts the hook. `git -c k=v push` and `git --no-pager push` likely do not either.
 
-`intent/guard-ignores-cd/spec.md`, not yet merged, keeps `env git push` and `(git push)` unjudged on a line that changes no folder, because its intent's constraint is that such a push is judged as now (its C5).
+The accepted requirement `guard-ignores-cd.R6` says a push on a line with no `cd`, `pushd`, `popd` or `git -C` is judged as now, whether it is judged at all included. The same spec says this leaves `env git push` and `(git push)` unjudged on such a line (its C5).
 
 ## Proposed outcome
 
