@@ -46,3 +46,5 @@ The tests are unit tests on plain data in `tests/domain/test_lint.py`: a require
 - owner: Bruk Habtu
 
 The intent's problem is that a cycle "leaves nothing in force", and its proposed outcome is that `asdlc document check` reports it. This spec reports it and leaves `asdlc requirement list` as it is, so until the documents are corrected the requirements in the cycle are still left out of what is in force. The other choice is to read them as in force, which means deciding what a `replaces` line in a cycle means. The proposal is to report only.
+
+Decided 2026-12-25 by an agent in the owner's place: report only. Lint exits 1 for a cycle, so it cannot pass unseen, and what `replaces` means stays as it is. Option not taken: read the requirements in a cycle as in force.
