@@ -97,6 +97,30 @@ def test_branches_and_merges_are_read_from_git(repository):
     assert git.merge_subjects(repository, "main") == (subject,)
 
 
+def test_each_merge_on_the_line_comes_with_its_subject_and_files(repository):
+    run_git(repository, "switch", "-q", "-c", "change/small")
+    run_git(repository, "switch", "-q", "-c", "side")
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    run_git(repository, "switch", "-q", "change/small")
+    run_git(repository, "merge", "-q", "--no-ff", "-m", "inside the branch", "side")
+    commit_files(repository, {"intent/small/plan.md": "plan\n"}, "plan")
+    run_git(repository, "switch", "-q", "main")
+    assert git.merges(repository, "main") == ()
+    subject = "Merge pull request #4 from o/change/small"
+    run_git(repository, "merge", "-q", "--no-ff", "-m", subject, "change/small")
+    run_git(repository, "switch", "-q", "-c", "change/removal")
+    run_git(repository, "rm", "-q", "app.py")
+    run_git(repository, "commit", "-q", "-m", "remove")
+    run_git(repository, "switch", "-q", "main")
+    removal = "Merge branch 'change/removal'"
+    run_git(repository, "merge", "-q", "--no-ff", "-m", removal, "change/removal")
+
+    assert git.merges(repository, "main") == (
+        (removal, ("app.py",)),
+        (subject, ("app.py", "intent/small/plan.md")),
+    )
+
+
 def test_switching_to_a_branch_that_exists(repository):
     git.create_branch(repository, "spec/claims", "main")
     assert git.switch(repository, "main") is True
