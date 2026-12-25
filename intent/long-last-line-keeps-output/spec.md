@@ -5,37 +5,43 @@ kind: spec
 
 ## Requirements
 
-### R1: When the last line with text a check printed is longer than its share of the comment, the comment shows the end of that line
+### R1: When a cut output's last line with text does not fit its share together with the note, the comment shows the end of that line
 
-This holds whether or not blank lines follow it. It needs a share with room for the note of R2 and at least one character of the line. C1 is about a comment that leaves less than that.
+An output is cut when it is longer than its share of the comment. The note is the line that says how many lines were cut, and the room it leaves is the share less its length. So this covers a line that is shorter than the share but longer than that room. It holds whether or not blank lines follow the line. It needs a share with room for the note of R2 and at least one character of the line. C1 is about a comment that leaves less than that.
 
 ### R2: The comment says when the output it shows starts partway through a line
 
-It still says how many whole lines were cut, as `building-a-task.R13` asks.
+It says so only then. It still says how many whole lines were cut, as `building-a-task.R13` asks.
 
-### R3: An output whose last line with text fits its share is cut only between lines, as before
+### R3: When a cut output's last line with text fits its share together with the note, that line is shown whole and the output is cut only between lines
+
+The blank lines after that line are kept when they fit with it and the note, as before. When they do not all fit, they are cut, and the line is still shown.
 
 ### R4: Outputs that are cut stay within the room left for them, when each share has room for the note
 
-The room is what the rest of the comment leaves of the limit `task stop` holds a comment to.
+The room is what the rest of the comment leaves of the limit `task stop` holds a comment to. It counts the newline the comment adds after an output that does not end with one, so that fitted outputs do not put the comment over the limit.
 
 ## Design
 
-The change is to `_cut` in `src/asdlc/domain/build.py`, which cuts one output to its share. `fitted`, which shares the room out, and `held`, which holds the whole comment to `ROOM`, stay as they are, and so does the wording in `src/asdlc/presentation/pull.py`.
+The change is to `_cut` in `src/asdlc/domain/build.py`, which cuts one output to its share, and to the room `_comment` in `src/asdlc/cli.py` hands to `fitted`. `fitted`, which shares the room out, and `held`, which holds the whole comment to `ROOM`, stay as they are, and so does the wording in `src/asdlc/presentation/pull.py`.
 
-`_cut` keeps whole lines from the end while they fit, as it does now. When what it kept holds no text, it takes the last line that has text and keeps as many characters from that line's end as the share holds after the note. The blank lines after that line are dropped and counted as cut. The note then says both things, for example `[3 lines cut, and the start of one]`. The note's longest form is taken from the share before anything is kept. When that leaves no room for a character of the line, the output is the note alone, as now. This has to be tested for, because slicing the last zero characters off a string in Python gives the whole string.
+`_cut` takes the note's longest form from the share and keeps whole lines from the end while they fit, as it does now. When what it kept holds text, that is the result, as now. When it holds none, `_cut` drops the blank lines after the last line with text, counts them as cut, and keeps whole lines from that line up in the same way. So `ok` followed by 200 blank lines, in a share of 100, becomes `[200 lines cut]` and `ok`.
+
+Only when that last line with text still does not fit is it cut partway. The note then says both things, for example `[3 lines cut, and the start of one]`. `_cut` takes this longer note, at its longest, from the share, and keeps as many characters from the line's end as are left. That is always less than the whole line, so the note is true. When none are left for a character of the line, the output is the note that counts the lines cut, alone, as now. This has to be tested for, because slicing the last zero characters off a string in Python gives the whole string.
 
 Keeping the end of the line follows what is already decided: `building-a-task.R13` cuts output from the top. It stays in force, and no requirement is replaced.
 
 An output that holds only whitespace has no text to show and is cut as before.
 
-In `tests/domain/test_build.py`, `test_one_line_longer_than_its_room_is_cut_whole` states the behaviour this spec ends. It is changed to expect the end of the line and the new note. Tests are added for a long line after short ones, a long line followed by blank lines, several outputs sharing the room, and a share too small for the note.
+`_fenced` in `src/asdlc/presentation/pull.py` adds a newline after an output that does not end with one. `_comment` measures the rest of the comment with every output empty, which does not count that newline. So it also takes one character from the room for each output.
+
+In `tests/domain/test_build.py`, `test_one_line_longer_than_its_room_is_cut_whole` states the behaviour this spec ends. It is changed to expect the end of the line and the new note. Tests are added there for a long line after short ones, a line shorter than the share but longer than the room the note leaves, a long line followed by blank lines, a short line followed by more blank lines than fit, several outputs sharing the room, and a share too small for the note. In `tests/test_task_stop.py`, a test is added where a check prints one line longer than the limit with no final newline. It asserts that the whole comment is no longer than `ROOM` and that its middle is not cut.
 
 ## How each constraint in the intent is met
 
 | Constraint | Met by |
 |---|---|
-| The comment still fits the room it has. | R4. The note is taken from the share before any of the line is kept, and `held` still holds the whole comment to `ROOM`. |
+| The comment still fits the room it has. | R4. The note is taken from the share before any of the line is kept, the room counts the newline added after an output, and `held` still holds the whole comment to `ROOM`. |
 
 ## Open questions from intent
 
