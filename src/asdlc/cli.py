@@ -817,6 +817,15 @@ def _plugin(root: Path, given: Path | None) -> str:
     raise _fail("no installed asdlc plugin was found: give --plugin-dir", FAILED)
 
 
+def _checkout_commit(plugin: Path) -> str:
+    """Give the commit of the checkout a plugin's folder is in; empty outside one."""
+    # The test plugins/asdlc/scripts/install makes of a checkout.
+    root = plugin.parent.parent
+    if (root / "pyproject.toml").is_file() and (root / "src" / "asdlc").is_dir():
+        return git.head(root)
+    return ""
+
+
 @eval_.command("start", context_settings=_SETTINGS)
 @click.argument("name", required=False)
 @click.option("--runs", type=click.IntRange(1), default=1, help="Runs of each case.")
@@ -865,9 +874,7 @@ def eval_start(
     plugin = _plugin(root, plugin_dir)
     outcomes, spent = [], 0.0
     began, asked = time.time(), len(found) * runs
-    version = evals.plugin_version(
-        files.read_text(Path(plugin) / ".claude-plugin" / "plugin.json")
-    )
+    version = evals.plugin_version(Path(plugin).name, _checkout_commit(Path(plugin)))
 
     def told(outcome: evals.Outcome) -> None:
         outcomes.append(outcome)
