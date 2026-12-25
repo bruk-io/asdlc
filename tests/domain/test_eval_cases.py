@@ -82,7 +82,7 @@ def merged(task: str | None = None, branch: str = "fix/a") -> Merged:
 def test_a_case_from_a_pull_request_grades_with_the_tests_it_added_or_changed():
     case = drafted("a", merged(), ["just check"])
 
-    assert case.prompt == "Fix a\n\nBecause."
+    assert case.prompt.endswith("It is not made yet.\n\nFix a\n\nBecause.")
     assert (case.start, case.graded_at) == ("s", "m")
     assert case.may_change == (
         "src/a.py",

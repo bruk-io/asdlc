@@ -55,3 +55,9 @@ def inside(path: Path, root: Path) -> str | None:
     if not resolved.is_relative_to(top):
         return None
     return resolved.relative_to(top).as_posix()
+
+
+def skill_names(root: Path) -> tuple[str, ...]:
+    """Name the folders under `root/.claude/skills` that hold a `SKILL.md`."""
+    found = (root / ".claude" / "skills").glob("*/SKILL.md")
+    return tuple(sorted(file.parent.name for file in found if file.is_file()))
