@@ -142,6 +142,42 @@ _NOT_YET = (
 
 
 @dataclass(frozen=True)
+class Span:
+    """Where a case starts, and the two commits whose changes it is made from."""
+
+    start: str
+    before: str
+    after: str
+
+
+def span(
+    left: str,
+    merge: str,
+    tip: str,
+    bases: Sequence[str],
+    merged_parents: Sequence[str],
+    main_since: Sequence[str],
+) -> Span | str:
+    """Decide where a merged pull request's case starts; say why when it cannot.
+
+    `left` is where the branch left main and `tip` is its last commit. `bases`
+    are the best common commits of the merge's parents, `merged_parents` the
+    parents of the branch's own merge commits, and `main_since` the commits of
+    main that `left` does not reach. Main was merged in when one of those parents
+    is one of those commits: a best common commit that differs from `left` does
+    not show it, since a branch stacked on another can have one.
+    """
+    if not set(merged_parents) & set(main_since):
+        return Span(left, f"{merge}^1", merge)
+    if len(bases) == 1:
+        return Span(bases[0], bases[0], tip)
+    return (
+        "main was merged into the pull request's branch, which has no one newest "
+        f"commit of main: {', '.join(bases)}; no case is written"
+    )
+
+
+@dataclass(frozen=True)
 class Merged:
     """A merged pull request, as much as a case is made from."""
 
@@ -149,9 +185,9 @@ class Merged:
     branch: str
     title: str
     body: str
-    start: str  # the commit it left main at
-    merge: str
-    changed: tuple[tuple[str, str], ...]  # (status letter, path), as main saw it
+    start: str  # the commit a run starts at
+    graded_at: str  # the commit its grading files are taken from
+    changed: tuple[tuple[str, str], ...]  # (status letter, path)
     task: str | None  # its task.md at `start`, when it built a task
 
 
@@ -165,7 +201,7 @@ def drafted(name: str, pull: Merged, checks: Sequence[str]) -> Case:
     tests = tuple(
         path for status, path in pull.changed if status != "D" and _is_test(path)
     )
-    return Case(name, prompt, pull.start, tuple(checks), changed, pull.merge, tests)
+    return Case(name, prompt, pull.start, tuple(checks), changed, pull.graded_at, tests)
 
 
 def environment(environ: Mapping[str, str]) -> dict[str, str]:
