@@ -1,5 +1,6 @@
 """The copy an eval runs in, and how a program is run in it."""
 
+import contextlib
 import json
 import os
 import signal
@@ -46,6 +47,56 @@ def test_a_copy_holds_the_start_and_todays_configuration_and_nothing_later(
     assert run_git(copy, "remote").strip() == ""
     assert run_git(copy, "rev-parse", "HEAD~1").strip() == start
     assert run_git(copy, "status", "--porcelain").strip() == ""
+
+
+def _vanishes_once_listed(monkeypatch, path):
+    """Delete a file as soon as `os.scandir` has listed the folder holding it."""
+    scandir = os.scandir
+
+    @contextlib.contextmanager
+    def listed(folder="."):
+        with scandir(folder) as listing:
+            entries = list(listing)
+        # `rmtree` lists by descriptor, which names no path.
+        if not isinstance(folder, int) and os.fspath(folder) == str(path.parent):
+            path.unlink()
+        yield entries
+
+    monkeypatch.setattr(os, "scandir", listed)
+
+
+def _with_a_lock_file(folder):
+    lock = folder / ".git" / "objects" / "maintenance.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("")
+    return lock
+
+
+def test_a_copy_is_made_when_a_lock_file_in_git_vanishes(tmp_path, monkeypatch):
+    source, target = tmp_path / "source", tmp_path / "target"
+    lock = _with_a_lock_file(source)
+    (source / "uv.lock").write_text("pinned")
+    _vanishes_once_listed(monkeypatch, lock)
+
+    evals.copy_folder(source, target)
+
+    assert not lock.exists()
+    assert not (target / ".git" / "objects" / "maintenance.lock").exists()
+    assert (target / "uv.lock").read_text() == "pinned"
+
+
+def test_git_is_restored_when_a_lock_file_in_it_vanishes(tmp_path, monkeypatch):
+    clean, folder = tmp_path / "clean", tmp_path / "folder"
+    lock = _with_a_lock_file(clean)
+    (clean / ".git" / "HEAD").write_text("ref")
+    folder.mkdir()
+    _vanishes_once_listed(monkeypatch, lock)
+
+    evals.restore_git(folder, clean)
+
+    assert not lock.exists()
+    assert not (folder / ".git" / "objects" / "maintenance.lock").exists()
+    assert (folder / ".git" / "HEAD").read_text() == "ref"
 
 
 def test_making_a_copy_starts_no_maintenance(repository, copy, tmp_path, monkeypatch):
