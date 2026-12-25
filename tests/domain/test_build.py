@@ -125,20 +125,44 @@ def test_a_start_that_lost_the_claim_names_the_pull_request_of_the_one_that_won(
 ):
     theirs = Pull(BRANCH, 7, LINK, True)
     other = Pull("task/claims/02-panel", 8, "https://example.invalid/pull/8", True)
-    assert lost_claim("claims/01-endpoint", flag, (other, theirs)) == (
+    assert lost_claim("claims/01-endpoint", flag, (other, theirs), "abc123") == (
         f"another start claimed claims/01-endpoint first, and {how} this one's "
         f"push. Its pull request: {LINK}"
     )
-    none_yet = lost_claim("claims/01-endpoint", flag, (other,))
+    none_yet = lost_claim("claims/01-endpoint", flag, (other,), "abc123")
     assert none_yet.endswith("this one's push. It has no pull request yet")
 
 
 @pytest.mark.parametrize("flag", ["", " ", "+"])
 def test_a_push_with_no_such_answer_is_not_put_down_to_another_start(flag):
-    reason = lost_claim("claims/01-endpoint", flag, (Pull(BRANCH, 7, LINK, True),))
+    theirs = (Pull(BRANCH, 7, LINK, True),)
+    reason = lost_claim("claims/01-endpoint", flag, theirs, None)
     assert reason == (
         f"the push did not make '{BRANCH}' on the remote, so claims/01-endpoint "
         "is not started"
+    )
+
+
+@pytest.mark.parametrize("held", ["", None, "abc123"])
+def test_a_push_that_found_the_branch_there_is_lost_whatever_is_asked_after(held):
+    reason = lost_claim("claims/01-endpoint", "=", (), held)
+    assert reason.startswith("another start claimed claims/01-endpoint first")
+
+
+def test_a_refused_push_that_left_no_branch_is_the_remote_refusing():
+    theirs = (Pull(BRANCH, 7, LINK, True),)
+    assert lost_claim("claims/01-endpoint", "!", theirs, "") == (
+        f"the remote refused the push of '{BRANCH}', so claims/01-endpoint is "
+        "not started"
+    )
+
+
+def test_a_refused_push_with_no_answer_after_does_not_blame_another_start():
+    theirs = (Pull(BRANCH, 7, LINK, True),)
+    assert lost_claim("claims/01-endpoint", "!", theirs, None) == (
+        f"the remote refused the push of '{BRANCH}', so claims/01-endpoint is "
+        "not started. The remote could not be asked about the branch, so it "
+        "could not be checked whether another start claimed the task"
     )
 
 
