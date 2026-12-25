@@ -352,6 +352,74 @@ def test_intent_new_writes_nothing_when_git_cannot_tell_who_commits(
     assert not (repository / "intent" / "slow-claims" / "intent.md").exists()
 
 
+def close_claims(repository):
+    """Put the closing of the `claims` intent on main."""
+    closing = {"intent/claims/closed.md": "---\nkind: closed\nauthor: a\n---\n"}
+    commit_files(repository, closing, "close claims")
+    return known_to_git(repository)
+
+
+def refs_and_changes(repository) -> tuple[str, str, str]:
+    """Give what a command could leave behind: branches, the checkout and files."""
+    return (
+        git(repository, "for-each-ref"),
+        git(repository, "branch", "--show-current"),
+        git(repository, "status", "--porcelain", "--untracked-files=all"),
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("branch", "new", "spec/claims"),
+        ("spec", "new", "claims"),
+        ("plan", "new", "claims"),
+        ("task", "new", "claims/01-endpoint", "--step", "1", "--size", "2"),
+        ("intent", "new", "claims"),
+        ("intent", "new", "claims-export", "--parent", "claims"),
+    ],
+)
+def test_nothing_new_is_started_under_a_closed_intent(repository, command):
+    close_claims(repository)
+    before = refs_and_changes(repository)
+
+    done = run(*command, "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert "the intent 'claims' is closed" in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_a_closed_slug_is_not_taken_up_again_on_a_branch_that_is_left(repository):
+    git(repository, "branch", "intent/claims")
+    close_claims(repository)
+    before = refs_and_changes(repository)
+
+    done = run("intent", "new", "claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert "the intent 'claims' is closed" in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_a_closing_that_is_not_on_main_refuses_nothing(repository):
+    git(repository, "switch", "-q", "-c", "close/claims")
+    close_claims(repository)
+    git(repository, "switch", "-q", "main")
+
+    done = run("branch", "new", "spec/claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout.strip()) == (0, "spec/claims")
+
+
+def test_a_closed_intent_can_still_have_an_archive_branch(repository):
+    close_claims(repository)
+
+    done = run("branch", "new", "archive/claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout.strip()) == (0, "archive/claims")
+
+
 EXPORT = {"intent/claims/tasks/03-export/task.md": task_text(2, "R2", 3, "the export")}
 
 
@@ -651,7 +719,7 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     again = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
 
     assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
-    assert listed.stdout.endswith("\t1\tFix a\n")
+    assert "\t1\tMake the change described below" in listed.stdout
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
 
 
@@ -687,3 +755,51 @@ def test_measure_show_of_an_unknown_name_is_status_3(repository):
     done = run("measure", "show", "speed", "--root", repository)
 
     assert done.exit_code == 3
+
+
+def declare(root: Path, *rows: str) -> None:
+    listed = root / ".asdlc" / "policies.md"
+    listed.parent.mkdir(exist_ok=True)
+    table = ("| Skill | Owner | Retired |", "|---|---|---|", *rows)
+    listed.write_text("\n".join(table) + "\n")
+
+
+def test_policy_list_is_what_is_in_use_in_the_files_order(tmp_path):
+    declare(
+        tmp_path,
+        "| pii-in-logs | Security team | |",
+        "| old-rule | Security team | yes |",
+        "| authoring:skills | Bruk Habtu | |",
+    )
+    listed = run("policy", "list", "--root", tmp_path)
+    assert listed.exit_code == 0
+    assert listed.stdout == "pii-in-logs\tSecurity team\nauthoring:skills\tBruk Habtu\n"
+    quiet = run("policy", "list", "-q", "--root", tmp_path)
+    assert quiet.stdout == "pii-in-logs\nauthoring:skills\n"
+    as_json = run("policy", "list", "--json", "--root", tmp_path)
+    assert json.loads(as_json.stdout) == [
+        {"name": "pii-in-logs", "owner": "Security team"},
+        {"name": "authoring:skills", "owner": "Bruk Habtu"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [None, (), ("| old-rule | Security team | yes |",)],
+    ids=["no file", "no rows", "all retired"],
+)
+def test_policy_list_prints_nothing_with_none_in_use(tmp_path, rows):
+    if rows is not None:
+        declare(tmp_path, *rows)
+    listed = run("policy", "list", "--root", tmp_path)
+    assert (listed.exit_code, listed.stdout) == (0, "")
+    as_json = run("policy", "list", "--json", "--root", tmp_path)
+    assert (as_json.exit_code, as_json.stdout) == (0, "[]\n")
+
+
+def test_policy_list_says_why_a_list_cannot_be_read(tmp_path):
+    declare(tmp_path, "| pii-in-logs | | |")
+    listed = run("policy", "list", "--json", "--root", tmp_path)
+    assert (listed.exit_code, listed.stdout) == (1, "")
+    assert ".asdlc/policies.md" in listed.stderr
+    assert "has no owner" in listed.stderr
