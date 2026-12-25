@@ -905,16 +905,38 @@ def _replay(
     plugin: str,
     model: str,
     keep: bool,
+    append: Callable[[evals.Outcome], None],
 ) -> evals.Outcome:
     """Run one case in copies of its own, and judge what the run left.
 
     A first copy shows the checks do not pass untouched. A second is run in. A
     third is never touched, and says what the second started as.
+
+    The outcome is given to `append` before the copies are removed. So is the one
+    of a run interrupted after its program started and before that.
     """
     env = evals.environment(os.environ)
+    up, written = False, False
+    printed: list[str] = []
+
+    def started() -> None:
+        nonlocal up
+        up = True
+
+    def heard(line: str) -> str | None:
+        printed.append(line)
+        return evals.isolation_problem(line)
+
+    def recorded(outcome: evals.Outcome) -> evals.Outcome:
+        nonlocal written
+        # Held: the line is written and noted, or neither.
+        with copies.held():
+            append(outcome)
+            written = True
+        return outcome
 
     def refused(why: str) -> evals.Outcome:
-        return evals.Outcome(case.name, "refused", 0.0, why)
+        return recorded(evals.Outcome(case.name, "refused", 0.0, why))
 
     graded = {}
     for path in case.grading:
@@ -924,56 +946,73 @@ def _replay(
         graded[path] = content
     clean, untouched, ran = (copies.new_folder() for _ in range(3))
     try:
-        if not copies.make_copy(root, case.start, clean):
-            return refused(f"{case.start[:7]} could not be had from this repository")
-        for name in ("settings.json", "settings.local.json"):
-            problem = evals.settings_problem(files.read_text(clean / ".claude" / name))
-            if problem:
-                return refused(problem)
-        copies.copy_folder(clean, untouched)
-        _whole(untouched, clean)
-        if not copies.write_files(untouched, graded):
-            return refused("a grading file would be written outside the copy")
-        if not _failing(untouched, case, env):
-            return refused("the checks already pass on the untouched copy")
-        copies.copy_folder(clean, ran)
-        _whole(ran, clean)
-        before = copies.manifest(ran)
-        argv = evals.command(copies.program(root), case, plugin, limit, model)
-        status, lines, stopped = copies.run(
-            argv, ran, env, _RUN_SECONDS, evals.isolation_problem
-        )
-        if keep:
-            copies.write_lines(Path(f"{ran}.jsonl"), lines)
-        if status is None:
-            return refused(stopped)
-        how = evals.ended(lines)
-        cost = limit if how.cost is None else how.cost
+        try:
+            if not copies.make_copy(root, case.start, clean):
+                return refused(
+                    f"{case.start[:7]} could not be had from this repository"
+                )
+            for name in ("settings.json", "settings.local.json"):
+                problem = evals.settings_problem(
+                    files.read_text(clean / ".claude" / name)
+                )
+                if problem:
+                    return refused(problem)
+            copies.copy_folder(clean, untouched)
+            _whole(untouched, clean)
+            if not copies.write_files(untouched, graded):
+                return refused("a grading file would be written outside the copy")
+            if not _failing(untouched, case, env):
+                return refused("the checks already pass on the untouched copy")
+            copies.copy_folder(clean, ran)
+            _whole(ran, clean)
+            before = copies.manifest(ran)
+            argv = evals.command(copies.program(root), case, plugin, limit, model)
+            status, lines, stopped = copies.run(
+                argv, ran, env, _RUN_SECONDS, heard, started
+            )
+            # A run that was stopped may not have handed over every line.
+            printed[:] = lines
+            if keep:
+                copies.write_lines(Path(f"{ran}.jsonl"), lines)
+            if status is None:
+                return refused(stopped)
+            how = evals.ended(lines)
+            cost = limit if how.cost is None else how.cost
 
-        def failed(why: str) -> evals.Outcome:
-            return evals.Outcome(case.name, "failed", cost, why, how.model)
+            def failed(why: str) -> evals.Outcome:
+                return recorded(
+                    evals.Outcome(case.name, "failed", cost, why, how.model)
+                )
 
-        if stopped:
-            return failed(stopped)
-        if not how.started:
-            return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
-        after = copies.manifest(ran)
-        ignored = copies.ignored(clean, [p for p in after if p not in before])
-        # What git would ignore is not judged, so it must not be there to steer a
-        # check either.
-        copies.remove_files(ran, sorted(ignored))
-        changed = [
-            p for p in {*before, *after} - ignored if before.get(p) != after.get(p)
-        ]
-        if out := evals.outside(changed, case.may_change):
-            return failed(f"it changed {', '.join(out)}, which the case does not allow")
-        copies.restore_git(ran, clean)
-        _whole(ran, clean)
-        if not copies.write_files(ran, graded):
-            return failed("a grading file would be written outside the copy")
-        if why := _failing(ran, case, env):
-            return failed(f"{why}; {how.error}" if how.error else why)
-        return evals.Outcome(case.name, "passed", cost, "", how.model)
+            if stopped:
+                return failed(stopped)
+            if not how.started:
+                return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
+            after = copies.manifest(ran)
+            ignored = copies.ignored(clean, [p for p in after if p not in before])
+            # What git would ignore is not judged, so it must not be there to steer a
+            # check either.
+            copies.remove_files(ran, sorted(ignored))
+            changed = [
+                p for p in {*before, *after} - ignored if before.get(p) != after.get(p)
+            ]
+            if out := evals.outside(changed, case.may_change):
+                return failed(
+                    f"it changed {', '.join(out)}, which the case does not allow"
+                )
+            copies.restore_git(ran, clean)
+            _whole(ran, clean)
+            if not copies.write_files(ran, graded):
+                return failed("a grading file would be written outside the copy")
+            if why := _failing(ran, case, env):
+                return failed(f"{why}; {how.error}" if how.error else why)
+            return recorded(evals.Outcome(case.name, "passed", cost, "", how.model))
+        except KeyboardInterrupt:
+            # Only the first signal raises, so nothing stops this.
+            if up and not written:
+                how = evals.ended(printed)
+                recorded(evals.interrupted(case.name, how.cost, limit, how.model))
+            raise
     finally:
         if keep:
             kept = (
@@ -1058,8 +1097,7 @@ def eval_start(
     began, asked = time.time(), len(found) * runs
     version = evals.plugin_version(Path(plugin).name, _checkout_commit(Path(plugin)))
 
-    def told(outcome: evals.Outcome) -> None:
-        outcomes.append(outcome)
+    def append(outcome: evals.Outcome) -> None:
         # Written as each run ends, so money spent is on record if this is stopped.
         line = evals.recorded(
             evals.Run(
@@ -1075,6 +1113,9 @@ def eval_start(
             )
         )
         copies.append_line(root / evals.RECORD, line)
+
+    def told(outcome: evals.Outcome) -> None:
+        outcomes.append(outcome)
         _emit(
             output.listing(
                 [outcome],
@@ -1091,9 +1132,11 @@ def eval_start(
             continue
         limit = evals.run_limit(spent, ceiling)
         if limit is None:
-            told(evals.Outcome(case.name, "not run", 0.0, "the ceiling is reached"))
+            skipped = evals.Outcome(case.name, "not run", 0.0, "the ceiling is reached")
+            append(skipped)
+            told(skipped)
             continue
-        outcome = _replay(root, case, limit, plugin, model, keep)
+        outcome = _replay(root, case, limit, plugin, model, keep, append)
         spent += outcome.cost
         told(outcome)
     if not copies.ignores(root, evals.RECORD):
