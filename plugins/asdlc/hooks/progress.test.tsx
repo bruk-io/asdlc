@@ -631,3 +631,26 @@ test('the intents view shows titles where there is room', async ($, on) => {
     await ui.unmount()
   }
 })
+
+test('a closed intent and its tasks are drawn as closed', async ($, on) => {
+  const state = world($, on)
+  state.answers['intent list'] = {
+    stdout: [{ ...INTENTS[1], stage: 'closed' }],
+  }
+  state.answers['task list'] = {
+    stdout: [TASKS[4], { ...TASKS[0], state: 'closed' }],
+  }
+  state.answers['requirement list'] = { stdout: [] }
+  await show($, 'claims-status')
+  const ui = await $.ui.mount({ ...pane(60), surface: 'terminal' })
+  const card = await texts(ui)
+  expect(has(card, 'nothing, it is closed')).toBe(true)
+  expect(has(card, '+ 1 done, 1 closed')).toBe(true)
+  await ui.press({ key: 'unfold' })
+  expect(has(await texts(ui), 'closed    01-status-endpoint')).toBe(true)
+  await ui.press({ key: 'back' })
+  const board = await texts(ui)
+  expect(has(board, '1 closed intent')).toBe(true)
+  expect(has(board, '1 closed task')).toBe(true)
+  await ui.unmount()
+})
