@@ -1,5 +1,6 @@
 {
-  "description": "asdlc: install the command when a session starts, lint a document as soon as Claude writes it, guard a branch before Claude pushes it, and refuse a merge or a push to main that no person allowed",
+  "description": "asdlc: install the command when a session starts, lint a document as soon as Claude writes it, guard a branch before Claude pushes it, and refuse a merge or a push to main that no person allowed; and show progress with /asdlc",
+  "modules": ["./register.tsx"],
   "hooks": {
     "SessionStart": [
       {
@@ -27,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so a grant was not removed. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run revoke",
+            "command": "asdlc=\"$(\"${CLAUDE_PLUGIN_ROOT}/scripts/command\")\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so a grant was not removed. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run revoke",
             "timeout": 60
           }
         ]
@@ -82,7 +83,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so the linter did not run. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run lint",
+            "command": "asdlc=\"$(\"${CLAUDE_PLUGIN_ROOT}/scripts/command\")\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so the linter did not run. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run lint",
             "timeout": 60
           }
         ]
@@ -94,7 +95,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so no grant was recorded. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run grant",
+            "command": "asdlc=\"$(\"${CLAUDE_PLUGIN_ROOT}/scripts/command\")\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so no grant was recorded. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run grant",
             "timeout": 60
           }
         ]
@@ -105,7 +106,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "asdlc=\"${CLAUDE_PLUGIN_DATA}/asdlc/venv/bin/asdlc\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so a grant was not removed. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run revoke",
+            "command": "asdlc=\"$(\"${CLAUDE_PLUGIN_ROOT}/scripts/command\")\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so a grant was not removed. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run revoke",
             "timeout": 60
           }
         ]

@@ -30,6 +30,7 @@ def rules(findings):
         ("intent/claims/plan.md", (Kind.PLAN, "claims", None)),
         ("intent/claims/tasks/01-a/task.md", (Kind.TASK, "claims", "01-a")),
         ("intent/claims/tasks/01-a/plan.md", (Kind.PLAN, "claims", "01-a")),
+        ("intent/claims/closed.md", (Kind.CLOSED, "claims", None)),
     ],
 )
 def test_a_path_says_what_a_document_is(path, expected):
@@ -44,6 +45,7 @@ def test_a_path_says_what_a_document_is(path, expected):
         "intent/claims/tasks/task.md",
         "spec/claims.md",
         "intent/a/b/intent.md",
+        "intent/claims/tasks/01-a/closed.md",
     ],
 )
 def test_any_other_path_is_not_a_document(path):
@@ -291,9 +293,29 @@ def test_a_file_in_the_wrong_place_is_no_document():
     [
         ("# Intent: claims status self-service\n", "claims status self-service"),
         ("\n# Task: the status panel\n## Done when\n", "the status panel"),
+        ("# Closed: claims status\n", "claims status"),
         ("# A heading with no kind\n", "A heading with no kind"),
         ("## Only a second-level heading\n", ""),
     ],
 )
 def test_a_documents_title_is_its_first_heading_without_its_kind(body, expected):
     assert documents.title(body) == expected
+
+
+def test_a_closing_has_an_author():
+    text = "---\nkind: closed\nauthor: a\n---\n# Closed: claims\n## Why\nDropped.\n"
+    document, findings = documents.parse("intent/claims/closed.md", text)
+    assert findings == ()
+    assert (document.kind, document.title) == (Kind.CLOSED, "claims")
+
+
+@pytest.mark.parametrize(
+    ("text", "rule"),
+    [
+        ("---\nkind: closed\n---\n", "frontmatter"),
+        ("---\nkind: closed\nauthor: a\nparent: b\n---\n", "frontmatter"),
+        ("---\nkind: closed\nauthor: a\n---\n### Q1: why?\n", "heading"),
+    ],
+)
+def test_what_is_wrong_inside_a_closing(text, rule):
+    assert rules(documents.parse("intent/claims/closed.md", text)[1]) == [rule]
