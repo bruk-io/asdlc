@@ -47,7 +47,11 @@ Neither the intent nor the code says. The reason those runs gave is not recorded
 
 The vanished lock was reported once and not reproduced. Building this spec does not show that the failures described in `eval-start-tests-hold-under-load` are gone. The proposal is to leave that intent as it is and to judge its failures by the output its own R1 asks for.
 
+**Decided 2026-12-25 by an agent in the owner's place:** build this spec as it is, claim no fix for the other failures, and leave the intent `eval-start-tests-hold-under-load` unchanged. Option not taken: hold this spec until the lock is reproduced and shown to be what makes those tests fail, which may never happen.
+
 ### C2: Maintenance started by something else can still stop a copy
 - owner: Bruk Habtu
 
 The intent's outcome is that a replayed task starts while maintenance is running in the repository being copied. R1 stops `asdlc`'s own git commands from starting it, and R2 covers the lock file. Maintenance that something else runs in a copy could also move objects into a pack while they are being copied. The copy would then fail with an error, as R3 asks, and the task would not start, so the outcome is not met for that case. The proposal is to accept this, because the copies are new folders that only `asdlc` and what it runs there know of. The other course is to require a copy that is retried or made by git.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept that maintenance started by something other than `asdlc` can still stop a copy. The copy then ends with an error, as R3 asks, and no run starts in it, so no file is left out without one. The intent's outcome is not met for that case. Option not taken: require a copy that is retried or made by git, which adds machinery for a case nobody has reported.
