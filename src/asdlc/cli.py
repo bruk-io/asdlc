@@ -1497,8 +1497,9 @@ def _comment(
         ]
         return pull.comment(commit, rows, left, marked, message, broken)
 
-    # The rest of the comment is measured first; the outputs get what is left.
-    room = build.ROOM - len(worded([""] * len(outputs)))
+    # The rest of the comment is measured first; the outputs get what is left,
+    # less the newline its block adds to each output that does not end with one.
+    room = build.ROOM - len(worded([""] * len(outputs))) - len(outputs)
     return build.held(worded(build.fitted(outputs, room)))
 
 
