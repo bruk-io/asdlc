@@ -239,9 +239,9 @@ def merged_pull(root: Path, number: int) -> tuple[str, str, str, str] | None:
     )
 
 
-# One thing on a timeline: GitHub's name for it, when, who, a commit's id, and
-# whether that commit is a merge.
-type EventRow = tuple[str, int, str, str, bool]
+# One thing on a timeline: GitHub's name for it, when, who, a commit's id,
+# whether that commit is a merge, and the ids of its parents.
+type EventRow = tuple[str, int, str, str, bool, tuple[str, ...]]
 
 
 def _timeline(root: Path, number: int) -> tuple[EventRow, ...] | None:
@@ -262,13 +262,16 @@ def _timeline(root: Path, number: int) -> tuple[EventRow, ...] | None:
             continue
         kind = _field(row, "event")
         parents = row.get("parents")
+        if not isinstance(parents, list):
+            parents = []
         found.append(
             (
                 kind,
                 when,
                 _field(row, "user", "login") or _field(row, "actor", "login"),
                 _field(row, "sha") if kind == "committed" else "",
-                isinstance(parents, list) and len(parents) > 1,
+                len(parents) > 1,
+                tuple(_field(parent, "sha") for parent in parents),
             )
         )
     return tuple(found)
