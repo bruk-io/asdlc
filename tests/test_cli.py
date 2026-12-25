@@ -923,7 +923,8 @@ def test_eval_list_gives_each_case_and_says_which_file_is_not_one(repository):
     assert ".asdlc/evals/b.toml" in done.stderr
 
 
-def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
+def _merged_fix(remote: Path) -> None:
+    """Merge a branch into main, and have `gh` answer for its pull request."""
     commit_files(remote, {".asdlc/checks": "true\n"}, "checks")
     git(remote, "push", "-q", "origin", "main")
     git(remote, "switch", "-q", "-c", "fix/a")
@@ -941,6 +942,10 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     program.chmod(0o755)
     git(remote, "config", "asdlc.gh", str(program))
 
+
+def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
+    _merged_fix(remote)
+
     done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
     listed = run("eval", "list", "--root", remote)
     again = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
@@ -948,6 +953,23 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
     assert "\t1\tMake the change described below" in listed.stdout
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
+
+
+def test_eval_new_prints_the_path_as_json(remote, gh):
+    _merged_fix(remote)
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--json", "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert json.loads(done.stdout) == ".asdlc/evals/fix-a.toml"
+
+
+def test_eval_new_prints_the_plain_path_when_quiet(remote, gh):
+    _merged_fix(remote)
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "-q", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
 
 
 def test_eval_new_starts_a_case_where_the_branch_last_took_main_in(remote, gh):
@@ -1085,6 +1107,18 @@ def test_first_pass_ci_has_no_number_when_check_runs_are_missing(remote):
     assert row[3:6] == ["-", "0", "GitHub did not answer"]
     assert shown.stdout == ""
     assert "GitHub did not answer" in shown.stderr
+
+
+def test_measure_list_since_a_date_runs_the_period_until_now(remote):
+    _github_with_check_runs(remote, total=1, given=1)
+
+    listed = run(
+        *("measure", "list", "--since", "2025-01-01", "--json", "--root", remote)
+    )
+
+    rows = json.loads(listed.stdout)
+    (row,) = [row for row in rows if row["name"] == "merged-per-week"]
+    assert 0 < row["value"] < 1
 
 
 def test_measure_list_outside_a_repository_is_status_4(tmp_path):
