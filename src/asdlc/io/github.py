@@ -1,4 +1,4 @@
-"""What GitHub knows and git does not: the open pull requests, and their branches.
+"""What GitHub knows and git does not: pull requests, their timelines and checks.
 
 Everything here goes through one program: the one the git config key `asdlc.gh`
 names, and `gh` when the key is not set. Listing and opening pull requests, and
@@ -13,6 +13,9 @@ on 2026-11-18, with pull request #101.
 import json
 import re
 import subprocess
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 from asdlc.io import git
@@ -21,6 +24,8 @@ from asdlc.io.git import Ran
 # gh fills `{owner}` and `{repo}` from the repository it runs in.
 _PULLS = "repos/{owner}/{repo}/pulls"
 _SPACE = re.compile(r"\s*")
+# How many requests are made at once when many are needed.
+_AT_ONCE = 8
 
 
 def program(root: Path) -> str:
@@ -162,3 +167,131 @@ def set_ready(root: Path, number: int, ready: bool) -> Ran:
     """
     undo = () if ready else ("--undo",)
     return _run(root, "pr", "ready", str(number), *undo)
+
+
+def _time(value: object) -> int | None:
+    """Read a time as GitHub writes it, in seconds; None when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return int(datetime.fromisoformat(value).timestamp())
+    except ValueError:
+        return None
+
+
+def _field(row: object, *path: str) -> str:
+    """Give the text at a path of keys; empty when it is not there."""
+    for key in path:
+        row = row.get(key) if isinstance(row, dict) else None
+    return row if isinstance(row, str) else ""
+
+
+# A closed pull request, as it is handed back: number, branch, author, when it
+# was opened, when it was merged or None, its merge commit, draft or not.
+type ClosedRow = tuple[int, str, str, int, int | None, str, bool]
+
+
+def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | None:
+    """List every closed pull request, merged or not; None as `open_pulls` is."""
+    answer = _answer(root, "api", "--paginate", f"{_PULLS}?state=closed&per_page=100")
+    rows = None if answer is None else _pages(answer)
+    if rows is None:
+        return None
+    found = []
+    for row in rows:
+        opened = _time(_field(row, "created_at"))
+        branch = _field(row, "head", "ref")
+        if opened is None or not branch or not isinstance(row.get("number"), int):
+            return None
+        merged = _time(row.get("merged_at"))
+        found.append(
+            (
+                row["number"],
+                branch,
+                _field(row, "user", "login"),
+                opened,
+                merged,
+                _field(row, "merge_commit_sha"),
+                row.get("draft") is True,
+            )
+        )
+    return tuple(found)
+
+
+# One thing on a timeline: GitHub's name for it, when, who, a commit's id, and
+# whether that commit is a merge.
+type EventRow = tuple[str, int, str, str, bool]
+
+
+def _timeline(root: Path, number: int) -> tuple[EventRow, ...] | None:
+    route = f"repos/{{owner}}/{{repo}}/issues/{number}/timeline?per_page=100"
+    answer = _answer(root, "api", "--paginate", route)
+    rows = None if answer is None else _pages(answer)
+    if rows is None:
+        return None
+    found = []
+    for row in rows:
+        # A commit is dated by its committer, a review by when it was sent.
+        when = _time(
+            _field(row, "created_at")
+            or _field(row, "submitted_at")
+            or _field(row, "committer", "date")
+        )
+        if when is None:
+            continue
+        kind = _field(row, "event")
+        parents = row.get("parents")
+        found.append(
+            (
+                kind,
+                when,
+                _field(row, "user", "login") or _field(row, "actor", "login"),
+                _field(row, "sha") if kind == "committed" else "",
+                isinstance(parents, list) and len(parents) > 1,
+            )
+        )
+    return tuple(found)
+
+
+def timelines(
+    root: Path, numbers: Iterable[int]
+) -> dict[int, tuple[EventRow, ...]] | None:
+    """Give each pull request's timeline; None when any one could not be read."""
+    asked = list(numbers)
+    with ThreadPoolExecutor(_AT_ONCE) as pool:
+        read = list(pool.map(lambda number: _timeline(root, number), asked))
+    if None in read:
+        return None
+    return dict(zip(asked, read, strict=True))
+
+
+def _check_runs(root: Path, sha: str) -> tuple[tuple[str, str, int], ...] | None:
+    route = f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?filter=all"
+    answer = _answer(root, "api", f"{route}&per_page=100")
+    try:
+        runs = json.loads(answer)["check_runs"] if answer is not None else None
+    except ValueError, KeyError, TypeError:
+        return None
+    if not isinstance(runs, list):
+        return None
+    return tuple(
+        (
+            _field(run, "name"),
+            _field(run, "conclusion"),
+            _time(_field(run, "started_at")) or 0,
+        )
+        for run in runs
+    )
+
+
+def check_runs(
+    root: Path, shas: Iterable[str]
+) -> dict[str, tuple[tuple[str, str, int], ...] | None]:
+    """Give the check runs of each commit, each `(name, conclusion, started)`.
+
+    A commit whose runs could not be read has None.
+    """
+    asked = list(shas)
+    with ThreadPoolExecutor(_AT_ONCE) as pool:
+        read = list(pool.map(lambda sha: _check_runs(root, sha), asked))
+    return dict(zip(asked, read, strict=True))

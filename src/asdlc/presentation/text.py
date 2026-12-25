@@ -102,7 +102,7 @@ def amount(value: float | None, unit: Unit) -> str:
     if unit is Unit.SHARE:
         return f"{value:.0%}"
     if unit is Unit.CHANGES:
-        return f"{value:g}"
+        return f"{round(value, 2):g}"
     for size, name in ((86400, "d"), (3600, "h"), (60, "m")):
         if value >= size:
             return f"{value / size:.1f}{name}"
@@ -112,6 +112,7 @@ def amount(value: float | None, unit: Unit) -> str:
 def measure_line(measure: Measure) -> str:
     i = measure.indicator
     said = [measure.note]
+    said += [f"{name} {amount(value, measure.unit)}" for name, value in measure.parts]
     if i.stand_in:
         said.append(f"stand-in: {i.stand_in}")
     return "\t".join(

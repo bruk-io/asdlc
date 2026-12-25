@@ -461,6 +461,21 @@ def history(root: Path, ref: str) -> tuple[tuple[str, int, str, tuple[str, ...]]
     return tuple(found)
 
 
+def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
+    """Give, for each merge on a ref's own line, the files it brought in or removed."""
+    listed = _git(
+        root,
+        *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
+        *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        *("--format=%x1e%H", ref),
+    )
+    found = {}
+    for record in (listed or "").split("\x1e")[1:]:
+        id, _, rest = record.partition("\n")
+        found[id] = tuple(line for line in rest.split("\n") if line)
+    return found
+
+
 def merge(root: Path, ref: str) -> bool:
     """Merge a ref into the checkout's branch; False when it did not merge cleanly.
 

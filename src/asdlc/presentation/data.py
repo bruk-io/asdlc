@@ -76,5 +76,6 @@ def measure(found: Measure) -> dict[str, object]:
         "unit": found.unit,
         "count": len(found.basis),
         "note": found.note,
+        "parts": dict(found.parts),
         "stand_in": i.stand_in,
     }
