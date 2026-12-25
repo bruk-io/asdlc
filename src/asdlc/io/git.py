@@ -386,6 +386,31 @@ def push_claim(root: Path, branch: str) -> Ran:
     return Ran(done.returncode == 0, done.stdout, done.stderr)
 
 
+def remote_branch(root: Path, branch: str) -> str | None:
+    """Ask the remote itself for the commit it has a branch at.
+
+    Give the commit, `""` when the remote has no such branch, or None when it
+    could not be asked. What the last fetch brought is not read. Git is told not
+    to ask for credentials.
+    """
+    target = f"refs/heads/{branch}"
+    done = subprocess.run(
+        ["git", "-C", str(root), "ls-remote", "origin", target],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    if done.returncode != 0:
+        return None
+    # A pattern also matches the end of a longer ref, so the name is compared.
+    for line in done.stdout.splitlines():
+        commit, _, ref = line.partition("\t")
+        if ref == target:
+            return commit
+    return ""
+
+
 def push(root: Path, branch: str, commit: str, expected: str) -> Ran:
     """Push one commit to a branch, while the remote still has it at `expected`.
 
