@@ -19,11 +19,15 @@ This holds also when the clone holds every commit made since that date.
 
 ### R5: In a shallow clone, `asdlc measure show` for one of those six says on stderr that the clone is shallow, without `-v`
 
-### R6: In a shallow clone, every other indicator has the same value and note as in a full clone
+### R6: In a shallow clone, every other indicator has the same value and note as in a full clone, except as R8 says
 
 For the same `main`, the same answers from GitHub and the same eval record.
 
-### R7: In a full clone, every indicator has the same value and note as today
+### R7: In a full clone, this work changes no indicator's value or note
+
+### R8: In a shallow clone, when a merged pull request would be left out because `main` as the clone holds it has neither of its commits, every indicator that reads when a pull request was merged gives no value, and its note says that the clone is shallow
+
+The two commits are the last one of its branch and its merge commit. Only `measures-count-merges-into-main` leaves a merged pull request out this way, so until that is built there is nothing for this to do.
 
 ## Design
 
@@ -35,6 +39,8 @@ A clone is shallow when `git rev-parse --is-shallow-repository` says so, whateve
 - `src/asdlc/presentation/text.py` and `data.py` need no change: both already give a measure's note.
 - `README.md` says under "Measures" that these six have no value in a shallow clone.
 - Tests: the decision on plain data in `tests/domain`, what git answers for a shallow and a full clone in `tests/io/`, and one run of the command in a shallow clone.
+
+Whichever of this and `measures-count-merges-into-main` is built second also does R8, in `domain/measures.py`.
 
 asdlc does not complete the history, and its fetch stays as it is (C1).
 
@@ -72,7 +78,11 @@ The proposal is to show them as missing. Measuring then brings nothing into a cl
 
 If the history is to be completed instead, R1 to R5 and the design have to change, and the spec would have to say what is shown when the history cannot be fetched.
 
+Decided 2026-12-25 by an agent in the owner's place: show the values as missing. Not taken: completing the history.
+
 ### C2: Requirements in force say that these indicators have values
 - owner: asdlc-loop
 
 `measuring-asdlc.R4`, `measuring-asdlc.R5` and `measuring-asdlc.R6` say that these indicators have values, and R1 here gives them none in a shallow clone. As written, both cannot hold there. The proposal is to leave them in force and replace none: they hold where the history is whole, and `measuring-asdlc.R1` already allows an indicator to give why it has no value.
+
+Decided 2026-12-25 by an agent in the owner's place: leave `measuring-asdlc.R4` to `R6` in force and replace none: they hold where the history is whole. Not taken: replacing them with requirements that name the shallow clone.
