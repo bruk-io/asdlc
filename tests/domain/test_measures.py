@@ -265,3 +265,10 @@ def test_a_merge_the_clone_does_not_have_gives_no_match_or_miss():
     built = pull(1, "task/a/01-x", files=None)
 
     assert asked(built, planned={"a": ("x.py",)})["diff-matches-plan"].value is None
+
+
+def test_a_branch_merely_called_build_is_not_a_build():
+    of = asked(pull(1, "build/installer"), pull(2, "task/a/01-x"))
+
+    assert [c.what for c in of["review-time"].basis] == ["#2 task/a/01-x"]
+    assert [c.what for c in of["gate-waiting"].basis] == ["#2 task/a/01-x"]
