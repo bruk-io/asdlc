@@ -73,12 +73,24 @@ From the intent. Its proposed outcome names `branch new` among the commands that
 
 In a clone that is behind, `intent new` makes `intent/<slug>` from an older `main`. From reading `intent_new` in `src/asdlc/cli.py`, it can also miss that the slug, or the parent, was closed on the remote. The intent's problem is about the document after a merge, and its outcomes leave this command out. Proposed: fetch there too, the same way, as a requirement added to this spec if the owner wants it. As written, it is not changed.
 
+**Decided 2026-12-25 by an agent in the owner's place:** `intent new` is not changed, and no requirement is added. The intent's outcomes leave it out. That it does not fetch is left to be captured as its own intent.
+
+Not taken: a requirement here that `intent new` fetches too.
+
 ### C2: `asdlc intent close` can refuse a just-merged intent for the same reason
 - owner: asdlc-loop
 
 `intent_close` asks `waiting` against `main` as last fetched, so from reading the code it can say a merged `intent.md` is not on `main` yet. This was not run. The intent does not name the command. Proposed: leave it, unless the owner wants it in this spec.
 
+**Decided 2026-12-25 by an agent in the owner's place:** `intent close` is left as it is. The intent does not name it, and what it does today is refuse, which lets nothing through.
+
+Not taken: fetching in `intent close` as part of this spec.
+
 ### C3: A clone that does not fetch the remote's `main` is still refused
 - owner: asdlc-loop
 
 The fetch follows the clone's own fetch settings. A clone made with `--single-branch` of another branch does not bring `main` in, so R1 to R4 are not stated for it, although the intent's outcome speaks of any clone that has not fetched. Proposed: accept this. Bringing in a branch the clone was not set up to fetch is a choice for the owner.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept the limit. R1 to R4 stay stated for a clone that fetches the remote's `main`, and a clone that does not is refused as today.
+
+Not taken: fetching `main` by name in a clone that was not set up to bring it in.
