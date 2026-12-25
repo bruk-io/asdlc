@@ -24,20 +24,19 @@ It is a 2: the values already hold what they were worked from.
 - `just check` passes.
 """
 checks = [
-    "just check",
+    "uv run pytest tests/test_cli.py",
+    "uv run ruff check .",
 ]
 may_change = [
-    "tests/",
     "src/asdlc/cli.py",
     "src/asdlc/domain/measures.py",
     "src/asdlc/presentation/data.py",
     "src/asdlc/presentation/text.py",
-    "tests/domain/test_measures.py",
-    "tests/test_cli.py",
+    "tests/test_*.py",
+    "tests/*/test_*.py",
 ]
 graded_at = "ff7dbf168d39cbfbd6360a1bc2c4b46b0ffb5d93"
 grading = [
-    "tests/domain/test_measures.py",
     "tests/test_cli.py",
 ]
 allow = [

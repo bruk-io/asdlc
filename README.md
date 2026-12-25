@@ -186,6 +186,7 @@ Both run on your machine and need no CI.
 **Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
 
 - They are few, so each is printed with the number of changes behind it.
+- The build measures count pull requests from `task/` and `change/` branches only.
 - "First pass" leaves merges of `main` into a branch out of the commits that follow ready.
 - The first review is the first by anyone but the author, which may be a bot.
 - `--since` dates rework of an intent or spec by when the first spec or plan appeared, and an unmerged pull request by its opening.
@@ -193,9 +194,9 @@ Both run on your machine and need no CI.
 
 **Eval cases** are real tasks replayed, in `.asdlc/evals/<name>.toml`: `from` (a commit), `prompt`, `checks`, `may_change`, `grading` with `graded_at`, and `allow`, the commands a run may use besides the checks. `asdlc eval new` drafts one from a merged pull request; read it over before you rely on it. These are not the skill cases under `plugins/asdlc/evals/`, which `just eval` runs.
 
-`asdlc eval start` costs money: at most $15 a time unless `--max-cost-usd` says otherwise, with no run over $4. A run passes when every check passes and nothing outside `may_change` changed. Each is recorded in `.asdlc/eval-results.jsonl`, which git should ignore. The record stays in the checkout it was made in.
+`asdlc eval start` costs money. Its ceiling is $15 a time unless `--max-cost-usd` says otherwise: no run is given more than $4, and $1 is held back, because `claude` looks at its budget between turns only and a run can end a little over. A run passes when every check passes and nothing outside `may_change` changed. A case whose checks already pass untouched is refused. The command exits 1 when the share that passed is under `--threshold`, which is every run unless said otherwise. Each is recorded in `.asdlc/eval-results.jsonl`, which git should ignore. The record stays in the checkout it was made in.
 
-**It is not a sandbox.** A run loads only the project's settings, with no MCP servers and no variable your shell exported, and its copy has no remote. But the checks, and any command in `allow`, execute code the run wrote, as you: it can read your files and use your logins. `docs/eval-isolation.md` says what was tried.
+**It is not a sandbox.** A run loads only the project's settings, with no MCP servers. Of your environment it gets `HOME`, `USER`, `PATH`, `TMPDIR` and `LANG` and nothing else, and its copy has no remote. But the checks, and any command in `allow`, execute code the run wrote, as you: it can read your files and use your logins. `docs/eval-isolation.md` says what was tried.
 
 ## Code
 
@@ -203,7 +204,7 @@ The repository is a marketplace with two parts. `plugins/asdlc/` is the Claude C
 
 ## What is built, and what is not
 
-Built: the document format and its lint, scaffold commands for each document, task and intent state read from git, requirements and lineage, the guard as one function behind `asdlc branch check` and the hook before a push, lint after each document edit, four templates, a worked example, `asdlc task start` and `asdlc task stop` with the checks in `.asdlc/checks`, the merge gate, and the measures and replayed-task evals. Five skills, `capturing-intent`, `generating-a-spec`, `generating-a-plan`, `generating-tasks` and `building-a-task`, each with its eval cases under `plugins/asdlc/evals/`, and `allow-merge`, which only a person can load.
+Built: the document format and its lint, scaffold commands for each document, task and intent state read from git, requirements and lineage, the guard as one function behind `asdlc branch check` and the hook before a push, lint after each document edit, four templates, a worked example, `asdlc task start` and `asdlc task stop` with the checks in `.asdlc/checks`, the merge gate, and the measures and replayed-task evals. No replayed-task suite has been run for real yet. Five skills, `capturing-intent`, `generating-a-spec`, `generating-a-plan`, `generating-tasks` and `building-a-task`, each with its eval cases under `plugins/asdlc/evals/`, and `allow-merge`, which only a person can load.
 
 Not built yet:
 

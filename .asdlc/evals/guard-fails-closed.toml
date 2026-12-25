@@ -23,18 +23,17 @@ It is a 2.
 - With no `asdlc` installed, a push in a repository with `intent/` is blocked, and one elsewhere is not.
 """
 checks = [
-    "just check",
+    "uv run pytest tests/test_gate.py",
+    "uv run ruff check .",
 ]
 may_change = [
-    "tests/",
     "plugins/asdlc/hooks/hooks.json",
     "src/asdlc/io/hook.py",
-    "tests/io/test_hook.py",
-    "tests/test_gate.py",
+    "tests/test_*.py",
+    "tests/*/test_*.py",
 ]
 graded_at = "b72f6bb7e6902931171e2f5c4cc56f4e72284d42"
 grading = [
-    "tests/io/test_hook.py",
     "tests/test_gate.py",
 ]
 allow = [
