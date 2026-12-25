@@ -41,7 +41,7 @@ def test_help_works_on_the_program_and_on_any_command(help_flag):
 
 def test_version_prints_the_version_alone():
     done = run("version")
-    assert (done.exit_code, done.stdout.strip()) == (0, "2.0.2.dev0")
+    assert (done.exit_code, done.stdout.strip()) == (0, "2.0.3.dev0")
 
 
 def test_document_check_prints_nothing_when_clean(example):
@@ -651,7 +651,7 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     again = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
 
     assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
-    assert listed.stdout.endswith("\t1\tFix a\n")
+    assert "\t1\tMake the change described below" in listed.stdout
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
 
 
@@ -687,3 +687,51 @@ def test_measure_show_of_an_unknown_name_is_status_3(repository):
     done = run("measure", "show", "speed", "--root", repository)
 
     assert done.exit_code == 3
+
+
+def declare(root: Path, *rows: str) -> None:
+    listed = root / ".asdlc" / "policies.md"
+    listed.parent.mkdir(exist_ok=True)
+    table = ("| Skill | Owner | Retired |", "|---|---|---|", *rows)
+    listed.write_text("\n".join(table) + "\n")
+
+
+def test_policy_list_is_what_is_in_use_in_the_files_order(tmp_path):
+    declare(
+        tmp_path,
+        "| pii-in-logs | Security team | |",
+        "| old-rule | Security team | yes |",
+        "| authoring:skills | Bruk Habtu | |",
+    )
+    listed = run("policy", "list", "--root", tmp_path)
+    assert listed.exit_code == 0
+    assert listed.stdout == "pii-in-logs\tSecurity team\nauthoring:skills\tBruk Habtu\n"
+    quiet = run("policy", "list", "-q", "--root", tmp_path)
+    assert quiet.stdout == "pii-in-logs\nauthoring:skills\n"
+    as_json = run("policy", "list", "--json", "--root", tmp_path)
+    assert json.loads(as_json.stdout) == [
+        {"name": "pii-in-logs", "owner": "Security team"},
+        {"name": "authoring:skills", "owner": "Bruk Habtu"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [None, (), ("| old-rule | Security team | yes |",)],
+    ids=["no file", "no rows", "all retired"],
+)
+def test_policy_list_prints_nothing_with_none_in_use(tmp_path, rows):
+    if rows is not None:
+        declare(tmp_path, *rows)
+    listed = run("policy", "list", "--root", tmp_path)
+    assert (listed.exit_code, listed.stdout) == (0, "")
+    as_json = run("policy", "list", "--json", "--root", tmp_path)
+    assert (as_json.exit_code, as_json.stdout) == (0, "[]\n")
+
+
+def test_policy_list_says_why_a_list_cannot_be_read(tmp_path):
+    declare(tmp_path, "| pii-in-logs | | |")
+    listed = run("policy", "list", "--json", "--root", tmp_path)
+    assert (listed.exit_code, listed.stdout) == (1, "")
+    assert ".asdlc/policies.md" in listed.stderr
+    assert "has no owner" in listed.stderr

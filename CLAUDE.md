@@ -14,7 +14,7 @@ A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. This is v
 
 - **lint** (`asdlc document check`) judges the documents: are they well formed and consistent with each other? It reads files only.
 - **guard** (`asdlc branch check`, and the hook before `git push`) judges a change: may this branch touch these files yet?
-- **eval** judges the agent: does it still do the job under this configuration? Its cases are under `plugins/asdlc/evals/`, and `just eval` runs them.
+- **eval** judges the agent: does it still do the job under this configuration? There are two kinds. A skill's cases are under `plugins/asdlc/evals/`, and `just eval` runs them. A replayed task is under `.asdlc/evals/`, and `asdlc eval start` runs it. Both spend money, and neither is part of `just check`.
 - **gate** means a person's decision, recorded as a merge. It is never the name of a command.
 - **check** is a verb: validate without changing anything. Lint and guard are both a `check`, on different nouns.
 
