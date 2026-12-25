@@ -1,5 +1,6 @@
 """The copies an eval runs in, and the programs run in them."""
 
+import functools
 import hashlib
 import os
 import shutil
@@ -17,9 +18,27 @@ _WAIT = 0.2
 _CHUNK = 1 << 20
 
 
+@functools.cache
+def _repository_variables() -> frozenset[str]:
+    """Ask git for the variables that tie it to one repository."""
+    asked = ["git", "rev-parse", "--local-env-vars"]
+    done = subprocess.run(asked, capture_output=True, text=True, check=True)
+    return frozenset(done.stdout.split())
+
+
+def _environment() -> dict[str, str]:
+    """Give the environment git is run with, so that `-C` decides the repository."""
+    left_out = _repository_variables()
+    return {name: value for name, value in os.environ.items() if name not in left_out}
+
+
 def _git(folder: Path, *args: str, stdin: str | None = None) -> str | None:
     done = subprocess.run(
-        ["git", "-C", str(folder), *args], capture_output=True, text=True, input=stdin
+        ["git", "-C", str(folder), *args],
+        capture_output=True,
+        text=True,
+        input=stdin,
+        env=_environment(),
     )
     return done.stdout if done.returncode == 0 else None
 
@@ -166,6 +185,7 @@ def file_bytes(root: Path, commit: str, path: str) -> bytes | None:
     done = subprocess.run(
         ["git", "-C", str(root), "cat-file", "blob", f"{commit}:{path}"],
         capture_output=True,
+        env=_environment(),
     )
     return done.stdout if done.returncode == 0 else None
 

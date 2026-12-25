@@ -5,6 +5,7 @@ The grammar is `asdlc <noun> <verb> [target] [flags]`.
 
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,74 @@ def test_verbose_puts_diagnostics_on_stderr_only(example):
 def broken(repository):
     (repository / "intent" / "claims" / "spec.md").write_text("---\nkind: plan\n---\n")
     return repository
+
+
+@pytest.mark.parametrize(
+    "command", [("document", "check"), ("requirement", "list")], ids=" ".join
+)
+def test_a_root_that_does_not_exist_is_refused_by_name(tmp_path, command):
+    missing = tmp_path / "no-such-folder"
+    result = run(*command, "--root", missing)
+    assert result.exit_code == 2
+    assert str(missing) in result.stderr
+    assert result.stdout == ""
+
+
+CHECK_AND_LIST = [("document", "check"), ("requirement", "list")]
+
+
+def nested_project(repository):
+    """Put a folder with an `intent/` of its own below the repository's top."""
+    folder = repository / "examples" / "one"
+    intent = folder / "intent" / "refunds"
+    intent.mkdir(parents=True)
+    (intent / "intent.md").write_text(
+        "---\nkind: intent\nauthor: a\n---\n# Intent: refunds\n"
+    )
+    (intent / "spec.md").write_text(
+        "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    )
+    return folder
+
+
+@pytest.mark.parametrize("command", CHECK_AND_LIST, ids=" ".join)
+@pytest.mark.parametrize(
+    ("below", "why"),
+    [
+        ("intent/claims", "below the repository's top"),
+        ("examples/one", "below the repository's top"),
+        (".git", "inside git's own folder"),
+    ],
+)
+def test_a_bare_run_away_from_the_top_is_refused(
+    repository, monkeypatch, command, below, why
+):
+    nested_project(repository)
+    monkeypatch.chdir(repository / below)
+    result = run(*command)
+    assert result.exit_code == 2
+    assert why in result.stderr
+    assert result.stdout == ""
+
+
+def test_a_named_folder_below_the_top_has_its_own_documents_read(
+    repository, monkeypatch
+):
+    folder = nested_project(repository)
+    monkeypatch.chdir(folder)
+    listed = run("requirement", "list", "--root", ".")
+    assert listed.exit_code == 0
+    assert listed.stdout.split("\t")[0] == "refunds.R1"
+    checked = run("document", "check", "--root", folder, "-v")
+    assert f"read 2 documents under {folder}/intent" in checked.stderr
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["bare", "named"])
+def test_a_repository_with_no_intent_folder_passes(repository, monkeypatch, named):
+    shutil.rmtree(repository / "intent")
+    monkeypatch.chdir(repository)
+    result = run("document", "check", *(["--root", repository] if named else []))
+    assert (result.exit_code, result.stdout, result.stderr) == (0, "", "")
 
 
 def test_document_check_fails_with_one_finding_per_line(repository):
@@ -814,6 +883,42 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
     assert "\t1\tMake the change described below" in listed.stdout
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
+
+
+def test_eval_new_starts_a_case_where_the_branch_last_took_main_in(remote, gh):
+    commit_files(remote, {".asdlc/checks": "true\n"}, "checks")
+    git(remote, "push", "-q", "origin", "main")
+    git(remote, "switch", "-q", "-c", "fix/a")
+    commit_files(remote, {"a.py": "x"}, "fix")
+    git(remote, "switch", "-q", "main")
+    commit_files(remote, {"tests/test_needed.py": "n"}, "needed")
+    taken = git(remote, "rev-parse", "HEAD").strip()
+    git(remote, "switch", "-q", "fix/a")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", "main")
+    commit_files(remote, {"tests/test_a.py": "y"}, "test the fix")
+    tip = git(remote, "rev-parse", "HEAD").strip()
+    git(remote, "switch", "-q", "main")
+    commit_files(remote, {"tests/test_later.py": "z"}, "later")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", "fix/a")
+    merge = git(remote, "rev-parse", "HEAD").strip()
+    answer = remote.parent / "one.json"
+    answer.write_text(
+        '{"head": {"ref": "fix/a"}, "title": "Fix a", "body": "Because.",'
+        f' "merged_at": "2026-01-01T00:00:00Z", "merge_commit_sha": "{merge}"}}'
+    )
+    program = remote.parent / "one-gh"
+    program.write_text(f'#!/bin/sh\nexec cat "{answer}"\n')
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    case = tomllib.loads((remote / ".asdlc/evals/fix-a.toml").read_text())
+    differs = git(remote, "diff", "--no-renames", "--name-only", taken, f"{merge}^2")
+    assert (case["from"], case["graded_at"]) == (taken, tip)
+    assert case["may_change"] == differs.split()
+    assert case["grading"] == ["tests/test_a.py"]
 
 
 def test_measure_list_gives_a_line_for_every_indicator(repository):

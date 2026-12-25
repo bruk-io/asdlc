@@ -5,6 +5,7 @@ No header and no alignment, so the bytes are the same piped or not.
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.evals import Case, Outcome, Suite
@@ -103,6 +104,27 @@ def unlisted_pulls(slug: str) -> str:
     return warning(
         "the open pull requests could not be listed, so look for those of "
         f"'{slug}' yourself"
+    )
+
+
+def missing_folder(root: Path) -> str:
+    """Say that the folder a command was to read does not exist."""
+    return f"the folder {root} does not exist"
+
+
+def below_top(top: Path) -> str:
+    """Say that a command with no `--root` was run below the repository's top."""
+    return (
+        f"this folder is below the repository's top, {top}: run the command there, "
+        "or give --root"
+    )
+
+
+def in_git_folder() -> str:
+    """Say that a command with no `--root` was run inside git's own folder."""
+    return (
+        "this folder is inside git's own folder: run the command from the working "
+        "tree, or give --root"
     )
 
 

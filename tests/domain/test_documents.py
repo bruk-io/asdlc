@@ -319,3 +319,103 @@ def test_a_closing_has_an_author():
 )
 def test_what_is_wrong_inside_a_closing(text, rule):
     assert rules(documents.parse("intent/claims/closed.md", text)[1]) == [rule]
+
+
+def spec_with(body):
+    text = f"---\nkind: spec\n---\n# Spec: b\n\n## Requirements\n\n{body}\n"
+    return documents.parse("intent/b/spec.md", text)
+
+
+HEADING = "### R1: Status updates"
+
+# Each way the line is written and not read, and the line that is to be quoted.
+UNREAD = [
+    pytest.param("- replaces:a.R1", "- replaces:a.R1", id="no-space"),
+    pytest.param("- Replaces: a.R1", "- Replaces: a.R1", id="capital"),
+    pytest.param("* replaces: a.R1", "* replaces: a.R1", id="asterisk"),
+    pytest.param(
+        "Some detail.\n\n- replaces: a.R1", "- replaces: a.R1", id="after-detail"
+    ),
+    pytest.param("## Design\n\n- replaces: a.R1", "- replaces: a.R1", id="in-design"),
+]
+
+
+@pytest.mark.parametrize(("shape", "line"), UNREAD)
+def test_a_replaces_line_that_was_not_read_is_a_finding(shape, line):
+    spec, findings = spec_with(f"{HEADING}\n{shape}")
+    assert findings == (
+        documents.Finding(
+            "intent/b/spec.md",
+            "property",
+            f"'{line}' was not read, so it replaces nothing: write "
+            "'- replaces: <intent>.R<n>' directly under the requirement's heading",
+        ),
+    )
+    assert "replaces" not in spec.items[0].props
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "+ replaces: a.R1",
+        "  - replaces: a.R1",
+        "- replaces : a.R1",
+        "- REPLACES:r12",
+        "- Replaces: `a.r1`",
+        "* replaces: claims-status.R3, which is slow",
+    ],
+)
+def test_any_spelling_of_the_line_that_names_a_requirement_is_reported(line):
+    findings = spec_with(f"{HEADING}\n\nDetail.\n\n{line}")[1]
+    assert rules(findings) == ["property"]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "- replaces: a.R1",
+        "- replaces: a.R1\n- answer: x",
+        "- answer: x\n- replaces: a.R1",
+    ],
+)
+def test_a_replaces_line_under_its_heading_is_read_and_not_reported(lines):
+    spec, findings = spec_with(f"{HEADING}\n{lines}")
+    assert spec.items[0].props["replaces"] == "a.R1"
+    assert not [f for f in findings if "was not read" in f.message]
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [("```", "```"), ("  ```text", "  ```"), ("~~~", "~~~")],
+    ids=["backticks", "indented", "tildes"],
+)
+@pytest.mark.parametrize(("shape", "line"), UNREAD)
+def test_a_replaces_line_inside_a_code_fence_is_an_example(
+    opening, closing, shape, line
+):
+    spec, findings = spec_with(f"{HEADING}\n\n{opening}\n{shape}\n{closing}")
+    assert findings == ()
+    assert all("replaces" not in item.props for item in spec.items)
+
+
+def test_a_fence_is_closed_only_by_the_marker_that_opened_it():
+    body = f"{HEADING}\n\n```\n~~~\n```\n\n- Replaces: a.R1"
+    assert rules(spec_with(body)[1]) == ["property"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- Replaces: the old script",
+        "- Replaces: R2D2",
+        "- replace: a.R1",
+        "replaces: a.R1",
+    ],
+)
+def test_a_line_that_is_not_a_replaces_item_is_prose(line):
+    assert spec_with(f"{HEADING}\n\nDetail.\n\n{line}")[1] == ()
+
+
+def test_only_a_spec_is_read_for_an_unread_replaces_line():
+    text = "---\nkind: intent\nauthor: a\n---\n# Intent: a\n\n* replaces: a.R1\n"
+    assert documents.parse("intent/a/intent.md", text)[1] == ()
