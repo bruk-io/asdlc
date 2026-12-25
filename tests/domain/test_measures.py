@@ -114,8 +114,23 @@ def pull(
     draft: bool = False,
     author: str = "ann",
     files: tuple[str, ...] = (),
+    base: str = "main",
+    head: str = "",
+    merge: str = "",
 ) -> PullRequest:
-    return PullRequest(number, branch, author, opened, merged, draft, events, files)
+    return PullRequest(
+        number,
+        branch,
+        author,
+        opened,
+        merged,
+        draft,
+        events,
+        files,
+        base,
+        head,
+        merge,
+    )
 
 
 def asked(*pulls: PullRequest, checks=None, planned=None) -> dict:
@@ -412,4 +427,103 @@ def test_a_shallow_clone_changes_no_other_indicator(pulls):
     shallow, whole = shallow_and_whole(pulls)
 
     others = set(whole) - NEEDS_HISTORY
+    assert {n: shallow[n] for n in others} == {n: whole[n] for n in others}
+
+
+# The indicators that read when a pull request was merged.
+READS_MERGES = (
+    "intent-survival",
+    "first-pass-merges",
+    "plan-to-merge",
+    "rework-cycles",
+    "diff-matches-plan",
+    "time-to-first-merge",
+    "merged-per-week",
+    "first-pass-ci",
+    "review-time",
+    "first-review",
+    "gate-waiting",
+)
+
+
+def stacked(base: str, merged: int | None = 1000) -> list[PullRequest]:
+    """Give pull requests merged into `base` that every such indicator would count."""
+    events = (made(300, "s1"), READY, event("reviewed", 500, who="bob"))
+    on = {"base": base, "merged": merged}
+    return [
+        pull(1, "intent/claims", events=(READY,), head="h1", merge="m1", **on),
+        pull(2, "plan/claims", events=(READY,), head="h2", merge="m2", **on),
+        pull(
+            3,
+            "task/claims/01-x",
+            events=events,
+            files=("app.py",),
+            head="h3",
+            merge="m3",
+            **on,
+        ),
+    ]
+
+
+def counted(pulls, held=frozenset(), shallow: bool = False) -> dict:
+    return {
+        m.indicator.name: m
+        for m in measures(
+            HISTORY,
+            pulls,
+            {"s1": (("ci", "success", 310),)},
+            {"claims": ["app.py"]},
+            end=2000,
+            shallow=shallow,
+            held=held,
+        )
+    }
+
+
+def test_a_merge_main_does_not_hold_is_counted_by_no_measure():
+    left_out = counted(stacked("stack"))
+    never_merged = counted(stacked("stack", merged=None))
+
+    assert {n: left_out[n] for n in READS_MERGES} == {
+        n: never_merged[n] for n in READS_MERGES
+    }
+
+
+@pytest.mark.parametrize(
+    "held",
+    [{"h1", "h2", "h3"}, {"m1", "m2", "m3"}, {"h1", "h2", "h3", "m1", "m2", "m3"}],
+    ids=["head", "merge commit", "both"],
+)
+def test_a_merge_into_another_branch_that_main_holds_is_counted_at_its_time(held):
+    of = counted(stacked("stack"), held)
+    into_main = counted(stacked("main"))
+
+    assert {n: of[n] for n in READS_MERGES} == {n: into_main[n] for n in READS_MERGES}
+    assert [c.when for c in of["merged-per-week"].basis] == [1000, 1000, 1000]
+
+
+def test_a_merge_into_main_is_counted_whatever_main_holds():
+    of = counted(stacked("main"))
+
+    assert all(of[name].value is not None for name in READS_MERGES)
+    assert len(of["merged-per-week"].basis) == 3
+
+
+def test_a_shallow_clone_that_would_leave_a_merge_out_has_no_value_from_merges():
+    of = counted(stacked("stack"), {"h1", "h2"}, shallow=True)
+
+    for name in READS_MERGES:
+        assert (of[name].value, of[name].note, of[name].basis) == (None, SHALLOW, ())
+
+
+@pytest.mark.parametrize(
+    ("base", "held"),
+    [("main", frozenset()), ("stack", {"h1", "h2", "h3"})],
+    ids=["into main", "held"],
+)
+def test_a_shallow_clone_that_leaves_no_merge_out_keeps_those_values(base, held):
+    shallow = counted(stacked(base), held, shallow=True)
+    whole = counted(stacked(base), held)
+
+    others = set(READS_MERGES) - NEEDS_HISTORY
     assert {n: shallow[n] for n in others} == {n: whole[n] for n in others}

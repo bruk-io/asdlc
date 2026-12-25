@@ -679,8 +679,11 @@ def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
             draft,
             tuple(Event(*row) for row in events[number]),
             files.get(commit) if merged is not None else (),
+            base,
+            head,
+            commit,
         )
-        for number, branch, author, opened, merged, commit, draft, _, _ in rows
+        for number, branch, author, opened, merged, commit, draft, base, head in rows
     ]
 
 
@@ -736,6 +739,7 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         evaluated,
         end=int(time.time()),
         shallow=git.is_shallow(root),
+        held=git.commit_ids(root, ref),
     )
 
 
