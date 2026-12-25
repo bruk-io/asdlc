@@ -362,7 +362,7 @@ ${RULES}`,
 ${JSON.stringify(defects)}
 ${workspace(runDir)}
 Intent branches not yet merged: ${JSON.stringify(branches)}.
-For each distinct defect that no intent on main, no intent pull request, open or closed (a closed one was turned down by the owner), and none of those branches already covers: load the skill asdlc:capturing-intent and follow it for that specific defect, starting with 'asdlc intent new <slug> --title "<title>" --author "asdlc-loop"'. If 'git ls-remote --heads origin intent/<slug>' prints anything, open nothing for it. No person is here to answer or accept, so what you do not know is an open question, and the pull request is the draft: commit, check, push with 'git push -u origin intent/<slug>' (never a bare 'git push'), open it, and say there that nobody has seen it yet. Switch back to main before the next one. Write no spec and fix nothing.
+For each distinct defect that no intent on main, no intent pull request, open or closed (a closed one was turned down by the owner), and none of those branches already covers: load the skill asdlc:capturing-intent and follow it for that specific defect, starting with 'asdlc intent new <slug> --title "<title>" --author "asdlc-loop"'. If 'git ls-remote --heads origin intent/<slug>' prints anything, open nothing for it. No person is here to answer or accept, so what you do not know is an open question, and the pull request is the draft: commit, check, push with 'git -C DIR/repo push -u origin intent/<slug>' (never a bare 'git push'), open it, and say there that nobody has seen it yet. Switch back to main before the next one. Write no spec and fix nothing.
 List in "skipped" each one you did not open and why.
 ${SAFETY}`,
       { label: 'file defects', schema: FILED },
