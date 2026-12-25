@@ -42,6 +42,7 @@ from asdlc.domain.lint import (
 )
 from asdlc.domain.measures import (
     INDICATORS,
+    SHALLOW,
     Change,
     Commit,
     Event,
@@ -805,7 +806,11 @@ def measure_show(options: Options, name: str, date: datetime | None) -> None:
     found = _limited(_measures(options), date)
     [measure] = [m for m in found if m.indicator.name == name]
     if measure.missing:
-        _note(options, f"{name} has no value: {measure.missing}")
+        reason = f"{name} has no value: {measure.missing}"
+        if measure.missing == SHALLOW:
+            click.echo(text.warning(reason), err=True)
+        else:
+            _note(options, reason)
     unit = measure.unit
     _emit(
         output.listing(
