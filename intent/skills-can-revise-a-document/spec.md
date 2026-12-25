@@ -75,10 +75,14 @@ The branch may be local, on the remote, or both. `asdlc branch new` refuses a lo
 
 Proposed, and what the design says, for a document on `main` whose branch is not a draft:
 
-- When `main` holds every commit of the branch, local and remote, delete the local one, if there is one, with `git branch -d`, and make it again with `asdlc branch new`. A remote branch left this way needs nothing: the new branch starts from a `main` that holds its commits, so the push moves it forward. When git refuses the delete, stop and say so.
+- When `main` holds every commit of the branch, local and remote, delete the local one, if there is one, with `git branch -d`, after `git switch --detach` to that `main` when the checkout is on the branch or the local `main` is behind, and make it again with `asdlc branch new`. A remote branch left this way needs nothing: the new branch starts from a `main` that holds its commits, so the push moves it forward. When git refuses the delete, stop and say so.
 - Otherwise, stop, say that the branch, naming where it is, holds commits `main` does not, and leave it to the person. This covers a branch that was squash-merged and not deleted, and a revision whose pull request was closed.
 
 The other choices are to reuse the branch, brought up to `main`, or always to refuse and leave the deleting to the person. With no remote there are no pull requests to read, so a squash-merged branch reads as a draft, and the revision goes on top of its old text. The person sees that only when the revision is shown (R5).
+
+**Decided 2026-12-25 by an agent in the owner's place:** as proposed. A branch is deleted only with `git branch -d`, and only when `main` holds every commit of it, local and remote. Anything else stops and is left to the person. The checkout is first moved off it, to `main` as fetched, since git refuses to delete the branch it is on.
+
+Not taken: reusing the old branch, or always refusing and leaving the deleting to the person.
 
 ### C2: Whether a task's own plan is revised the same way has not been decided
 - owner: Bruk Habtu
@@ -87,12 +91,20 @@ A task's own plan is written on `task/<slug>/<task>`, which also holds the task'
 
 Proposed: leave it out of this work. It is edited on the task's branch, and nothing here changes `building-a-task`.
 
+**Decided 2026-12-25 by an agent in the owner's place:** leave a task's own plan out of this work. It is edited on the task's branch.
+
+Not taken: a way to revise it through these two skills.
+
 ### C3: A revision can fail `asdlc document check` in a way its branch may not fix
 - owner: Bruk Habtu
 
 The intent wants a revised spec or plan on a branch of its own, and that branch may change only the one document. `document check` wants every requirement in force on a step of the plan, and a task cut from every step of a plan that has tasks. So a requirement added to a spec that has a plan, or a step added to a plan that has tasks, fails the check until another branch is merged. This repository's CI runs the check, so the revision's pull request fails it. This was read in `src/asdlc/domain/lint.py` and not run.
 
 Proposed: the skill makes the revision, changes no other document, and names the finding in the pull request (R7), so the person merging decides. The other choices are to change the check, or to let such a branch change both documents. Both are outside this intent.
+
+**Decided 2026-12-25 by an agent in the owner's place:** as proposed. The revision changes one document, and the pull request names the finding (R7). The check and CI stay as they are, so the pull request fails them until the other branch is merged, and a person decides.
+
+Not taken: changing `document check`, or letting such a branch change both documents.
 
 ### C4: Revising an accepted document leaves what was built from the old text as it is
 - owner: Bruk Habtu
@@ -101,9 +113,17 @@ A plan is written from a spec, and tasks are cut from a plan. A revision changes
 
 Proposed: the skill keeps every requirement's and step's number, and the pull request says which plan or tasks were written from the old text.
 
+**Decided 2026-12-25 by an agent in the owner's place:** as proposed. Numbers are kept, and the pull request names the plan or tasks written from the old text.
+
+Not taken: revising the plan and tasks in the same work.
+
 ### C5: A revision of an accepted spec cannot change its `policies`
 - owner: Bruk Habtu
 
 `asdlc spec set` refuses a spec that is on `main` (`policies-in-specs.R6`), and a skill may not type frontmatter. A revision that brings a spec under another policy cannot record it.
 
 Proposed: leave the list as it is, and say in the pull request which policy it lacks.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave `policies` as it is and say in the pull request which policy is lacking. `policies-in-specs.R6` is not loosened.
+
+Not taken: letting `spec set` change an accepted spec.
