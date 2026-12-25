@@ -7,7 +7,7 @@ kind: spec
 
 ### R1: `asdlc requirement list` does not give a requirement that is not on `main` as `approved`
 
-A requirement is on `main` when the intent's `spec.md` at the ref that stands for `main` holds a requirement with the same number. This and R3 apply in a repository that has a `main`. One in a spec that is uncommitted, or committed on a branch that is not merged, is not on `main`. This holds with and without `--all`, and with `--json` neither `state` nor `progress` is `approved`.
+A requirement is on `main` when the intent's `spec.md` at the ref that stands for `main` holds a requirement with the same number. One in a spec that is uncommitted, or committed on a branch that is not merged, is not on `main`. This holds with and without `--all`, and with `--json` neither `state` nor `progress` is `approved`. R1 and R3 apply in a repository that has a `main`.
 
 ### R2: A requirement that is on `main`, and reads as `approved` today, is still listed as `approved`
 
