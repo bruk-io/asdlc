@@ -310,11 +310,12 @@ def rate(outcomes: Sequence[Outcome], asked: int) -> float:
 class Run:
     """One run of a case as the record holds it.
 
-    `suite` is when the `eval start` it was part of began, and `asked` how many
-    runs that was to make. Both times are seconds.
+    `suite` is when the `eval start` it was part of began, to a fraction of a
+    second so that two are told apart, and `asked` how many runs that was to
+    make. Both times are seconds.
     """
 
-    suite: int
+    suite: float
     asked: int
     at: int
     case: str
@@ -323,6 +324,19 @@ class Run:
     why: str
     model: str
     plugin: str  # the plugin's version
+
+
+def _typed(run: Run) -> bool:
+    """Say whether each field of a run holds what it should; a file can be edited."""
+    number = (int, float)
+    return (
+        all(isinstance(v, number) for v in (run.suite, run.at, run.cost))
+        and isinstance(run.asked, int)
+        and all(
+            isinstance(v, str)
+            for v in (run.case, run.verdict, run.why, run.model, run.plugin)
+        )
+    )
 
 
 def recorded(run: Run) -> str:
@@ -337,9 +351,10 @@ def runs(text: str | None) -> tuple[tuple[Run, ...], int]:
         try:
             held = json.loads(line)
             run = Run(**held)
-            if not isinstance(run.suite, int) or not isinstance(run.at, int):
-                raise TypeError
         except ValueError, TypeError:
+            broken += 1
+            continue
+        if not _typed(run):
             broken += 1
             continue
         found.append(run)
@@ -350,7 +365,7 @@ def runs(text: str | None) -> tuple[tuple[Run, ...], int]:
 class Suite:
     """What one `eval start` came to."""
 
-    at: int
+    at: float
     passed: int
     asked: int
     cost: float
@@ -364,7 +379,7 @@ class Suite:
 
 def suites(held: Sequence[Run]) -> tuple[Suite, ...]:
     """Give the record one `eval start` at a time, oldest first."""
-    grouped: dict[int, list[Run]] = {}
+    grouped: dict[float, list[Run]] = {}
     for run in held:
         grouped.setdefault(run.suite, []).append(run)
     return tuple(

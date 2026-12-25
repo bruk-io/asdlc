@@ -213,3 +213,12 @@ def test_a_suite_is_judged_over_the_runs_it_was_asked_for():
 
     assert (first.at, first.passed, first.asked, first.rate) == (100, 1, 2, 0.5)
     assert (second.at, second.rate, second.cost) == (200, 0.5, 0.5)
+
+
+@pytest.mark.parametrize(
+    "change", [{"cost": "0.5"}, {"asked": None}, {"at": "now"}, {"why": 1}]
+)
+def test_a_line_edited_to_hold_the_wrong_thing_is_not_a_run(change):
+    line = json.dumps(json.loads(recorded(run_of("a", "passed"))) | change)
+
+    assert runs(line) == ((), 1)

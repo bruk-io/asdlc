@@ -586,7 +586,7 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         check_runs = github.check_runs(root, judged)
     planned = _planned(documents, _tasks(options, documents))
     evaluated = [
-        Change(run.case, float(run.verdict == "passed"), run.at)
+        Change(run.case, float(run.verdict == "passed"), int(run.at))
         for run in _recorded(root)
     ]
     return measures(history, pulls, check_runs, planned, evaluated)
@@ -864,7 +864,7 @@ def eval_start(
         raise _fail(f"{which} under {evals.FOLDER}", NO_TARGET)
     plugin = _plugin(root, plugin_dir)
     outcomes, spent = [], 0.0
-    began, asked = int(time.time()), len(found) * runs
+    began, asked = time.time(), len(found) * runs
     version = evals.plugin_version(
         files.read_text(Path(plugin) / ".claude-plugin" / "plugin.json")
     )
