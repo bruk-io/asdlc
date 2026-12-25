@@ -106,8 +106,8 @@ def test_a_run_that_does_not_fails(replay, action, why, checked):
 def test_an_ignored_file_a_run_wrote_is_gone_before_the_checks(replay):
     made, start_eval, _ = replay
     made(
-        "echo x > done.txt; mkdir build; echo x > build/steer",
-        "test -f done.txt && test ! -e build/steer",
+        "echo x > done.txt; mkdir -p build/deep/empty; echo x > build/deep/steer",
+        "test -f done.txt && test ! -e build",
     )
 
     assert verdict(start_eval())[1] == "passed"
