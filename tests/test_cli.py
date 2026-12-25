@@ -1533,3 +1533,13 @@ def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
     assert done.exit_code == 0
     context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
     assert ".asdlc/policies.md: [policy-list]" in context
+
+
+def test_spec_set_refuses_a_spec_that_is_not_utf8(repository):
+    spec = a_spec(repository, b"---\nkind: spec\n---\n# Spec \xff\n")
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "pii-in-logs")
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "intent/claims/spec.md" in done.stderr
+    assert spec.read_bytes() == before
