@@ -11,6 +11,37 @@ You write the words. `asdlc` makes the file, its path, its frontmatter and its b
 
 Work in this order.
 
+## A first spec, or a revision
+
+A spec may exist already, so look first. Here `<main>` is `origin/main` when there is a remote, and `main` when there is none. A draft is a version of the spec on `spec/<slug>` that has not been merged.
+
+1. When there is a remote, run `git fetch --prune`.
+2. See whether `intent/<slug>/spec.md` is on `<main>`.
+3. See whether the branch `spec/<slug>` exists, locally or on the remote.
+4. For each of the two that exists, see which commits it holds that `<main>` lacks: `git log --oneline <main>..<that branch>`.
+5. When there is a remote, run `gh pr list --head spec/<slug> --state all --json number,state,url,commits`. When `gh` cannot answer, stop and say so.
+
+Then take the one that holds:
+
+- **A first spec.** The spec is not on `<main>` and there is no branch. Go to step 1, and follow the steps as they are written.
+- **A draft.** The branch exists, and one of these holds: the spec is not on `<main>`; the branch has an open pull request; or it holds commits `<main>` lacks and no merged or closed pull request of it lists its newest commit. Run `git switch spec/<slug>`. Then, only when the remote has the branch, run `git merge --ff-only origin/spec/<slug>`. When that fails, stop and say so. Run no `git pull`, and never force a push.
+- **Accepted, with no draft and no branch.** Run `asdlc branch new spec/<slug>`.
+- **Accepted, with a branch left over.** The spec is on `<main>`, the branch exists and it is not a draft. When `<main>` holds every commit of the branch, local and remote:
+  1. If the checkout is on the branch, or the local `main` is behind `<main>`, run `git switch --detach <main>`.
+  2. If there is a local branch, run `git branch -d spec/<slug>`. Never use `-D`, and leave the remote branch.
+  3. Run `asdlc branch new spec/<slug>`.
+
+  When git refuses the delete, or `<main>` lacks a commit of the branch, stop. Say where the branch is and that it holds commits `main` does not, and leave it to the person.
+
+A draft and an accepted spec are revisions. For a revision:
+
+- Never run `asdlc spec new`. Edit `intent/<slug>/spec.md` and leave its frontmatter alone.
+- Every requirement keeps its number, and a new one takes the next. The pull request says which plan or tasks were written from the old text.
+- For a spec that is on `<main>`, run no `asdlc spec set`, leave `policies` as it is, and say in the pull request which policy it lacks.
+- Then follow steps 2 to 7. The draft is shown and accepted before any commit or push.
+- In step 5, fix what is wrong in the spec. A finding that only another document can clear, such as `coverage` for a plan with no step for a new requirement, is left, and the pull request names it. Change no other document.
+- In step 7, push with `git push -u origin spec/<slug>`. An open pull request for the branch takes the commit; otherwise open one. Never merge or approve it.
+
 ## 1. Start the spec with the command
 
 Run `asdlc spec new <slug>`. It makes the branch `spec/<slug>`, writes the file from its template and prints the file's path. That path starts at the repository's root, where you ran the command, not at this skill's folder.
