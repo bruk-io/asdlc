@@ -1468,7 +1468,7 @@ def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
     if not denied:
         return tuple(one.path for one in found if one.verdict is Verdict.MARK)
     for ruling in denied:
-        click.echo(text.ruling_line(ruling))
+        click.echo(text.ruling_line(ruling), err=True)
     raise _fail(
         f"the guard denies what '{branch}' changes, so it is not pushed", FAILED
     )
