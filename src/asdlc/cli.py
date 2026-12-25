@@ -1006,19 +1006,30 @@ def eval_new(options: Options, name: str, number: int) -> None:
             f"{github.program(root)} gave no merged pull request {number}", NO_TARGET
         )
     branch, title, body, merge = read
-    start = git.left_at(root, merge)
-    if start is None:
+    left = git.left_at(root, merge)
+    if left is None:
         raise _fail(
             f"the merge of pull request {number} is not in this clone as a merge "
             "commit, so the commit it started from cannot be told",
             FAILED,
         )
+    found = evals.span(
+        left,
+        merge,
+        git.commit_at(root, f"{merge}^2"),
+        git.merge_bases(root, merge),
+        git.merged_parents(root, merge),
+        git.first_parents_since(root, merge, left),
+    )
+    if isinstance(found, str):
+        raise _fail(found, FAILED)
+    start = found.start
     task = None
     if branch.startswith("task/"):
         slug, _, folder = branch.removeprefix("task/").partition("/")
         task = git.file_at(root, start, scaffold.path(Kind.TASK, slug, folder))
-    changed = git.changes_between(root, f"{merge}^1", merge)
-    pull = evals.Merged(number, branch, title, body, start, merge, changed, task)
+    changed = git.changes_between(root, found.before, found.after)
+    pull = evals.Merged(number, branch, title, body, start, found.after, changed, task)
     path = f"{evals.FOLDER}/{name}.toml"
     written = evals.written(evals.drafted(name, pull, checks))
     if not files.write_new(root / path, written):
