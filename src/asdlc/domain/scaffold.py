@@ -43,7 +43,9 @@ def document(
         *(f"{key}: {_value(value)}" for key, value in fields.items()),
     ]
     if title:
-        body = _HEADING.sub(f"# {_KINDS[kind]}: {title}", body, count=1)
+        heading = f"# {_KINDS[kind]}: {title}"
+        # A function's result goes in as it is; a string's backslashes are read.
+        body = _HEADING.sub(lambda _: heading, body, count=1)
     return "---\n" + "\n".join(lines) + "\n---\n" + body
 
 

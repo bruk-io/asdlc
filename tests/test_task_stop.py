@@ -129,6 +129,25 @@ def test_a_check_that_leaves_a_file_leaves_a_draft_that_names_it(started, gh, li
     assert f"\n{named}\n" in comments(gh)[0].split("changed or untracked")[1]
 
 
+@pytest.mark.parametrize("draft", [True, False], ids=["draft", "ready"])
+def test_a_git_status_that_fails_after_the_checks_stops_it(started, gh, draft):
+    build(started, status="ok = True\n")
+    if not draft:
+        write_pulls(gh, pull_row(BRANCH, 1, draft=False))
+    checks_on_main(started, "git config status.showUntrackedFiles bogus\n")
+    before = theirs(started)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert done.stdout == ""
+    assert "git could not tell what is uncommitted: " in done.stderr
+    assert "status.showuntrackedfiles" in done.stderr.lower()
+    assert (theirs(started), comments(gh)) == (before, [])
+    assert held_pulls(gh)[0]["draft"] is draft
+    assert [call for call in calls(gh) if call[:2] == ["pr", "ready"]] == []
+
+
 def test_main_and_the_remotes_branch_are_merged_in_before_the_checks(started, gh):
     other = second_clone(started)
     git(other, "switch", "-q", BRANCH)
