@@ -134,6 +134,22 @@ def test_each_merge_on_the_line_comes_with_its_subject_and_files(repository):
     )
 
 
+def test_the_commits_a_ref_holds_include_merges_and_what_they_brought(repository):
+    for branch in ("merged", "left"):
+        run_git(repository, "switch", "-q", "-c", branch, "main")
+        commit_files(repository, {f"{branch}.py": "x = 1\n"}, branch)
+    run_git(repository, "switch", "-q", "main")
+    run_git(repository, "merge", "-q", "--no-ff", "-m", "merge it", "merged")
+
+    held = git.commit_ids(repository, "main")
+
+    def tip(ref):
+        return run_git(repository, "rev-parse", ref).strip()
+
+    assert {tip("main"), tip("merged")} <= held
+    assert tip("left") not in held
+
+
 def test_switching_to_a_branch_that_exists(repository):
     git.create_branch(repository, "spec/claims", "main")
     assert git.switch(repository, "main") is True

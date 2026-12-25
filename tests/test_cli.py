@@ -1074,7 +1074,8 @@ def _github_with_check_runs(remote: Path, total: int, given: int) -> None:
         "pulls": [
             {
                 "number": 7,
-                "head": {"ref": "task/claims/01-endpoint"},
+                "head": {"ref": "task/claims/01-endpoint", "sha": "s1"},
+                "base": {"ref": "main"},
                 "user": {"login": "ann"},
                 "created_at": "2026-01-01T01:00:00Z",
                 "merged_at": "2026-01-01T02:00:00Z",
