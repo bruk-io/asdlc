@@ -651,7 +651,9 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         Change(run.case, float(run.verdict == "passed"), int(run.at))
         for run in _recorded(root)
     ]
-    return measures(history, pulls, check_runs, planned, evaluated)
+    return measures(
+        history, pulls, check_runs, planned, evaluated, end=int(time.time())
+    )
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1065,7 +1067,7 @@ def eval_new(options: Options, name: str, number: int) -> None:
     written = evals.written(evals.drafted(name, pull, checks))
     if not files.write_new(root / path, written):
         raise _fail(f"{path} is there already", FAILED)
-    click.echo(path)
+    click.echo(json.dumps(path) if options.json else path)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1635,7 +1637,9 @@ def task_stop(options: Options, id: str, message: str) -> None:
         _stopped(options, theirs.link, "plan")
         return
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
-    left, _ = git.uncommitted(root)
+    left, said = git.uncommitted(root)
+    if said is not None:
+        raise _fail(build.unreadable(said), FAILED)
     changed = build.moved(commit, git.head(root))
     if changed is not None:
         raise _fail(changed, FAILED)
