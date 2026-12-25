@@ -1204,6 +1204,17 @@ def test_measure_in_a_shallow_clone_gives_no_value_that_needs_the_history(
     shown = run("measure", "show", "repeated-mistakes", "--root", clone)
 
     assert (shown.exit_code, shown.stdout) == (0, "")
+    assert shown.stderr == (
+        "Warning: repeated-mistakes has no value: the clone is shallow\n"
+    )
+
+    # A reason other than the clone is still said only with `-v`.
+    quiet = run("measure", "show", "first-pass-merges", "--root", clone)
+    told = run("measure", "show", "first-pass-merges", "-v", "--root", clone)
+
+    assert (quiet.exit_code, quiet.stdout, quiet.stderr) == (0, "", "")
+    assert "first-pass-merges has no value: " in told.stderr
+    assert "shallow" not in told.stderr
 
 
 def test_measure_show_of_an_unknown_name_is_status_3(repository):
