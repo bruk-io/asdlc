@@ -30,7 +30,22 @@ intent/
 | `tasks/<slug>` | the `task.md` files | the plan |
 | `task/<slug>/<task>` | the code, and the task's own plan | its `task.md` |
 | `change/<slug>` | a small intent's plan and code together | the spec |
+| `close/<slug>` | `closed.md`, which ends the intent | the intent |
 | `archive/<slug>` | nothing: it retires documents | the documents it retires |
+
+## Ending an intent
+
+`asdlc intent close <slug>` ends an intent that is accepted, whether or not anything of it was built. It makes the branch `close/<slug>` from `main`, or switches to it, writes `intent/<slug>/closed.md` with git's `user.name` (or `--author`) as its author, and prints the path. Write the reason under `## Why`: lint asks for one. It commits and pushes nothing. It names on stderr the slug's open `intent/`, `spec/`, `plan/`, `tasks/`, `task/` and `change/` pull requests, or says that they could not be listed, and it closes none of them. It refuses an intent that is not on `main`, or is closed there already.
+
+The intent is closed once a person merges that pull request. A `close/<slug>` branch changes `closed.md` and nothing else.
+
+- The intent reads as `closed`, and so does each of its tasks that was not done. `task start` refuses them.
+- Its requirements read as retired, and one already replaced still reads as replaced. What its spec replaces and retires stays as it was, built or not. It removes no code.
+- No branch that builds it is made, and the guard denies every file on one, so work not yet pushed there cannot be pushed from it. A check that passed before the closing stays green until it runs again.
+- Its slug is not used again, and no new intent names it as its parent. Its child intents stay open.
+- An `archive/` branch cannot move or delete its documents. A closing merged by mistake cannot be undone on a branch the guard allows.
+
+A command that reads `main` knows of a closing only once that `main` is fetched.
 
 ## What a document looks like
 
@@ -47,7 +62,16 @@ policies: [pii-in-logs]
 
 `R` is a requirement, `Q` an open question, `C` an area of concern, `Step` a plan step. A requirement's id is `<slug>.R<n>` and is never reused. A later spec ends an earlier requirement with `- replaces:`; the earlier spec is never edited.
 
-`policies` names the policy skills applied while the spec was written: rules of the adopting repository, each a skill under its `.claude/skills/`. This plugin ships none (`pii-in-logs` is an example name), and lint does not check that they exist.
+`policies` names the policy skills applied while the spec was written. A policy is what the adopting repository's `.asdlc/policies.md` lists, each with its owner:
+
+```markdown
+| Skill | Owner | Retired |
+|---|---|---|
+| pii-in-logs | Security team | |
+| claudecode-authoring:authoring-skills | Bruk Habtu | yes |
+```
+
+A repository's own skill is named as its folder under `.claude/skills/` is, and a plugin's as `<plugin>:<skill>`. This plugin ships none (`pii-in-logs` is an example name). Lint checks the names: every name in a spec's `policies` is in the list, and each repository skill in use has its `SKILL.md`. A plugin's skill is checked against the list only, so a misspelt, renamed or removed one passes lint. Retire a policy by writing `yes` under Retired and leave its row, or every accepted spec that names it fails lint. A repository that already has names in its specs has to list them.
 
 Lint also reads two sections, both named as the course names them:
 
@@ -65,11 +89,13 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | Command | Target | What it does |
 |---|---|---|
 | `asdlc intent new` | The new intent's slug | Starts an intent on its branch from the template. The branch's first commit is an empty one, so git holds when the intent began. `--author`, `--parent`, `--title` |
-| `asdlc intent list`, `intent show` | none; an intent's slug | The intents and how far each has got: intent, spec, plan, tasks, built |
+| `asdlc intent close` | An intent's slug | Starts its closing on `close/<slug>`, once the intent is on `main`. `--author` |
+| `asdlc intent list`, `intent show` | none; an intent's slug | The intents and how far each has got: intent, spec, plan, tasks, built, closed |
 | `asdlc spec new` | An intent's slug | Starts its spec on its branch, once the intent is on `main` |
+| `asdlc spec set` | An intent's slug | Writes the policies the spec applied into its `policies`, and prints the file's path. `--policy` repeats, and with none given the list is `[]`. Refuses a name that is not a policy in use, and a spec already on `main` |
 | `asdlc plan new` | An intent's slug, or `<slug>/<task>` | Starts the intent's plan, or a task's own plan |
 | `asdlc task new` | `<slug>/<task>` | Cuts a task from a plan step. `--step`, `--size`, `--depends`; what it delivers is copied from the step |
-| `asdlc task list`, `task show` | An intent's slug, or none; `<slug>/<task>` | The tasks and their state: waiting, ready, claimed, in review, done |
+| `asdlc task list`, `task show` | An intent's slug, or none; `<slug>/<task>` | The tasks and their state: waiting, ready, claimed, in review, done, closed |
 | `asdlc task start` | `<slug>/<task>` | Starts a ready task: moves the checkout it is run in to the task's branch, pushes it, and opens a draft pull request. `--resume` picks up a task that is started already |
 | `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
@@ -99,7 +125,7 @@ Every command takes `-h`, `--json`, `-q` (identifiers only), `-v` (diagnostics o
 | 4 | No git repository, or no `main` to compare with |
 | 130 | Interrupted |
 
-State is never stored. A task is claimed because its branch `task/<slug>/<task>` exists, in review because that branch has an open pull request (read through `gh`), and done because it was merged. A pull request that is a draft does not count as open here, so its task reads as claimed until the pull request is marked ready. `asdlc task show` gives the link of the task's pull request, draft or not. A requirement is built when every task that delivers it is done. This depends on pull requests being merged with a merge commit. `asdlc task list` and `asdlc task show` read which tasks exist from the remote's `main`, and fetch first. So a task on a branch that is not merged is not listed, and a task whose branch was pushed from another clone shows as claimed. When the fetch fails they say so, and read what was last fetched. A repository with no remote has its local `main` read.
+State is never stored. A task is claimed because its branch `task/<slug>/<task>` exists, in review because that branch has an open pull request (read through `gh`), and done because it was merged. A pull request that is a draft does not count as open here, so its task reads as claimed until the pull request is marked ready. `asdlc task show` gives the link of the task's pull request, draft or not. A requirement is built when every task that delivers it is done. A task of a closed intent that was not done reads as closed. This depends on pull requests being merged with a merge commit. `asdlc task list` and `asdlc task show` read which tasks exist from the remote's `main`, and fetch first. So a task on a branch that is not merged is not listed, and a task whose branch was pushed from another clone shows as claimed. When the fetch fails they say so, and read what was last fetched. A repository with no remote has its local `main` read.
 
 Lint judges the documents and reads only files. The guard judges a change: the branch, the files it touched and what is on `main`. Neither runs a model, and both give the same answer every time. A gate, in this project, is a person's decision recorded as a merge; the guard is what stops work getting ahead of one.
 

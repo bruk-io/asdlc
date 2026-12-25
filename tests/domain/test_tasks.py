@@ -8,6 +8,7 @@ from asdlc.domain.tasks import (
     done,
     intents,
     merged_branches,
+    of_intent,
     stated,
     tasks,
 )
@@ -34,11 +35,15 @@ FILES = {
         "---\nkind: plan\n---\n## Files that change\n- b.py\n"
         "## Order of work\n### Step 1: z\n"
     ),
+    "intent/claims/closed.md": (
+        "---\nkind: closed\nauthor: a\n---\n# Closed: claims status\n## Why\nNo.\n"
+    ),
 }
+OPEN = tuple(path for path in FILES if not path.endswith("closed.md"))
 
 
 def documents(*paths: str):
-    found, findings = library((path, FILES[path]) for path in paths or FILES)
+    found, findings = library((path, FILES[path]) for path in paths or OPEN)
     assert findings == ()
     return found
 
@@ -133,6 +138,52 @@ def test_a_claimed_task_is_claimed_even_while_it_waits():
     assert states(branches=frozenset({"task/claims/02-b"}))["02-b"] is State.CLAIMED
 
 
+CLOSED = "intent/claims/closed.md"
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {},  # 01-a is ready and 02-b is waiting
+        {"branches": frozenset({"task/claims/01-a", "task/claims/02-b"})},
+        {"open_pulls": frozenset({"task/claims/01-a", "task/claims/02-b"})},
+    ],
+    ids=["ready and waiting", "claimed", "in review"],
+)
+def test_a_task_of_a_closed_intent_that_is_not_done_is_closed(facts):
+    found = tasks(documents(*FILES), **facts)
+    assert {task.state for task in found} == {State.CLOSED}
+
+
+def test_a_done_task_of_a_closed_intent_is_still_done():
+    found = tasks(documents(*FILES), merged=frozenset({"task/claims/01-a"}))
+    assert [task.state for task in found] == [State.DONE, State.CLOSED]
+
+
+@pytest.mark.parametrize(
+    ("paths", "merged"),
+    [
+        (["intent/claims/intent.md"], []),
+        (list(OPEN)[:3], []),
+        (list(OPEN), []),
+        (list(OPEN), ["task/claims/01-a", "task/claims/02-b"]),
+    ],
+    ids=["intent", "plan", "tasks", "built"],
+)
+def test_a_closed_intent_is_closed_however_far_it_got(paths, merged):
+    found = documents(*paths, CLOSED)
+    (intent,) = intents(found, tasks(found, merged=frozenset(merged)))
+    assert intent.stage is Stage.CLOSED
+
+
+def test_the_closing_of_one_intent_leaves_another_as_it_was():
+    other = library([("intent/other/closed.md", FILES[CLOSED])])[0]
+    found = (*documents(), *other)
+    known = tasks(found)
+    assert [task.state for task in known] == [State.READY, State.WAITING]
+    assert intents(found, known)[0].stage is Stage.TASKS
+
+
 def test_done_is_the_ids_of_merged_tasks():
     merged = frozenset({"task/claims/01-a", "spec/claims"})
     assert done(tasks(documents(), merged=merged)) == {"claims/01-a"}
@@ -143,10 +194,10 @@ def test_done_is_the_ids_of_merged_tasks():
     [
         (["intent/claims/intent.md"], [], Stage.INTENT),
         (["intent/claims/intent.md", "intent/claims/spec.md"], [], Stage.SPEC),
-        (list(FILES)[:3], [], Stage.PLAN),
-        (list(FILES), [], Stage.TASKS),
-        (list(FILES), ["task/claims/01-a"], Stage.TASKS),
-        (list(FILES), ["task/claims/01-a", "task/claims/02-b"], Stage.BUILT),
+        (list(OPEN)[:3], [], Stage.PLAN),
+        (list(OPEN), [], Stage.TASKS),
+        (list(OPEN), ["task/claims/01-a"], Stage.TASKS),
+        (list(OPEN), ["task/claims/01-a", "task/claims/02-b"], Stage.BUILT),
     ],
 )
 def test_an_intent_is_as_far_as_its_last_document_then_its_tasks(paths, merged, stage):
@@ -158,3 +209,28 @@ def test_an_intent_is_as_far_as_its_last_document_then_its_tasks(paths, merged, 
         "a",
         stage,
     )
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "intent/claims",
+        "spec/claims",
+        "plan/claims",
+        "tasks/claims",
+        "task/claims/01-a",
+        "change/claims",
+    ],
+)
+def test_a_pull_request_on_a_branch_that_builds_an_intent_is_its(branch):
+    pull = Pull(branch, 7, "link", True)
+    assert of_intent("claims", [pull]) == (pull,)
+    assert of_intent("claim", [pull]) == ()
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["close/claims", "archive/claims", "claims", "fix/claims", "task/claims"],
+)
+def test_a_pull_request_on_any_other_branch_is_not_an_intents(branch):
+    assert of_intent("claims", [Pull(branch, 7, "link", False)]) == ()

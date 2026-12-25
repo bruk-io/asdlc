@@ -4,6 +4,7 @@ The grammar is `asdlc <noun> <verb> [target] [flags]`.
 """
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -84,6 +85,20 @@ def test_document_check_takes_one_intent_as_its_target(example):
     assert done.exit_code == 3
     assert "no intent 'nothing'" in done.stderr
     assert "claims-status" in done.stderr
+
+
+def test_intent_list_and_show_read_a_closed_intent_as_closed(example, tmp_path):
+    root = tmp_path / "claims"
+    shutil.copytree(example, root)
+    (root / "intent" / "claims-status" / "closed.md").write_text(
+        "---\nkind: closed\nauthor: a\n---\n# Closed: claims\n## Why\nNo.\n"
+    )
+    listed = run("intent", "list", "--root", root).stdout.splitlines()
+    stages = {line.split("\t")[0]: line.split("\t")[1] for line in listed}
+    assert stages["claims-status"] == "closed"
+    assert stages["live-status"] != "closed"
+    shown = run("intent", "show", "claims-status", "--root", root).stdout
+    assert "stage\tclosed\n" in shown
 
 
 def test_requirement_list_is_what_is_in_force_unless_asked(example):
@@ -294,7 +309,6 @@ def test_the_installed_git_hook_stops_a_push_the_guard_denies(
     git(repository, "push", "-q", "origin", "main")
     spec_and_code(repository)
     run("hook", "new", "pre-push", "--root", repository)
-    import shutil
     import subprocess
 
     if shutil.which("asdlc") is None:
@@ -418,6 +432,64 @@ def test_a_closed_intent_can_still_have_an_archive_branch(repository):
     done = run("branch", "new", "archive/claims", "--root", repository)
 
     assert (done.exit_code, done.stdout.strip()) == (0, "archive/claims")
+
+
+CLOSING = "intent/claims/closed.md"
+
+
+@pytest.mark.parametrize(
+    ("flags", "author"), [((), "Dana"), (("--author", "Ann"), "Ann")]
+)
+def test_intent_close_writes_the_closing_on_a_branch_from_main(remote, flags, author):
+    done = run("intent", "close", "claims", *flags, "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, f"{CLOSING}\n"), done.output
+    assert git(remote, "branch", "--show-current").strip() == "close/claims"
+    assert git(remote, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+    written = (remote / CLOSING).read_text()
+    assert f"author: {author}\n" in written
+    assert "# Closed: claims\n" in written
+
+
+@pytest.mark.parametrize("left", [False, True])
+@pytest.mark.parametrize(
+    ("slug", "reason"),
+    [
+        ("unknown", "intent/unknown/intent.md is not on main yet"),
+        ("claims", "the intent 'claims' is closed"),
+    ],
+)
+def test_intent_close_refuses_and_leaves_nothing(repository, slug, reason, left):
+    if left:
+        git(repository, "branch", f"close/{slug}")
+    close_claims(repository)
+    before = refs_and_changes(repository)
+
+    done = run("intent", "close", slug, "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert reason in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_intent_close_names_the_open_pull_requests_of_its_slug_alone(remote, gh):
+    other = pull_row("spec/claims-export", 8)
+    write_pulls(gh, pull_row(ENDPOINT, 7), other)
+
+    done = run("intent", "close", "claims", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, f"{CLOSING}\n"), done.output
+    assert done.stderr == f"Open pull request on {ENDPOINT}: {LINK}\n"
+
+
+def test_intent_close_writes_the_closing_when_no_pull_request_is_listed(remote, gh):
+    gh.fail.write_text("list\n")
+
+    done = run("intent", "close", "claims", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, f"{CLOSING}\n"), done.output
+    assert "the open pull requests could not be listed" in done.stderr
+    assert (remote / CLOSING).exists()
 
 
 EXPORT = {"intent/claims/tasks/03-export/task.md": task_text(2, "R2", 3, "the export")}
@@ -803,3 +875,113 @@ def test_policy_list_says_why_a_list_cannot_be_read(tmp_path):
     assert (listed.exit_code, listed.stdout) == (1, "")
     assert ".asdlc/policies.md" in listed.stderr
     assert "has no owner" in listed.stderr
+
+
+@pytest.mark.parametrize("target", [(), ("claims",)], ids=["all", "one intent"])
+def test_document_check_reports_a_policy_list_that_cannot_be_read(repository, target):
+    declare(repository, "| pii-in-logs | | |")
+    done = run("document", "check", *target, "--root", repository)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == (".asdlc/policies.md", "policy-list")
+
+
+def applied(repository: Path, name: str) -> Path:
+    spec = repository / "intent" / "claims" / "spec.md"
+    spec.write_text(f"---\nkind: spec\npolicies: [{name}]\n---\n")
+    return spec
+
+
+def test_document_check_and_the_lint_hook_find_an_undeclared_policy(repository):
+    spec = applied(repository, "nobody")
+    done = run("document", "check", "--root", repository)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == ("intent/claims/spec.md", "policy")
+    context = lint_hook(repository, spec)["hookSpecificOutput"]["additionalContext"]
+    assert "intent/claims/spec.md: [policy]" in context
+
+
+def test_document_check_of_one_intent_reports_a_policy_with_no_skill(repository):
+    declare(repository, "| pii-in-logs | Security team | |")
+    spec = applied(repository, "pii-in-logs")
+    done = run("document", "check", "claims", "--root", repository)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == (".asdlc/policies.md", "policy-skill")
+    context = lint_hook(repository, spec)["hookSpecificOutput"]["additionalContext"]
+    assert ".asdlc/policies.md: [policy-skill]" in context
+    skill = repository / ".claude" / "skills" / "pii-in-logs" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("")
+    assert run("document", "check", "claims", "--root", repository).stdout == ""
+
+
+def a_spec(repository: Path, content: bytes = b"---\nkind: spec\n---\n") -> Path:
+    declare(
+        repository,
+        "| pii-in-logs | Security team | |",
+        "| authoring:skills | Bruk Habtu | |",
+    )
+    spec = repository / "intent" / "claims" / "spec.md"
+    spec.write_bytes(content)
+    return spec
+
+
+def spec_set(repository: Path, *args: str):
+    return run("spec", "set", "claims", *args, "--root", repository)
+
+
+def test_spec_set_writes_the_names_in_order_and_prints_the_path(repository):
+    spec = a_spec(repository, b"---\r\nkind: spec\r\n---\r\n# Spec\r\n")
+    done = spec_set(
+        repository,
+        *("--policy", "authoring:skills"),
+        *("--policy", "pii-in-logs"),
+        *("--policy", "authoring:skills"),
+    )
+    assert (done.exit_code, done.stdout) == (0, "intent/claims/spec.md\n")
+    assert spec.read_bytes() == (
+        b"---\r\nkind: spec\r\npolicies: [authoring:skills, pii-in-logs]\r\n"
+        b"---\r\n# Spec\r\n"
+    )
+
+    none = spec_set(repository)
+    assert none.exit_code == 0
+    assert spec.read_bytes() == (
+        b"---\r\nkind: spec\r\npolicies: []\r\n---\r\n# Spec\r\n"
+    )
+
+
+def test_spec_set_refused_leaves_the_file_and_is_status_1(repository):
+    spec = a_spec(repository)
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "nothing")
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "not a policy in use" in done.stderr
+    assert spec.read_bytes() == before
+
+
+def test_spec_set_with_no_spec_is_status_3_and_writes_none(repository):
+    done = spec_set(repository)
+    assert (done.exit_code, done.stdout) == (3, "")
+    assert not (repository / "intent" / "claims" / "spec.md").exists()
+
+
+def test_spec_set_refuses_a_spec_on_main(repository):
+    spec = a_spec(repository)
+    git(repository, "add", "-A")
+    git(repository, "commit", "-q", "-m", "spec")
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "pii-in-logs")
+    assert (done.exit_code, "is on main" in done.stderr) == (1, True)
+    assert spec.read_bytes() == before
+
+
+def test_spec_set_with_no_main_is_status_4_and_leaves_the_file(tmp_path):
+    spec = tmp_path / "intent" / "claims" / "spec.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("---\nkind: spec\n---\n")
+    done = spec_set(tmp_path)
+    assert done.exit_code == 4
+    assert spec.read_text() == "---\nkind: spec\n---\n"
