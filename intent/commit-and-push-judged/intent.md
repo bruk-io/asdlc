@@ -10,8 +10,6 @@ The guard hook runs before the command does, and judges what is committed at tha
 
 This was reproduced on `main` at 202700b with `asdlc hook run guard`. On branch `spec/a` with a code change staged, `git add -A && git commit -m x && git push` got no output, so it was allowed. With the same change committed first, a plain `git push` was denied for `code.py`.
 
-The README says of the guard before a push that it "Sees every committed change however it was written".
-
 ## Proposed outcome
 
 - A commit made in the same command line as a push does not reach the remote unless the guard allows its files.
