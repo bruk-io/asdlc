@@ -729,3 +729,17 @@ def test_an_inherited_git_dir_does_not_move_the_top(repository, monkeypatch):
     monkeypatch.delenv("GIT_WORK_TREE", raising=False)
     assert git.top(repository / "intent") == repository
     assert git.inside_git_folder(repository / ".git") is True
+
+
+def test_a_range_is_said_to_hold_a_merge_commit_only_when_it_has_one(remote):
+    run_git(remote, "switch", "-q", "-c", "task/claims/01-a")
+    commit_files(remote, {"app.py": "x = 1\n"}, "code")
+    span = "origin/main..task/claims/01-a"
+    assert git.holds_merge(remote, span) is False
+
+    move_main(remote)
+    assert git.fetch(remote) is True
+    run_git(remote, "merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
+
+    assert git.holds_merge(remote, span) is True
+    assert git.holds_merge(remote, "origin/main..task/claims/09-gone") is False
