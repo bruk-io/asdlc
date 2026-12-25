@@ -45,6 +45,67 @@ def test_a_copy_holds_the_start_and_todays_configuration_and_nothing_later(
     assert run_git(copy, "status", "--porcelain").strip() == ""
 
 
+def _persons(repository):
+    """Give the branches, index, work tree and object files of a repository."""
+    objects = repository / ".git" / "objects"
+    return (
+        run_git(repository, "for-each-ref"),
+        run_git(repository, "ls-files", "-s"),
+        evals.manifest(repository),
+        sorted(path for path in objects.rglob("*") if path.is_file()),
+    )
+
+
+def _made(folder):
+    """Give what a copy holds: its tree, the commit before it, files and remotes."""
+    return (
+        run_git(folder, "rev-parse", "HEAD^{tree}"),
+        run_git(folder, "rev-parse", "HEAD~1"),
+        evals.manifest(folder),
+        run_git(folder, "remote"),
+    )
+
+
+@pytest.mark.parametrize("staged", [False, True], ids=["clean", "staged"])
+@pytest.mark.parametrize(
+    ("variable", "named"),
+    [
+        ("GIT_DIR", ".git"),
+        ("GIT_WORK_TREE", "."),
+        ("GIT_INDEX_FILE", ".git/index"),
+        ("GIT_OBJECT_DIRECTORY", ".git/objects"),
+        ("GIT_COMMON_DIR", ".git"),
+    ],
+)
+def test_an_inherited_repository_variable_does_not_reach_a_copy(
+    repository, copy, monkeypatch, variable, named, staged
+):
+    commit_files(repository, {"CLAUDE.md": "rules", "answer.py": "x"}, "start")
+    if staged:
+        (repository / "answer.py").write_text("y")
+        run_git(repository, "add", "answer.py")
+    start = git.commit_at(repository, "main")
+    other = evals.new_folder()
+    try:
+        assert evals.make_copy(repository, start, other)
+        before = _persons(repository)
+
+        with monkeypatch.context() as patch:
+            patch.setenv(variable, str(repository / named))
+            made = evals.make_copy(repository, start, copy)
+
+        assert _persons(repository) == before
+        assert made
+        assert (copy / ".git").is_dir()
+        assert _made(copy) == _made(other)
+        assert run_git(copy, "remote") == ""
+        assert run_git(copy, "rev-parse", "HEAD~1").strip() == start
+        head = run_git(copy, "rev-parse", "HEAD")
+        assert run_git(copy, "rev-list", "--all", f"^{start}") == head
+    finally:
+        evals.remove_folder(other)
+
+
 def test_a_write_that_a_link_would_send_outside_the_copy_is_refused(copy, tmp_path):
     (copy / "tests").symlink_to(tmp_path)
 
