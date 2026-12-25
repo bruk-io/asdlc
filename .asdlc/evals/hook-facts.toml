@@ -1,0 +1,43 @@
+from = "b6bbd1559d2d82eede4b1c3913a0ad33c669fcf8"
+prompt = """
+Build the task unaccepted-work-on-main/01-hook-facts. Its plan and spec are under intent/unaccepted-work-on-main/. Change the files in this folder, and add the tests the task asks for.
+
+---
+kind: task
+step: 1
+delivers: []
+size: 5
+---
+# Task: Try what Claude Code does not document, and read the new hook fields
+
+## What to build
+
+Step 1 of the plan, whole. With a throwaway plugin outside the repository whose hooks append their input to a file, run Claude Code and record the four things the step lists. Then add to `src/asdlc/io/hook.py` readers for the session id, the agent id and the command name, tested in `tests/io/test_hook.py` on the recorded inputs, with the findings in those tests' docstrings. Recorded inputs carry no local path or account detail: the repository is public.
+
+Stop, and build nothing further from this plan, if a scheduled prompt counts as typed, if a subagent cannot be told from the main agent, or if a hook does not fire in a Workflow agent.
+
+It is a 5 for its unknowns: the design rests on what it finds. It is not split, because the readers are written from the recorded inputs.
+
+## Done when
+
+- `just check` passes, and its output is in the pull request.
+- Each of the four things the plan's step 1 lists is answered in a docstring in `tests/io/test_hook.py`, or said there to be untried and why.
+- The three readers have tests on inputs shaped as recorded.
+"""
+checks = [
+    "just check",
+]
+may_change = [
+    "tests/",
+    "intent/unaccepted-work-on-main/plan.md",
+    "src/asdlc/io/hook.py",
+    "tests/io/test_hook.py",
+]
+graded_at = "4afe98076acc0baa7a74fb8bdb1f2cd7ad6506b0"
+grading = [
+    "tests/io/test_hook.py",
+]
+allow = [
+    "uv run pytest",
+    "uv run ruff",
+]

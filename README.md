@@ -76,6 +76,12 @@ The grammar is the one steg's command uses: a singular noun, a verb from a close
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
+| `asdlc measure list` | none | Each indicator the course names, with its value here or why it has none. `--since <date>` |
+| `asdlc measure show` | An indicator's name | The changes one value is worked out from. `--since <date>` |
+| `asdlc eval new` | The new case's name | Writes an eval case from a merged pull request, `--pr <number>` |
+| `asdlc eval list` | none | The eval cases |
+| `asdlc eval start` | A case's name, or none for all | Runs the cases with Claude, each in an isolated copy. This spends money. `--runs`, `--threshold`, `--max-cost-usd`, `--model`, `--plugin-dir`, `--keep` |
+| `asdlc eval show` | none | The pass rate over time, a line for each `eval start` recorded here |
 | `asdlc hook run` | A hook's name (`guard`, `lint`) | Runs a Claude Code hook on the tool call read from standard input |
 | `asdlc hook new` | A git hook's name (`pre-push`) | Optional: installs a git hook that runs the guard for pushes made by hand |
 | `asdlc version` | none | The version |
@@ -173,19 +179,36 @@ The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` read
 | Before a push by hand | The guard, as a git `pre-push` hook, if you install it | Covers people |
 | On the pull request | Lint and the guard | The one that cannot be skipped. Not set up yet |
 
+## Measures and evals
+
+Both run on your machine and need no CI.
+
+**Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
+
+- They are few, so each is printed with the number of changes behind it.
+- "First pass" leaves merges of `main` into a branch out of the commits that follow ready.
+- The first review is the first by anyone but the author, which may be a bot.
+- `--since` dates rework of an intent or spec by when the first spec or plan appeared, and an unmerged pull request by its opening.
+- It asks GitHub for every closed pull request, so it takes a while.
+
+**Eval cases** are real tasks replayed, in `.asdlc/evals/<name>.toml`: `from` (a commit), `prompt`, `checks`, `may_change`, `grading` with `graded_at`, and `allow`, the commands a run may use besides the checks. `asdlc eval new` drafts one from a merged pull request; read it over before you rely on it. These are not the skill cases under `plugins/asdlc/evals/`, which `just eval` runs.
+
+`asdlc eval start` costs money: at most $15 a time unless `--max-cost-usd` says otherwise, with no run over $4. A run passes when every check passes and nothing outside `may_change` changed. Each is recorded in `.asdlc/eval-results.jsonl`, which git should ignore. The record stays in the checkout it was made in.
+
+**It is not a sandbox.** A run loads only the project's settings, with no MCP servers and no variable your shell exported, and its copy has no remote. But the checks, and any command in `allow`, execute code the run wrote, as you: it can read your files and use your logins. `docs/eval-isolation.md` says what was tried.
+
 ## Code
 
 The repository is a marketplace with two parts. `plugins/asdlc/` is the Claude Code plugin: its manifest, its hooks and the script that installs `asdlc` when a session starts. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the tests.
 
 ## What is built, and what is not
 
-Built: the document format and its lint, scaffold commands for each document, task and intent state read from git, requirements and lineage, the guard as one function behind `asdlc branch check` and the hook before a push, lint after each document edit, four templates, a worked example, `asdlc task start` and `asdlc task stop` with the checks in `.asdlc/checks`, and the merge gate. Five skills, `capturing-intent`, `generating-a-spec`, `generating-a-plan`, `generating-tasks` and `building-a-task`, each with its eval cases under `plugins/asdlc/evals/`, and `allow-merge`, which only a person can load.
+Built: the document format and its lint, scaffold commands for each document, task and intent state read from git, requirements and lineage, the guard as one function behind `asdlc branch check` and the hook before a push, lint after each document edit, four templates, a worked example, `asdlc task start` and `asdlc task stop` with the checks in `.asdlc/checks`, the merge gate, and the measures and replayed-task evals. Five skills, `capturing-intent`, `generating-a-spec`, `generating-a-plan`, `generating-tasks` and `building-a-task`, each with its eval cases under `plugins/asdlc/evals/`, and `allow-merge`, which only a person can load.
 
 Not built yet:
 
 - **Building more than one task at once.** There is no worker agent that gives each task a worktree and a fresh context, and no command that starts several tasks.
-- **The measures.** Nothing reads merge commits or pull requests yet.
 - **Making CI required.** `.github/workflows/ci.yml` runs lint, the tests and the guard on every pull request, but branch protection and `CODEOWNERS` are not set up, so nothing stops a merge made outside Claude Code.
 - **Commit order.** The guard judges which files a branch changed, not that a plan was committed before the code.
-- **Evals in CI.** The cases run by hand, with `just eval`. Nothing runs them on a pull request or on a schedule yet, and no pass mark is set.
+- **Evals in CI.** Both kinds of case run by hand. Nothing runs them on a pull request or on a schedule.
 - **Review and releases.** Version 1 had both, and an eval suite. They are on `main` and not carried over.

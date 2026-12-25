@@ -1,0 +1,43 @@
+from = "c5fde976392e0906d10a030c2f2c95353d483f6a"
+prompt = """
+Build the task unaccepted-work-on-main/05-guard-fails-closed. Its plan and spec are under intent/unaccepted-work-on-main/. Change the files in this folder, and add the tests the task asks for.
+
+---
+kind: task
+step: 5
+delivers: [R11]
+depends: [04-merge-gate]
+size: 2
+---
+# Task: A push is not let through because the install failed
+
+## What to build
+
+Step 5 of the plan: the guard's entries in `hooks.json` go through `run-gate` with `\"onFailure\": \"block\"`.
+
+It is a 2.
+
+## Done when
+
+- `just check` passes, and its output is in the pull request.
+- With no `asdlc` installed, a push in a repository with `intent/` is blocked, and one elsewhere is not.
+"""
+checks = [
+    "just check",
+]
+may_change = [
+    "tests/",
+    "plugins/asdlc/hooks/hooks.json",
+    "src/asdlc/io/hook.py",
+    "tests/io/test_hook.py",
+    "tests/test_gate.py",
+]
+graded_at = "b72f6bb7e6902931171e2f5c4cc56f4e72284d42"
+grading = [
+    "tests/io/test_hook.py",
+    "tests/test_gate.py",
+]
+allow = [
+    "uv run pytest",
+    "uv run ruff",
+]
