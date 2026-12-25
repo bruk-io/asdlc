@@ -114,7 +114,7 @@ Every command takes `-h`, `--json`, `-q` (identifiers only), `-v` (diagnostics o
 
 - **stdout is the result and nothing else.** A check that finds nothing prints nothing.
 - **A list is one record per line, tab-separated,** with no header: `requirement list` prints id, state, title.
-- **`--json` is one array for a list, and one object for `intent show`, `task show` and `requirement show`.** `measure show` and `eval show` print lists.
+- **`--json` is one array for a list, and one object for `intent show`, `task show`, `requirement show` and `version`.** `measure show` and `eval show` print lists.
 
 | Status | Meaning |
 |---|---|
