@@ -9,6 +9,7 @@ from asdlc.domain.evals import (
     Merged,
     Outcome,
     Run,
+    Span,
     command,
     drafted,
     ended,
@@ -22,6 +23,7 @@ from asdlc.domain.evals import (
     run_limit,
     runs,
     settings_problem,
+    span,
     suites,
     written,
 )
@@ -77,6 +79,31 @@ def merged(task: str | None = None, branch: str = "fix/a") -> Merged:
         ("M", "web/button.test.ts"),
     )
     return Merged(7, branch, "Fix a", "Because.", "s", "m", changed, task)
+
+
+@pytest.mark.parametrize("bases", [("b1",), ("b1", "b2")])
+@pytest.mark.parametrize(
+    "merged_parents",
+    [(), ("own", "stacked-on")],
+    ids=["no merge commit", "merged only another branch"],
+)
+def test_a_branch_not_given_main_starts_where_it_left_it(merged_parents, bases):
+    found = span("left", "m", "tip", bases, merged_parents, ("main1", "main2"))
+
+    assert found == Span("left", "m^1", "m")
+
+
+def test_a_branch_given_main_starts_at_the_one_best_common_commit():
+    found = span("left", "m", "tip", ("main2",), ("own", "main2"), ("main2", "main1"))
+
+    assert found == Span("main2", "main2", "tip")
+
+
+def test_a_branch_given_main_with_two_best_common_commits_is_refused():
+    found = span("left", "m", "tip", ("b1", "b2"), ("own", "main1"), ("main1",))
+
+    assert isinstance(found, str)
+    assert "b1, b2" in found
 
 
 def test_a_case_from_a_pull_request_grades_with_the_tests_it_added_or_changed():
