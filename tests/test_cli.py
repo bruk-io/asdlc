@@ -930,6 +930,98 @@ def test_measure_list_gives_a_line_for_every_indicator(repository):
     assert any(line.startswith("dora\tdeploy\tlagging\t-\t0\t") for line in lines)
 
 
+def _github_with_check_runs(remote: Path, total: int, given: int) -> None:
+    """Stand in for `gh`: one closed task pull request, and its commit's runs.
+
+    All `given` runs pass but the one after the first 100, and each page says
+    there are `total`. As `gh` does, a later page is printed only when
+    `--paginate` is asked for.
+    """
+    folder = remote.parent / "history"
+    folder.mkdir()
+    runs = [
+        {
+            "id": n,
+            "name": f"check-{n}",
+            "conclusion": "failure" if n == 100 else "success",
+            "started_at": "2026-01-01T00:00:00Z",
+        }
+        for n in range(given)
+    ]
+    answers = {
+        "pulls": [
+            {
+                "number": 7,
+                "head": {"ref": "task/claims/01-endpoint"},
+                "user": {"login": "ann"},
+                "created_at": "2026-01-01T01:00:00Z",
+                "merged_at": "2026-01-01T02:00:00Z",
+                "merge_commit_sha": "abc",
+                "draft": False,
+            }
+        ],
+        "timeline": [
+            {
+                "event": "committed",
+                "sha": "s1",
+                "parents": [{}],
+                "committer": {"date": "2026-01-01T00:00:00Z"},
+            }
+        ],
+        "first": {"total_count": total, "check_runs": runs[:100]},
+        "later": {"total_count": total, "check_runs": runs[100:]},
+    }
+    for name, answer in answers.items():
+        (folder / name).write_text(json.dumps(answer))
+    program = folder / "gh"
+    program.write_text(
+        "#!/bin/sh\n"
+        "paginate=\n"
+        'for last; do [ "$last" = --paginate ] && paginate=1; done\n'
+        'case "$last" in\n'
+        f'  *check-runs*) cat "{folder}/first"\n'
+        f'    [ -z "$paginate" ] || cat "{folder}/later" ;;\n'
+        f'  *timeline*) cat "{folder}/timeline" ;;\n'
+        f'  *state=closed*) cat "{folder}/pulls" ;;\n'
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+
+def _first_pass_ci(remote: Path):
+    """Give what `measure list` says of it, and what `measure show -v` does."""
+    listed = run("measure", "list", "--root", remote)
+    shown = run("measure", "show", "first-pass-ci", "-v", "--root", remote)
+    assert (listed.exit_code, shown.exit_code) == (0, 0)
+    [row] = [
+        fields
+        for fields in (line.split("\t") for line in listed.stdout.splitlines())
+        if "first-pass-ci" in fields
+    ]
+    return row, shown
+
+
+def test_a_failed_check_run_after_the_first_100_fails_first_pass_ci(remote):
+    _github_with_check_runs(remote, total=120, given=120)
+
+    row, shown = _first_pass_ci(remote)
+
+    assert row[3:5] == ["0%", "1"]
+    assert [line.split("\t")[1] for line in shown.stdout.splitlines()] == ["0%"]
+
+
+def test_first_pass_ci_has_no_number_when_check_runs_are_missing(remote):
+    _github_with_check_runs(remote, total=120, given=100)
+
+    row, shown = _first_pass_ci(remote)
+
+    assert row[3:6] == ["-", "0", "GitHub did not answer"]
+    assert shown.stdout == ""
+    assert "GitHub did not answer" in shown.stderr
+
+
 def test_measure_list_outside_a_repository_is_status_4(tmp_path):
     assert run("measure", "list", "--root", tmp_path).exit_code == 4
 
