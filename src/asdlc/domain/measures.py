@@ -6,7 +6,7 @@ comes from times, branch names, the files each commit changed, and what GitHub
 keeps about a pull request.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from statistics import median
@@ -79,6 +79,11 @@ class PullRequest:
     events: tuple[Event, ...]
     # What its merge changed on main; None when that merge is not in the clone.
     files: tuple[str, ...] | None = ()
+    # The branch it was merged into, the last commit of its own branch, and the
+    # commit GitHub gives for its merge.
+    base: str = "main"
+    head: str = ""
+    merge: str = ""
 
 
 # Each check run on a commit, as `(name, conclusion, when it started)`; the
@@ -602,6 +607,20 @@ def _gate_waiting(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure
     return _durations(indicator, basis, "no pull request has merged")
 
 
+def _reached_main(pulls: Sequence[PullRequest], held: Set[str]) -> list[PullRequest]:
+    """Give each pull request, as not merged when its work never reached main.
+
+    One merged into another branch reached main when `held`, the commits main
+    holds, has the last commit of its branch or the commit of its merge.
+    """
+    return [
+        p
+        if p.merged is None or p.base == "main" or p.head in held or p.merge in held
+        else replace(p, merged=None)
+        for p in pulls
+    ]
+
+
 def measures(
     history: Sequence[Commit],
     pulls: Sequence[PullRequest] | None = None,
@@ -610,6 +629,7 @@ def measures(
     evaluated: Sequence[Change] = (),
     end: int = 0,
     shallow: bool = False,
+    held: Set[str] = frozenset(),
 ) -> tuple[Measure, ...]:
     """Give one measure for each indicator.
 
@@ -621,8 +641,14 @@ def measures(
     recorded: 1 when it passed and 0 when not. `end` is the time the command is
     run, in Unix seconds, where the period that `since` starts comes to an end.
     `shallow` says the clone's history is cut off, and then every value that
-    depends on it is missing.
+    depends on it is missing. `held` is the id of every commit main holds: a pull
+    request merged into another branch is merged only when main holds its work.
+    In a shallow clone that holds too little to say so, and then every value
+    that reads when a pull request was merged is missing as well.
     """
+    reached = None if pulls is None else _reached_main(pulls, held)
+    # A pull request left out of a shallow clone may have reached main after all.
+    cut_off = shallow and pulls is not None and reached != list(pulls)
     from_commits: dict[str, Callable[[Indicator], Measure]] = {
         "time-to-intent": lambda i: _time_to_intent(i, history),
         "intent-churn": lambda i: _changes_after(i, history, "intent.md", "spec.md"),
@@ -634,17 +660,17 @@ def measures(
         ),
     }
     from_pulls: dict[str, Callable[[Indicator], Measure]] = {
-        "intent-survival": lambda i: _survival(i, pulls),
-        "first-pass-merges": lambda i: _first_pass(i, pulls),
-        "plan-to-merge": lambda i: _plan_to_merge(i, pulls),
-        "rework-cycles": lambda i: _rework_cycles(i, pulls),
-        "diff-matches-plan": lambda i: _matches_plan(i, pulls, planned or {}),
-        "time-to-first-merge": lambda i: _first_merge(i, pulls),
-        "merged-per-week": lambda i: _per_week(i, pulls),
-        "first-pass-ci": lambda i: _first_ci(i, pulls, checks or {}),
-        "review-time": lambda i: _review_time(i, pulls),
-        "first-review": lambda i: _first_review(i, pulls),
-        "gate-waiting": lambda i: _gate_waiting(i, pulls),
+        "intent-survival": lambda i: _survival(i, reached),
+        "first-pass-merges": lambda i: _first_pass(i, reached),
+        "plan-to-merge": lambda i: _plan_to_merge(i, reached),
+        "rework-cycles": lambda i: _rework_cycles(i, reached),
+        "diff-matches-plan": lambda i: _matches_plan(i, reached, planned or {}),
+        "time-to-first-merge": lambda i: _first_merge(i, reached),
+        "merged-per-week": lambda i: _per_week(i, reached),
+        "first-pass-ci": lambda i: _first_ci(i, reached, checks or {}),
+        "review-time": lambda i: _review_time(i, reached),
+        "first-review": lambda i: _first_review(i, reached),
+        "gate-waiting": lambda i: _gate_waiting(i, reached),
     }
 
     def one(i: Indicator) -> Measure:
@@ -657,6 +683,9 @@ def measures(
         if i.name in from_pulls:
             if pulls is None:
                 return Measure(i, missing=_NO_ANSWER)
+            # Each of these dates its changes by when a pull request was merged.
+            if cut_off:
+                return Measure(i, missing=SHALLOW)
             return from_pulls[i.name](i)
         return Measure(i, missing=_LATER)
 
