@@ -45,7 +45,7 @@ In `src/asdlc/cli.py`, `measure_show` prints a measure's reason only through `_n
 ## Risks
 
 - Step 1 is the riskiest. A check placed after the `pulls is None` one would have `diff-matches-plan` blame GitHub, and one that is too wide would take values from indicators that do not depend on the history, against R6.
-- R8 is shared with `measures-count-merges-into-main`, which has a spec on `main` and no plan yet. Its spec does not mention shallow clones, so whoever plans it has to read R8 here or it is missed.
+- R8 is shared with `measures-count-merges-into-main`, which has a spec on `main` and no accepted plan. C4 of that spec leaves shallow clones to this intent's R8: whichever of the two intents is built second does it, so the second build has to check for the first or R8 is missed.
 - C1: showing the values as missing, and not completing the history, was decided by an agent in the owner's place. An owner who wants the history completed would change R1 to R5, and both steps with them.
 - C2: `measuring-asdlc.R4` to `R6` stay in force and say these indicators have values. They are read as holding where the history is whole, also decided by an agent in the owner's place.
 - A shallow clone loses these six values even when the missing history would not have changed them. The spec chooses that.
