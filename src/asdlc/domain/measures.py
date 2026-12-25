@@ -15,6 +15,18 @@ LEADING, LAGGING = "leading", "lagging"
 _START = "Start intent "
 _LATER = "not computed yet"
 _NO_ANSWER = "GitHub did not answer"
+SHALLOW = "the clone is shallow"
+# The indicators worked out from commits a shallow clone may not hold.
+_NEEDS_HISTORY = frozenset(
+    {
+        "time-to-intent",
+        "intent-churn",
+        "intent-to-spec",
+        "spec-rework",
+        "diff-matches-plan",
+        "repeated-mistakes",
+    }
+)
 _WEEK = 7 * 86400
 _BUILD = ("task", "change")
 _GATES = ("intent", "spec", "plan", "tasks", "build", "close")
@@ -597,6 +609,7 @@ def measures(
     planned: Mapping[str, Sequence[str]] | None = None,
     evaluated: Sequence[Change] = (),
     end: int = 0,
+    shallow: bool = False,
 ) -> tuple[Measure, ...]:
     """Give one measure for each indicator.
 
@@ -607,6 +620,8 @@ def measures(
     done, the files its plan lists. `evaluated` is one change for each eval run
     recorded: 1 when it passed and 0 when not. `end` is the time the command is
     run, in Unix seconds, where the period that `since` starts comes to an end.
+    `shallow` says the clone's history is cut off, and then every value that
+    depends on it is missing.
     """
     from_commits: dict[str, Callable[[Indicator], Measure]] = {
         "time-to-intent": lambda i: _time_to_intent(i, history),
@@ -635,6 +650,8 @@ def measures(
     def one(i: Indicator) -> Measure:
         if i.why_none:
             return Measure(i, missing=i.why_none)
+        if shallow and i.name in _NEEDS_HISTORY:
+            return Measure(i, missing=SHALLOW)
         if i.name in from_commits:
             return from_commits[i.name](i)
         if i.name in from_pulls:

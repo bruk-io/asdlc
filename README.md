@@ -236,6 +236,7 @@ Both run on your machine and need no CI.
 **Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
 
 - They are few, so each is printed with the number of changes behind it.
+- In a shallow clone, `time-to-intent`, `intent-churn`, `intent-to-spec`, `spec-rework`, `diff-matches-plan` and `repeated-mistakes` have no value: the history they are worked out from is cut off. asdlc does not fetch the rest of it.
 - The build measures count pull requests from `task/` and `change/` branches only.
 - "First pass" leaves merges of `main` into a branch out of the commits that follow ready.
 - The first review is the first by anyone but the author, which may be a bot.
