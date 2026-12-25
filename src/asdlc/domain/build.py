@@ -44,6 +44,7 @@ class Found:
     pulls: tuple[Pull, ...] | None  # the open pull requests; None: not listed
     checks: str | None  # the checks file on the remote's main; None: no file
     uncommitted: tuple[str, ...]  # the paths with a change that is not committed
+    unreadable: str | None  # what git said when it could not list them
     texts: tuple[tuple[str, str], ...]  # the documents on the remote's main
     branches: frozenset[str]  # the remote's branches
     merges: tuple[str, ...]  # the subjects of the merges on the remote's main
@@ -55,6 +56,7 @@ class Found:
     left: tuple[Commit, ...] | None
     # What a resume decides from, and a start does not.
     behind: bool  # the remote's branch for the task has a commit the local one lacks
+    left_merge: bool  # the local branch holds a merge commit the remote's main lacks
     merging: bool  # a merge is in progress in the checkout
     conflicts: tuple[str, ...]  # the files that merge has left in conflict
 
@@ -337,8 +339,15 @@ def _cannot_finish(found: Found) -> Refused | None:
     return None
 
 
+def unreadable(said: str) -> str:
+    """Word the refusal of a checkout git cannot say the uncommitted changes of."""
+    return f"git could not tell what is uncommitted: {said}"
+
+
 def _dirty(found: Found) -> Refused | None:
-    """Give the refusal of a checkout with a change that is not committed."""
+    """Give the refusal of a checkout not known to have everything committed."""
+    if found.unreadable is not None:
+        return Refused(unreadable(found.unreadable))
     if not found.uncommitted:
         return None
     return Refused(
@@ -393,8 +402,10 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
     has left in conflict.
 
     A local branch with work on it is switched to, and the remote's branch is
-    merged into it when that has anything new. No local branch, or one that a
-    start left with at most its start commit, is put at the remote's commit.
+    merged into it when that has anything new. A branch with a merge commit the
+    remote's main lacks is kept in the same way, as that commit can hold work.
+    No local branch, or one that a start left with at most its start commit and
+    no merge commit, is put at the remote's commit.
     """
     branch = branch_of(id)
     stopped = _cannot_finish(found)
@@ -416,7 +427,7 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
         reason = _not_started(id)
     if reason is not None or task is None:
         return Refused(f"cannot resume {id}: {reason}")
-    replace = found.left is None or leftover(found.left, id)
+    replace = found.left is None or (leftover(found.left, id) and not found.left_merge)
     return Resume(
         task,
         reuse=found.left is not None,
