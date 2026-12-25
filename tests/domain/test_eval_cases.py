@@ -227,6 +227,18 @@ def test_an_entry_with_brackets_covers_no_other_file():
     assert outside(changed, ["app/[id]/page.tsx"]) == ("app/x/page.tsx",)
 
 
+def test_a_drafted_case_allows_each_file_the_pull_request_changed():
+    names = ("app/[id]/page.tsx", 'say "hi".txt', "back\\slash.txt", "a\ttab.txt")
+    changed = tuple(("M", name) for name in names)
+    pull = Merged(7, "fix/a", "Fix a", "Because.", "s", "m", changed, None)
+
+    case = read("a", written(drafted("a", pull, ("just check",))))
+
+    assert isinstance(case, Case)
+    assert case.may_change == names
+    assert outside(names, case.may_change) == ()
+
+
 def test_a_run_not_made_did_not_pass():
     assert rate([Outcome("a", "passed"), Outcome("b", "failed")], 4) == 0.25
 
