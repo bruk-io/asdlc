@@ -37,6 +37,16 @@ def read_text(path: Path) -> str | None:
     return path.read_text() if path.is_file() else None
 
 
+def read_exact(path: Path) -> str | None:
+    """Give a file's text with its line endings as they are; None with no file."""
+    return path.read_bytes().decode() if path.is_file() else None
+
+
+def write_exact(path: Path, text: str) -> None:
+    """Write over a file, changing no line ending."""
+    path.write_bytes(text.encode())
+
+
 def write_program(path: Path, text: str) -> None:
     """Write a file a person or git can run."""
     path.parent.mkdir(parents=True, exist_ok=True)
