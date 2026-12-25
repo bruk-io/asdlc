@@ -208,6 +208,26 @@ def done(known: Iterable[Task]) -> frozenset[str]:
     return frozenset(task.id for task in known if task.state is State.DONE)
 
 
+def changed_intents(
+    merges: Iterable[tuple[str, Sequence[str]]], folder: str = "intent/"
+) -> frozenset[str]:
+    """Give the slugs of the intents whose change is merged.
+
+    `merges` pairs the subject of each of main's merge commits with the files it
+    brought in or removed, and `folder` is where the documents are. A change that
+    brought only documents, or no file, has built nothing.
+    """
+    found = set()
+    for subject, files in merges:
+        if all(file.startswith(folder) for file in files):
+            continue
+        for branch in merged_branches([subject]):
+            match branch.split("/"):
+                case ["change", slug]:
+                    found.add(slug)
+    return frozenset(found)
+
+
 def _stage(kinds: set[Kind], mine: Sequence[Task], changed: bool) -> Stage:
     if Kind.CLOSED in kinds:
         return Stage.CLOSED

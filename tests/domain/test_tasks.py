@@ -5,6 +5,7 @@ from asdlc.domain.tasks import (
     Pull,
     Stage,
     State,
+    changed_intents,
     done,
     intents,
     merged_branches,
@@ -266,3 +267,33 @@ def test_a_pull_request_on_a_branch_that_builds_an_intent_is_its(branch):
 )
 def test_a_pull_request_on_any_other_branch_is_not_an_intents(branch):
     assert of_intent("claims", [Pull(branch, 7, "link", False)]) == ()
+
+
+PLAN = "intent/export/plan.md"
+CODE = "src/export.py"
+PULL = "Merge pull request #7 from owner/change/export"
+
+
+@pytest.mark.parametrize("subject", [PULL, "Merge branch 'change/export'"])
+def test_a_merged_change_with_a_file_outside_the_documents_counts(subject):
+    assert changed_intents([(subject, (PLAN, CODE))]) == {"export"}
+
+
+@pytest.mark.parametrize(
+    "merges",
+    [
+        [(PULL, (PLAN,))],
+        [(PULL, ())],
+        [("Merge pull request #7 from owner/task/export/01-a", (CODE,))],
+        [],
+    ],
+    ids=["the plan alone", "no file", "a task", "no merges"],
+)
+def test_a_merge_that_built_no_change_adds_nothing(merges):
+    assert changed_intents(merges) == frozenset()
+
+
+def test_the_documents_are_in_the_folder_given():
+    merges = [(PULL, ("claims/intent/export/plan.md",))]
+    assert changed_intents(merges, "claims/intent/") == frozenset()
+    assert changed_intents([(PULL, (PLAN,))], "claims/intent/") == {"export"}
