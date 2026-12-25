@@ -1,6 +1,6 @@
 """What is wrong between documents, and the library that holds them all."""
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from asdlc.domain.documents import (
     CONSTRAINTS,
@@ -30,6 +30,31 @@ _WHY = "Why"
 def _plain(text: str) -> str:
     """Give a constraint as it is compared: spacing, case and a final stop aside."""
     return " ".join(text.split()).rstrip(".").casefold()
+
+
+def _cycles(depends: Mapping[str, Sequence[str]]) -> tuple[tuple[str, ...], ...]:
+    """Group the tasks of one intent that wait on each other.
+
+    Follow only the names that are other tasks of `depends`. Two tasks are in one
+    group when each reaches the other, so cycles that share a task are one group.
+    Sort the names in a group, and the groups by their first name.
+    """
+    reaches: dict[str, set[str]] = {}
+    for start in depends:
+        seen: set[str] = set()
+        stack = [start]
+        while stack:
+            task = stack.pop()
+            for other in depends[task]:
+                if other in depends and other != task and other not in seen:
+                    seen.add(other)
+                    stack.append(other)
+        reaches[start] = seen
+    groups = {
+        tuple(sorted({task, *(o for o in seen if task in reaches[o])}))
+        for task, seen in reaches.items()
+    }
+    return tuple(sorted(group for group in groups if len(group) > 1))
 
 
 def _policy_findings(
@@ -216,6 +241,15 @@ def lint(
                     "depends",
                     f"depends on '{other}', which is not another task of this intent",
                 )
+    for slug in {task.slug for task in tasks}:
+        mine = {task.task: task for task in tasks if task.slug == slug}
+        waits = {name: listed(task, "depends") for name, task in mine.items()}
+        for group in _cycles(waits):
+            wrong(
+                mine[group[0]],
+                "depends",
+                f"{', '.join(group)} wait on each other: their depends make a cycle",
+            )
 
     for plan in plans.values():
         planned = {ref for step in plan.items for ref in step_delivers(plan, step)}
