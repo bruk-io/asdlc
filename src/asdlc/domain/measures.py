@@ -63,7 +63,8 @@ class PullRequest:
     merged: int | None
     draft: bool
     events: tuple[Event, ...]
-    files: tuple[str, ...] = ()  # what its merge changed on main
+    # What its merge changed on main; None when that merge is not in the clone.
+    files: tuple[str, ...] | None = ()
 
 
 # Each check run on a commit, as `(name, conclusion, when it started)`; the
@@ -87,21 +88,111 @@ class Indicator:
     stand_in: str = ""
 
 
+class How(StrEnum):
+    """How a value is worked out from its changes."""
+
+    MEDIAN = "median"
+    MEAN = "mean"
+    SHARE = "share"
+    TOTAL = "in all"
+    COUNT = "count"
+    PER_WEEK = "per week"
+
+
+@dataclass(frozen=True)
+class Change:
+    """One change behind a value: what it is, its number, and when it ended.
+
+    `group` is its kind, where an indicator is asked for by kind.
+    """
+
+    what: str
+    number: float
+    when: int
+    group: str = ""
+
+
 @dataclass(frozen=True)
 class Measure:
-    """An indicator's value, and what it was worked out from.
+    """An indicator and the changes its value is worked out from.
 
-    `basis` is one `(what, number)` for each change behind the value. `value` is
-    None when there is no number, and `note` then says why. `parts` is the value
-    again for each kind of change, where an indicator is asked for by kind.
+    `missing` says why there is no number, and is empty when there is one.
     """
 
     indicator: Indicator
-    value: float | None = None
+    how: How = How.TOTAL
     unit: Unit = Unit.CHANGES
-    basis: tuple[tuple[str, float], ...] = ()
-    note: str = ""
-    parts: tuple[tuple[str, float], ...] = ()
+    basis: tuple[Change, ...] = ()
+    missing: str = ""
+
+    @property
+    def value(self) -> float | None:
+        if self.missing:
+            return None
+        return _worked(self.how, self.basis)
+
+    @property
+    def note(self) -> str:
+        if self.missing:
+            return self.missing
+        return "" if self.how in (How.SHARE, How.COUNT) else self.how.value
+
+    @property
+    def parts(self) -> tuple[tuple[str, float], ...]:
+        """Give the value again for each group of changes, in the order first met."""
+        groups: dict[str, list[Change]] = {}
+        for change in self.basis:
+            if change.group:
+                groups.setdefault(change.group, []).append(change)
+        return tuple(
+            (name, _worked(self.how, changes))
+            for name, changes in sorted(groups.items(), key=lambda g: _order(g[0]))
+        )
+
+
+def _order(group: str) -> int:
+    return _GATES.index(group) if group in _GATES else len(_GATES)
+
+
+def _worked(how: How, basis: Sequence[Change]) -> float:
+    numbers = [change.number for change in basis]
+    match how:
+        case How.MEDIAN:
+            return median(numbers)
+        case How.MEAN | How.SHARE:
+            return sum(numbers) / len(numbers)
+        case How.TOTAL:
+            return sum(numbers)
+        case How.COUNT:
+            return len(numbers)
+        case How.PER_WEEK:
+            if not basis:
+                return 0
+            times = [change.when for change in basis]
+            return len(basis) / max((max(times) - min(times)) / _WEEK, 1)
+
+
+def _from(
+    indicator: Indicator,
+    how: How,
+    unit: Unit,
+    changes: Sequence[Change],
+    none: str,
+) -> Measure:
+    missing = "" if changes else none
+    return Measure(indicator, how, unit, tuple(changes), missing)
+
+
+def since(measure: Measure, when: int) -> Measure:
+    """Keep the changes that ended at or after a time, and nothing else.
+
+    A count of none is still a number; anything else with no change left has none.
+    """
+    if measure.missing:
+        return measure
+    kept = tuple(change for change in measure.basis if change.when >= when)
+    none = "" if kept or measure.how is How.COUNT else "no change since then"
+    return replace(measure, basis=kept, missing=none)
 
 
 _TELEMETRY = "needs telemetry"
@@ -190,13 +281,8 @@ def _touched(history: Sequence[Commit], name: str) -> dict[str, list[int]]:
     return {slug: sorted(times) for slug, times in found.items()}
 
 
-def _durations(
-    indicator: Indicator, basis: list[tuple[str, float]], none: str
-) -> Measure:
-    if not basis:
-        return Measure(indicator, unit=Unit.SECONDS, note=none)
-    middle = median(number for _, number in basis)
-    return Measure(indicator, middle, Unit.SECONDS, tuple(basis), "median")
+def _durations(indicator: Indicator, basis: list[Change], none: str) -> Measure:
+    return _from(indicator, How.MEDIAN, Unit.SECONDS, basis, none)
 
 
 def _time_to_intent(indicator: Indicator, history: Sequence[Commit]) -> Measure:
@@ -207,7 +293,7 @@ def _time_to_intent(indicator: Indicator, history: Sequence[Commit]) -> Measure:
             started[slug] = min(c.when, started.get(slug, c.when))
     written = _touched(history, "intent.md")
     basis = [
-        (slug, written[slug][0] - when)
+        Change(slug, written[slug][0] - when, written[slug][0])
         for slug, when in started.items()
         if slug in written
     ]
@@ -217,7 +303,9 @@ def _time_to_intent(indicator: Indicator, history: Sequence[Commit]) -> Measure:
 def _between(indicator: Indicator, history, first: str, then: str) -> Measure:
     one, other = _touched(history, first), _touched(history, then)
     basis = [
-        (slug, times[0] - one[slug][0]) for slug, times in other.items() if slug in one
+        Change(slug, times[0] - one[slug][0], times[0])
+        for slug, times in other.items()
+        if slug in one
     ]
     return _durations(indicator, basis, f"no intent with both {first} and {then}")
 
@@ -228,13 +316,10 @@ def _changes_after(
     """Count the commits of one document made after another first appeared."""
     changed, later = _touched(history, name), _touched(history, after)
     basis = [
-        (slug, sum(when > later[slug][0] for when in changed.get(slug, ())))
-        for slug in later
+        Change(slug, sum(w > first for w in changed.get(slug, ())), first)
+        for slug, (first, *_) in later.items()
     ]
-    if not basis:
-        return Measure(indicator, note=f"no intent with a {after}")
-    total = sum(number for _, number in basis)
-    return Measure(indicator, total, Unit.CHANGES, tuple(basis), "in all")
+    return _from(indicator, How.TOTAL, Unit.CHANGES, basis, f"no intent with a {after}")
 
 
 def _kind(branch: str) -> str:
@@ -287,17 +372,21 @@ def _rework(pull: PullRequest) -> int:
     return cycles
 
 
-def _share(
-    indicator: Indicator, basis: list[tuple[str, float]], none: str, note: str = ""
-) -> Measure:
-    if not basis:
-        return Measure(indicator, unit=Unit.SHARE, note=none)
-    value = sum(number for _, number in basis) / len(basis)
-    return Measure(indicator, value, Unit.SHARE, tuple(basis), note)
+def _share(indicator: Indicator, basis: list[Change], none: str) -> Measure:
+    return _from(indicator, How.SHARE, Unit.SHARE, basis, none)
 
 
 def _named(pull: PullRequest) -> str:
     return f"#{pull.number} {pull.branch}"
+
+
+def _ended(pull: PullRequest) -> int:
+    """Give when a pull request's change ended: its merge, or else its opening."""
+    return pull.opened if pull.merged is None else pull.merged
+
+
+def _of(pull: PullRequest, number: float, group: str = "") -> Change:
+    return Change(_named(pull), number, _ended(pull), group)
 
 
 def _merged_builds(pulls: Sequence[PullRequest]) -> list[PullRequest]:
@@ -305,18 +394,23 @@ def _merged_builds(pulls: Sequence[PullRequest]) -> list[PullRequest]:
 
 
 def _survival(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
-    survived: dict[str, bool] = {}
+    survived: dict[str, Change] = {}
     for pull in pulls:
         if _kind(pull.branch) == "intent":
             slug = _slug_of(pull.branch)
-            survived[slug] = survived.get(slug, False) or pull.merged is not None
-    basis = [(slug, float(kept)) for slug, kept in sorted(survived.items())]
+            kept = survived.get(slug)
+            survived[slug] = Change(
+                slug,
+                float(pull.merged is not None or bool(kept and kept.number)),
+                max(_ended(pull), kept.when if kept else 0),
+            )
+    basis = [survived[slug] for slug in sorted(survived)]
     return _share(indicator, basis, "no intent's pull request is closed")
 
 
 def _first_pass(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
     basis = [
-        (_named(p), float(not _rework(p)))
+        _of(p, float(not _rework(p)))
         for p in _merged_builds(pulls)
         if _ready(p) is not None
     ]
@@ -330,7 +424,7 @@ def _plan_to_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measur
             slug = _slug_of(p.branch)
             accepted[slug] = min(p.merged, accepted.get(slug, p.merged))
     basis = [
-        (_named(p), p.merged - accepted[_slug_of(p.branch)])
+        _of(p, p.merged - accepted[_slug_of(p.branch)])
         for p in _merged_builds(pulls)
         if _slug_of(p.branch) in accepted
     ]
@@ -338,11 +432,8 @@ def _plan_to_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measur
 
 
 def _rework_cycles(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
-    basis = [(_named(p), _rework(p)) for p in _merged_builds(pulls)]
-    if not basis:
-        return Measure(indicator, note="no build has merged")
-    mean = sum(number for _, number in basis) / len(basis)
-    return Measure(indicator, mean, Unit.CHANGES, tuple(basis), "mean")
+    basis = [_of(p, _rework(p)) for p in _merged_builds(pulls)]
+    return _from(indicator, How.MEAN, Unit.CHANGES, basis, "no build has merged")
 
 
 def planned_path(entry: str) -> str:
@@ -361,27 +452,28 @@ def _matches_plan(
 ) -> Measure:
     basis = []
     for slug, entries in sorted(planned.items()):
+        builds = [p for p in _merged_builds(pulls) if _slug_of(p.branch) == slug]
+        # Without every merge's files, a match or a miss would be a guess.
+        if any(p.files is None for p in builds):
+            continue
         changed = {
-            path
-            for p in _merged_builds(pulls)
-            if _slug_of(p.branch) == slug
-            for path in p.files
-            if not path.startswith("intent/")
+            path for p in builds for path in p.files if not path.startswith("intent/")
         }
         if not changed:
             continue
         same = all(_listed(path, entries) for path in changed) and all(
             any(_listed(path, [entry]) for path in changed) for entry in entries
         )
-        basis.append((slug, float(same)))
+        basis.append(Change(slug, float(same), max(map(_ended, builds))))
     return _share(indicator, basis, "no intent has every task done")
 
 
 def _claude_changes(indicator: Indicator, history: Sequence[Commit]) -> Measure:
-    if not history:
-        return Measure(indicator, note="no commits")
-    basis = tuple((c.id[:7], 1.0) for c in history if "CLAUDE.md" in c.files)
-    return Measure(indicator, len(basis), Unit.CHANGES, basis, "in all")
+    basis = tuple(
+        Change(c.id[:7], 1, c.when) for c in history if "CLAUDE.md" in c.files
+    )
+    missing = "" if history else "no commits"
+    return Measure(indicator, How.COUNT, Unit.CHANGES, basis, missing)
 
 
 def _first_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
@@ -391,18 +483,15 @@ def _first_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
         opened[p.author] = min(p.opened, opened.get(p.author, p.opened))
         if p.merged is not None:
             merged[p.author] = min(p.merged, merged.get(p.author, p.merged))
-    basis = [(who, when - opened[who]) for who, when in sorted(merged.items())]
+    basis = [
+        Change(who, when - opened[who], when) for who, when in sorted(merged.items())
+    ]
     return _durations(indicator, basis, "nothing has merged")
 
 
 def _per_week(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
-    merged = [p for p in pulls if p.merged is not None]
-    if not merged:
-        return Measure(indicator, note="nothing has merged")
-    times = [p.merged for p in merged]
-    weeks = max((max(times) - min(times)) / _WEEK, 1)
-    basis = tuple((_named(p), 1.0) for p in merged)
-    return Measure(indicator, len(merged) / weeks, Unit.CHANGES, basis, "per week")
+    basis = [_of(p, 1) for p in pulls if p.merged is not None]
+    return _from(indicator, How.PER_WEEK, Unit.CHANGES, basis, "nothing has merged")
 
 
 def _first_ci(
@@ -417,7 +506,7 @@ def _first_ci(
             continue
         runs = checks.get(sha)
         if runs is None:
-            return Measure(indicator, unit=Unit.SHARE, note=_NO_ANSWER)
+            return Measure(indicator, How.SHARE, Unit.SHARE, missing=_NO_ANSWER)
         first: dict[str, tuple[int, str]] = {}
         for name, conclusion, started in runs:
             if name not in first or started < first[name][0]:
@@ -425,7 +514,7 @@ def _first_ci(
         conclusions = [conclusion for _, conclusion in first.values()]
         if conclusions and all(conclusions):
             passed = all(c in _PASSED for c in conclusions)
-            basis.append((_named(pull), float(passed)))
+            basis.append(_of(pull, float(passed)))
     return _share(indicator, basis, "no build has finished checks")
 
 
@@ -440,7 +529,7 @@ def _waits(pulls: Sequence[PullRequest]) -> list[tuple[PullRequest, int]]:
 
 
 def _review_time(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
-    basis = [(_named(p), took) for p, took in _waits(_merged_builds(pulls))]
+    basis = [_of(p, took) for p, took in _waits(_merged_builds(pulls))]
     return _durations(indicator, basis, "no build has merged")
 
 
@@ -452,18 +541,18 @@ def _first_review(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure
             e.when for e in pull.events if e.kind == "reviewed" and e.who != pull.author
         ]
         if ready is not None and others:
-            basis.append((_named(pull), max(min(others) - ready, 0)))
+            basis.append(_of(pull, max(min(others) - ready, 0)))
     none = "no pull request was reviewed by someone other than its author"
     return _durations(indicator, basis, none)
 
 
 def _gate_waiting(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
-    waits = [(p, took) for p, took in _waits(pulls) if _kind(p.branch) in _GATES]
-    basis = [(_named(p), took) for p, took in waits]
-    measure = _durations(indicator, basis, "no pull request has merged")
-    by_kind = ((g, [t for p, t in waits if _kind(p.branch) == g]) for g in _GATES)
-    parts = tuple((g, median(times)) for g, times in by_kind if times)
-    return replace(measure, parts=parts)
+    basis = [
+        _of(p, took, _kind(p.branch))
+        for p, took in _waits(pulls)
+        if _kind(p.branch) in _GATES
+    ]
+    return _durations(indicator, basis, "no pull request has merged")
 
 
 def measures(
@@ -503,13 +592,13 @@ def measures(
 
     def one(i: Indicator) -> Measure:
         if i.why_none:
-            return Measure(i, note=i.why_none)
+            return Measure(i, missing=i.why_none)
         if i.name in from_commits:
             return from_commits[i.name](i)
         if i.name in from_pulls:
             if pulls is None:
-                return Measure(i, note=_NO_ANSWER)
+                return Measure(i, missing=_NO_ANSWER)
             return from_pulls[i.name](i)
-        return Measure(i, note=_LATER)
+        return Measure(i, missing=_LATER)
 
     return tuple(one(i) for i in INDICATORS)
