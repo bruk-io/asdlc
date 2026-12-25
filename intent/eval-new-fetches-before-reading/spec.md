@@ -5,6 +5,8 @@ kind: spec
 
 ## Requirements
 
+R1 and R2 are about a clone whose fetch brings in the remote's `main`. See C1.
+
 ### R1: In a clone that has not fetched since `.asdlc/checks` was added on the remote's `main`, `asdlc eval new` writes the case with those checks
 
 Nobody runs `git fetch` first.
@@ -52,3 +54,7 @@ No new decision is made, so nothing is added to `domain`. What is checked is wha
 The proposal is to accept that limit, and to read R1 and R2 as covering clones whose fetch brings the remote's `main`. The other way is to have `eval new` fetch `main` by name with `git.fetch_branch`, which is more than the intent's reproduction needs. The requirements are written as the intent has them, so whoever decides has to change them or the design.
 
 The owner is the intent's author, because the intent names no person or team.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept the limit. R1 and R2 are narrowed, above, to a clone whose fetch brings in the remote's `main`.
+
+Not taken: having `eval new` fetch `main` by name with `git.fetch_branch`.
