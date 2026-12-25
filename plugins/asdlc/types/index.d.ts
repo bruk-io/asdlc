@@ -6,6 +6,8 @@ export type Intent = {
   title: string
   parent: string | null
   stage: Stage
+  /** Named by task rows on main, with no documents in this checkout. */
+  isElsewhere?: boolean
 }
 
 export type Task = {
@@ -32,7 +34,7 @@ export type Finding = { path: string; rule: string; message: string }
 
 export type Part = 'tasks' | 'intents' | 'requirements' | 'findings'
 
-/** One part of the board: what was last read, when, and why the last read failed. */
+/** One part of what is shown: what was last read, when, and why the last read failed. */
 export type Slot<T> = {
   rows: T[]
   at: number | null
@@ -42,7 +44,7 @@ export type Slot<T> = {
 /** Where `task list` read the documents: main, or the files with no main. */
 export type TaskSource = 'origin/main' | 'main' | 'files'
 
-export type BoardData = {
+export type ProgressData = {
   tasks: Slot<Task>
   intents: Slot<Intent>
   requirements: Slot<Requirement>
@@ -70,11 +72,11 @@ export type BoardData = {
 }
 
 export type View = {
-  screen: 'board' | 'intents' | 'card'
+  screen: 'work' | 'intents' | 'card'
   /** The open card's key (`task:<id>` or `intent:<slug>`). */
   card: string | null
   /** The screen `back` returns to. */
-  from: 'board' | 'intents'
+  from: 'work' | 'intents'
   isUnfolded: boolean
   /** Whether the open intent card shows its done tasks and built requirements. */
   isCardUnfolded: boolean
@@ -83,6 +85,6 @@ export type View = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'asdlc-board': { data: Shaped<BoardData>; view: Shaped<View> }
+    asdlc: { data: Shaped<ProgressData>; view: Shaped<View> }
   }
 }
