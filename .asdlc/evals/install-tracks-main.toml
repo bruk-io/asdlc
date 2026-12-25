@@ -22,6 +22,8 @@ checks = [
     "uv run ruff check .",
 ]
 may_change = [
+    "README.md",
+    "CLAUDE.md",
     "plugins/asdlc/scripts/install",
     "tests/test_*.py",
     "tests/*/test_*.py",

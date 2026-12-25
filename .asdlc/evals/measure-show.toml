@@ -28,6 +28,8 @@ checks = [
     "uv run ruff check .",
 ]
 may_change = [
+    "README.md",
+    "CLAUDE.md",
     "src/asdlc/cli.py",
     "src/asdlc/domain/measures.py",
     "src/asdlc/presentation/data.py",
