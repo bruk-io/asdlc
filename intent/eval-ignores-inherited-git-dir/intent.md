@@ -23,7 +23,7 @@ The trigger is narrow: `GIT_DIR` has to be in the environment. How a `!` git ali
 
 ## Affected users and systems
 
-People who run evals from an environment that sets git's variables. `asdlc eval start` and `asdlc eval new`, which read and copy the person's repository.
+People who run evals from an environment that sets git's variables. `asdlc eval start`, which copies the person's repository.
 
 ## Constraints
 
