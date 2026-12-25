@@ -527,9 +527,19 @@ def cli() -> None:
 
 
 @cli.command("version", context_settings=_SETTINGS)
-def show_version() -> None:
+@universal
+def show_version(options: Options) -> None:
     """Print the version."""
-    click.echo(package_version("asdlc"))
+    found = package_version("asdlc")
+    _emit(
+        output.single(
+            text=found,
+            identifier=found,
+            document=data.version(found),
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
