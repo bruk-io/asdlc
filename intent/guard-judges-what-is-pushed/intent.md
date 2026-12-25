@@ -16,9 +16,7 @@ This was reproduced on `main` at 202700b:
 
 The git `pre-push` hook that `asdlc hook new pre-push` writes runs `asdlc branch check` and never reads the refs git gives it, so by reading the code it blocks any push from a detached HEAD. That was not tried with a push.
 
-The README says of the guard before a push that it "Sees every committed change however it was written".
-
-`intent/guard-ignores-cd/spec.md`, not yet merged, leaves this out and proposes an intent of its own for it (its C3).
+The accepted spec `intent/guard-ignores-cd/spec.md` leaves this out and proposes an intent of its own for it (its C3).
 
 ## Proposed outcome
 
