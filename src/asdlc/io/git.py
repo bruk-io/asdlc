@@ -239,10 +239,12 @@ def file_at(root: Path, ref: str, path: str) -> str | None:
 def uncommitted(root: Path) -> tuple[str, ...]:
     """List the paths with a change that is not committed.
 
-    Untracked files are among them, and files git ignores are not. An empty
-    answer is a clean checkout.
+    Untracked files are among them, and files git ignores are not. The user's
+    `status.showUntrackedFiles` does not change the answer. An empty answer is a
+    clean checkout.
     """
-    entries = (_git(root, "status", "--porcelain", "-z") or "").split("\0")
+    status = _git(root, "status", "--porcelain", "-z", "--untracked-files=normal")
+    entries = (status or "").split("\0")
     paths: list[str] = []
     renamed_from = False
     for entry in entries:
