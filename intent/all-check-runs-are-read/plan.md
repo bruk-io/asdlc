@@ -29,7 +29,7 @@ In `tests/io/test_github.py`, the `CHECKS` answer gains `total_count` and each r
 - fewer runs than `total_count` says give None;
 - a later page that is not such an object gives None.
 
-In `tests/test_cli.py`, add a test that runs `measure list` and `measure show first-pass-ci` on the `remote` fixture (`_closed` in `cli.py` asks GitHub only when the repository has a remote), with `asdlc.gh` set to a script of the test's own, as `test_eval_new_writes_a_case_from_a_merged_pull_request` sets one. The script answers the routes the `answers` fixture answers: one closed pull request on a `task/` branch that is not a draft, a timeline with a `committed` event dated before the pull request was opened, and the check runs. One case answers 120 runs over two pages, each with its own name and `id`, all `success` but one `failure` after the first 100. Another says 120 and gives 100.
+In `tests/test_cli.py`, add a test that runs `measure list` and `measure show first-pass-ci` on the `remote` fixture (`_closed` in `cli.py` asks GitHub only when the repository has a remote), with `asdlc.gh` set to a script of the test's own, as `test_eval_new_writes_a_case_from_a_merged_pull_request` sets one. The script answers the routes the `answers` fixture answers: one closed pull request on a `task/` branch that is not a draft, a timeline with a `committed` event dated before the pull request was opened, and the check runs. For the check runs it prints the first page, and prints a later page only when `--paginate` is among its arguments, as `gh` does, so asking without the flag gets the first 100 runs alone. The `answers` fixture prints the same whatever flags it gets, so the cases in `tests/io/test_github.py` do not show that the flag is passed. One case answers 120 runs over two pages, each with its own name and `id`, all `success` but one `failure` after the first 100. Another says 120 and gives 100. The test runs `show` with `-v`, because `measure_show` writes the reason for a missing value through `_note`, which prints only then, to stderr.
 
 ## Risks
 
@@ -39,6 +39,6 @@ In `tests/test_cli.py`, add a test that runs `measure list` and `measure show fi
 
 ## Proof
 
-- R1: the test in `tests/test_cli.py` with 120 runs and a failure after the first 100, in which `measure show first-pass-ci` gives the build 0% and `measure list` shows 0% for `first-pass-ci`. The case of two pages in `tests/io/test_github.py`.
-- R2: the test in `tests/test_cli.py` that says 120 and gives 100, in which `measure list` and `measure show first-pass-ci` both give "GitHub did not answer" and no number. The cases of a short list and of a run listed twice in `tests/io/test_github.py`.
+- R1: the test in `tests/test_cli.py` with 120 runs and a failure after the first 100, in which `measure show first-pass-ci` gives the build 0% and `measure list` shows 0% for `first-pass-ci`. Its stand-in gives the second page only with `--paginate`, so the test fails when the flag is left out. The case of two pages in `tests/io/test_github.py`.
+- R2: the test in `tests/test_cli.py` that says 120 and gives 100, in which `measure list` and `measure show first-pass-ci -v` both give "GitHub did not answer" and no number. The cases of a short list and of a run listed twice in `tests/io/test_github.py`.
 - `just check` exits 0.
