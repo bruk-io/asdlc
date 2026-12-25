@@ -1,7 +1,14 @@
 import pytest
 
 from asdlc.domain.lint import library
-from asdlc.domain.requirements import Progress, Standing, lineage, requirements
+from asdlc.domain.requirements import (
+    Progress,
+    Standing,
+    in_default_list,
+    lineage,
+    requirement_ids,
+    requirements,
+)
 
 # `old` is in force until `claims` replaces R1 and R3 and retires R2. `later`
 # then replaces what `claims` wrote as its R2.
@@ -142,6 +149,70 @@ def test_a_merged_change_leaves_an_intent_with_a_task_as_it_was(done: frozenset[
     # R1 is what the task delivers, and no task delivers R3.
     assert before["claims.R1"] is (Progress.BUILT if done else Progress.IN_TASKS)
     assert before["claims.R3"] is Progress.PLANNED
+
+
+# One requirement at each progress: R1 is built, R2 in tasks, R3 planned and R4
+# approved.
+EACH_PROGRESS = {
+    "intent/a/spec.md": (
+        "---\nkind: spec\n---\n# Spec: a\n### R1: w\n### R2: x\n### R3: y\n### R4: z\n"
+    ),
+    "intent/a/plan.md": (
+        "---\nkind: plan\n---\n# Plan: a\n## Files that change\n- a.py (new)\n"
+        "## Order of work\n### Step 1: x\n- delivers: R3\n"
+    ),
+    "intent/a/tasks/01-a/task.md": (
+        "---\nkind: task\nstep: 1\ndelivers: [R1]\nsize: 2\n---\n# Task: a\n"
+    ),
+    "intent/a/tasks/02-b/task.md": (
+        "---\nkind: task\nstep: 1\ndelivers: [R2]\nsize: 2\n---\n# Task: b\n"
+    ),
+}
+UNMARKED = {
+    "a.R1": Progress.BUILT,
+    "a.R2": Progress.IN_TASKS,
+    "a.R3": Progress.PLANNED,
+    "a.R4": Progress.APPROVED,
+}
+
+
+def marked(accepted: frozenset[str] | None) -> dict[str, Progress]:
+    documents, _ = library(EACH_PROGRESS.items())
+    found = requirements(documents, frozenset({"a/01-a"}), accepted=accepted)
+    return {r.id: r.progress for r in found}
+
+
+def test_the_requirement_ids_are_those_the_specs_hold():
+    documents, _ = library(EACH_PROGRESS.items())
+    assert requirement_ids(documents) == frozenset(UNMARKED)
+
+
+@pytest.mark.parametrize("id", UNMARKED)
+def test_a_requirement_is_marked_only_when_its_id_is_not_given(id):
+    without = marked(frozenset(UNMARKED) - {id})
+    assert without == {**UNMARKED, id: Progress.NOT_ACCEPTED}
+    assert marked(frozenset(UNMARKED))[id] is UNMARKED[id]
+
+
+def test_nothing_is_marked_when_no_ids_are_given_at_all():
+    assert marked(None) == UNMARKED
+
+
+def test_an_empty_set_of_ids_marks_every_requirement():
+    assert marked(frozenset()) == dict.fromkeys(UNMARKED, Progress.NOT_ACCEPTED)
+
+
+def test_a_marked_requirement_is_not_in_the_default_list():
+    documents, _ = library(EACH_PROGRESS.items())
+    found = requirements(documents, accepted=frozenset({"a.R1"}))
+    assert [r.id for r in found if in_default_list(r)] == ["a.R1"]
+    assert {r.standing for r in found} == {Standing.IN_FORCE}
+
+
+def test_an_accepted_requirement_that_is_replaced_is_not_in_the_default_list():
+    found = {r.id: r for r in known(closed=False)}
+    assert not in_default_list(found["old.R1"])
+    assert in_default_list(found["old.R4"])
 
 
 @pytest.mark.parametrize(

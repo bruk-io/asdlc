@@ -59,6 +59,16 @@ def test_the_state_of_a_retired_requirement():
     assert data.requirement(gone)["retired_by"] == "paperless"
 
 
+def test_a_marked_requirement_that_is_replaced_prints_not_accepted():
+    marked = replace(
+        requirement("old.R3", "Fax a copy"),
+        replaced_by="new.R1",
+        standing=Standing.REPLACED,
+        progress=Progress.NOT_ACCEPTED,
+    )
+    assert text.requirement_line(marked) == "old.R3\tnot accepted\tFax a copy"
+
+
 def test_a_requirement_in_full_is_a_field_per_line_then_its_lineage():
     assert text.requirement_record(OLD, (OLD, NEW)).split("\n") == [
         "id\told.R3",

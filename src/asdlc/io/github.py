@@ -198,8 +198,9 @@ def _field(row: object, *path: str) -> str:
 
 
 # A closed pull request, as it is handed back: number, branch, author, when it
-# was opened, when it was merged or None, its merge commit, draft or not.
-type ClosedRow = tuple[int, str, str, int, int | None, str, bool]
+# was opened, when it was merged or None, its merge commit, draft or not, the
+# branch it was merged into, the last commit of its own branch.
+type ClosedRow = tuple[int, str, str, int, int | None, str, bool, str, str]
 
 
 def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | None:
@@ -212,7 +213,11 @@ def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | None:
     for row in rows:
         opened = _time(_field(row, "created_at"))
         branch = _field(row, "head", "ref")
+        base = _field(row, "base", "ref")
+        head = _field(row, "head", "sha")
         if opened is None or not branch or not isinstance(row.get("number"), int):
+            return None
+        if not base or not head:
             return None
         merged = _time(row.get("merged_at"))
         found.append(
@@ -224,6 +229,8 @@ def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | None:
                 merged,
                 _field(row, "merge_commit_sha"),
                 row.get("draft") is True,
+                base,
+                head,
             )
         )
     return tuple(found)
