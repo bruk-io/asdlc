@@ -291,6 +291,8 @@ def refusal(
     if task is None:
         slug = id.split("/")[0]
         return f"it is not on main yet. It waits for the merge of 'tasks/{slug}'"
+    if task.state is State.CLOSED:
+        return f"its intent '{task.slug}' is closed"
     if resume:
         if task.state is State.DONE:
             return "it is done: its branch was merged"
