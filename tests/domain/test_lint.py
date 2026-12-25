@@ -86,6 +86,48 @@ def test_every_requirement_reaches_a_step_and_every_step_a_task():
     assert found(old__plan=plan, old__tasks__a__task=task(1, "R1")) == ["coverage"]
 
 
+ONLY_R1 = PLAN + "### Step 1: x\n- delivers: R1\n"
+REPLACES_R2 = SPEC + "### R1: x\n- replaces: old.R2\n"
+RETIRES_R2 = "---\nkind: spec\nretires: [old.R2]\n---\n"
+
+
+@pytest.mark.parametrize("spec", [REPLACES_R2, RETIRES_R2], ids=["replaced", "retired"])
+def test_a_plan_need_not_deliver_a_requirement_a_later_spec_ended(spec):
+    assert found(old__plan=ONLY_R1, new__intent=INTENT, new__spec=spec) == []
+
+
+def test_a_plan_need_not_deliver_a_closed_intents_requirement():
+    plan = PLAN + "### Step 1: x\n"
+    closed = CLOSED + "## Why\n\nNobody means to build it.\n"
+    assert found(old__plan=plan, old__closed=closed) == []
+
+
+def test_a_requirement_in_force_is_still_asked_of_the_plan_beside_an_ended_one():
+    files = {
+        "intent/old/spec.md": SPEC + "### R1: one\n### R2: two\n### R3: three\n",
+        "intent/old/plan.md": ONLY_R1,
+        "intent/new/intent.md": INTENT,
+        "intent/new/spec.md": REPLACES_R2,
+    }
+    findings = library((BASE | files).items())[1]
+    assert [(f.rule, f.message) for f in findings] == [
+        ("coverage", "no step delivers old.R3")
+    ]
+
+
+def test_a_plan_and_a_task_may_still_name_a_replaced_requirement():
+    plan = PLAN + "### Step 1: x\n- delivers: R1, R2\n"
+    assert (
+        found(
+            old__plan=plan,
+            old__tasks__a__task=task(1, "R2"),
+            new__intent=INTENT,
+            new__spec=REPLACES_R2,
+        )
+        == []
+    )
+
+
 def test_a_task_cites_a_real_step_and_real_siblings():
     plan = PLAN + "### Step 1: x\n- delivers: R1, R2\n"
     good = task(1, "R1")
@@ -217,3 +259,115 @@ def test_what_concerns_an_intent_is_its_documents_and_the_policy_list():
         "intent/new/spec.md",
         ".asdlc/policies.md",
     ]
+
+
+def cut(**depends: str) -> dict[str, str]:
+    """A plan of one step, and a task of it for each name, with what it waits for."""
+    files = {"old__plan": PLAN + "### Step 1: x\n- delivers: R1, R2\n"}
+    for name, others in depends.items():
+        files[f"old__tasks__{name}__task"] = task(1, "R1", f"depends: [{others}]\n")
+    return files
+
+
+def lint_of(files: dict[str, str]) -> tuple[Finding, ...]:
+    texts = BASE | {
+        f"intent/{key.replace('__', '/')}.md": text for key, text in files.items()
+    }
+    return library(texts.items())[1]
+
+
+def depends_findings(files: dict[str, str]) -> list[tuple[str, str, str]]:
+    return [(f.path, f.rule, f.message) for f in lint_of(files)]
+
+
+def cycle(first: str, names: str) -> tuple[str, str, str]:
+    return (
+        f"intent/old/tasks/{first}/task.md",
+        "depends",
+        f"{names} wait on each other: their depends make a cycle",
+    )
+
+
+def test_two_tasks_that_wait_on_each_other_are_found():
+    assert depends_findings(cut(b="a", a="b")) == [cycle("a", "a, b")]
+
+
+def test_a_longer_cycle_is_named_in_order():
+    files = cut(d="b", c="d", a="c", b="a")
+    assert depends_findings(files) == [cycle("a", "a, b, c, d")]
+
+
+def test_separate_cycles_are_reported_separately():
+    assert depends_findings(cut(c="d", d="c", a="b", b="a")) == [
+        cycle("a", "a, b"),
+        cycle("c", "c, d"),
+    ]
+
+
+def test_a_cycle_that_depends_on_another_is_still_its_own():
+    assert depends_findings(cut(a="b, c", b="a", c="d", d="c")) == [
+        cycle("a", "a, b"),
+        cycle("c", "c, d"),
+    ]
+
+
+def test_cycles_that_share_a_task_are_one_group():
+    files = cut(a="b", b="a, c", c="b")
+    assert depends_findings(files) == [cycle("a", "a, b, c")]
+
+
+def test_a_task_that_only_depends_on_a_cycle_is_not_named():
+    assert depends_findings(cut(a="b", b="c", c="b")) == [cycle("b", "b, c")]
+
+
+@pytest.mark.parametrize(
+    "depends",
+    [{"a": "b", "b": "c", "c": ""}, {"a": "", "b": "a", "c": "a", "d": "b, c"}],
+    ids=["a chain", "a shared dependency"],
+)
+def test_depends_with_no_cycle_give_no_finding(depends):
+    assert depends_findings(cut(**depends)) == []
+
+
+@pytest.mark.parametrize("name", ["a", "nobody"], ids=["itself", "unknown"])
+def test_a_name_that_is_not_another_task_makes_no_cycle(name):
+    findings = depends_findings(cut(a=name, b="a"))
+    assert [f[:2] for f in findings] == [("intent/old/tasks/a/task.md", "depends")]
+    assert f"'{name}'" in findings[0][2]
+
+
+def test_a_very_long_cycle_does_not_recurse():
+    names = [f"t{n:04}" for n in range(1500)]
+    files = cut(**dict(zip(names, names[1:] + names[:1], strict=True)))
+    assert depends_findings(files) == [cycle(names[0], ", ".join(names))]
+
+
+def test_each_intent_is_searched_for_its_own_cycles():
+    files = cut(a="b", b="") | {
+        "new__intent": INTENT,
+        "new__spec": SPEC,
+        "new__plan": PLAN + "### Step 1: x\n",
+        "new__tasks__b__task": task(1, "", "depends: [a]\n"),
+        "new__tasks__a__task": task(1, ""),
+    }
+    assert depends_findings(files) == []
+
+
+def test_cycles_of_several_intents_are_reported_in_document_order():
+    slugs = ["echo", "alpha", "delta", "bravo", "charlie"]
+    files = {}
+    for slug in slugs:
+        files |= {
+            f"{slug}__intent": INTENT,
+            f"{slug}__spec": SPEC,
+            f"{slug}__plan": PLAN + "### Step 1: x\n",
+            f"{slug}__tasks__a__task": task(1, "", "depends: [b]\n"),
+            f"{slug}__tasks__b__task": task(1, "", "depends: [a]\n"),
+        }
+    found = [f.path for f in lint_of(files) if "wait on each other" in f.message]
+    assert found == [f"intent/{slug}/tasks/a/task.md" for slug in slugs]
+
+
+def test_a_cycle_concerns_its_intent():
+    findings = lint_of(cut(a="b", b="a"))
+    assert [f.rule for f in about(findings, "old")] == ["depends"]
