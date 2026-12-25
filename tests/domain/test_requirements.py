@@ -151,7 +151,6 @@ def test_a_merged_change_leaves_an_intent_with_a_task_as_it_was(done: frozenset[
     assert before["claims.R3"] is Progress.PLANNED
 
 
-<<<<<<< HEAD
 # One requirement at each progress: R1 is built, R2 in tasks, R3 planned and R4
 # approved.
 EACH_PROGRESS = {
@@ -214,7 +213,8 @@ def test_an_accepted_requirement_that_is_replaced_is_not_in_the_default_list():
     found = {r.id: r for r in known(closed=False)}
     assert not in_default_list(found["old.R1"])
     assert in_default_list(found["old.R4"])
-=======
+
+
 @pytest.mark.parametrize(
     "fenced",
     [
@@ -231,4 +231,3 @@ def test_a_requirement_inside_a_fence_is_not_listed(fenced):
     )
     assert findings == ()
     assert [r.id for r in requirements(read, frozenset())] == ["x.R1", "x.R2"]
->>>>>>> origin/main
