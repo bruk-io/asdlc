@@ -321,7 +321,8 @@ def test_a_comment_that_cannot_be_added_gives_what_the_program_said(gh, remote):
     assert (added.ok, "told to fail" in added.err) == (False, True)
 
 
-PULLS = """[{"number": 7, "head": {"ref": "task/a/01-x"}, "user": {"login": "ann"},
+PULLS = """[{"number": 7, "head": {"ref": "task/a/01-x", "sha": "def"},
+ "base": {"ref": "main"}, "user": {"login": "ann"},
  "created_at": "2026-01-01T00:00:00Z", "merged_at": "2026-01-01T01:00:00Z",
  "merge_commit_sha": "abc", "draft": false}]"""
 TIMELINE = """[{"event": "committed", "sha": "s1", "parents": [{"sha": "s0"}],
@@ -362,8 +363,30 @@ def test_closed_pull_requests_are_plain_rows(repository, answers):
     (answers / "pulls").write_text(PULLS)
 
     assert github.closed_pulls(repository) == (
-        (7, "task/a/01-x", "ann", NEW_YEAR, NEW_YEAR + 3600, "abc", False),
+        (
+            7,
+            "task/a/01-x",
+            "ann",
+            NEW_YEAR,
+            NEW_YEAR + 3600,
+            "abc",
+            False,
+            "main",
+            "def",
+        ),
     )
+
+
+@pytest.mark.parametrize("missing", [("base", "ref"), ("head", "sha")])
+def test_a_closed_pull_request_without_its_base_or_last_commit_is_no_answer(
+    repository, answers, missing
+):
+    rows = json.loads(PULLS)
+    outer, inner = missing
+    del rows[0][outer][inner]
+    (answers / "pulls").write_text(json.dumps(rows))
+
+    assert github.closed_pulls(repository) is None
 
 
 def test_a_timeline_gives_each_dated_event_with_who_and_the_commit(repository, answers):

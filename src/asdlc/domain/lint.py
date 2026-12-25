@@ -409,13 +409,14 @@ def library_under_policies(
     listed_text: str | None,
     skills: Collection[str],
     unreadable: Iterable[tuple[str, str]] = (),
+    list_undecodable: bool = False,
 ) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
     """Build the library and judge it against the text of the policy list.
 
     `listed_text` is None when there is no list, which declares no policy. A list
     that cannot be read is reported, and no name is judged against it.
     """
-    declared, problems = policies(listed_text)
+    declared, problems = policies(listed_text, list_undecodable)
     documents, findings = library(
         texts, None if problems else declared, skills, unreadable
     )
