@@ -75,22 +75,32 @@ Carried to C3.
 
 Proposed: record the run's limit, which is what `_replay` already records for a run that reports no cost. It overstates what was spent in most cases, and the record does not tell such a figure from a reported one.
 
+Decided 2026-12-25 by an agent in the owner's place: record the run's limit, as proposed. It is what a run that reports no cost records today, and it never understates the spend against the ceiling. Not taken: recording zero or an unknown cost, which would understate it or change the record.
+
 ### C2: The verdict of an interrupted run moves the pass rate
 - owner: asdlc-loop
 
 Proposed: `failed`, with `interrupted` as the reason. No new verdict is needed, and it counts as not passed, as a run that did not happen does in `eval show`. The cost of this: `eval-pass-rate` in `measure list` counts each recorded line, so stopping a run by hand lowers it although the agent did nothing wrong. A verdict of its own would let both leave it out, at the price of changing how they count.
+
+Decided 2026-12-25 by an agent in the owner's place: `failed`, with `interrupted` as the reason, counted as not passed, as proposed. Not taken: a verdict of its own left out of the pass rate, which would change how the rate is counted and let a stopped run drop out of it.
 
 ### C3: A kill that no program can act on still leaves the run alive and unrecorded
 - owner: asdlc-loop
 
 After SIGKILL, or a loss of power, nothing in the command runs: `claude` can go on spending up to its limit, the run has no line and the copies stay. The requirements cover the three signals the intent's outcomes name and no more. Proposed: accept that. Covering it would take a second process that watches the first, or a line written before each run and completed after it, which would change the record R7 keeps as it is.
 
+Decided 2026-12-25 by an agent in the owner's place: accept that SIGKILL and a loss of power are not covered, as proposed. Not taken: a watching process, or a line written before each run, which is a larger change to how runs are recorded.
+
 ### C4: Killing a process group does not reach a program that left it
 - owner: asdlc-loop
 
 R1 reaches the programs `eval start` starts and the process groups it starts for them. A program that starts a session or a group of its own, such as a server a check or the agent puts in the background that way, survives, though the intent's outcome says no program the command started is still running. Proposed: accept that reach and say so in `README.md`. Whether `claude` starts its tools' commands in groups of their own is not known and was not tried. If it does, the reach misses what the agent is running when the command is interrupted, so the plan should try it first. Reaching every descendant differs between macOS and Linux and would need a wider R1.
 
+Decided 2026-12-25 by an agent in the owner's place: accept R1's reach of the process groups `eval start` starts, and say so in `README.md`. The plan tries first whether `claude` starts its tools' commands in groups of their own; if it does, what is left running is said in `README.md` and captured as an intent of its own. Not taken: reaching every descendant, which differs between macOS and Linux and needs a wider R1.
+
 ### C5: A crash while a run is judged also drops its record
 - owner: asdlc-loop
 
 The intent's problem names this, read from the code and not run, but its outcomes speak only of an interrupt, so no requirement covers it. Proposed: record it too, by catching any exception where the design catches the interrupt. It needs a reason in the line other than `interrupted`.
+
+Decided 2026-12-25 by an agent in the owner's place: leave a crash during judging out of this spec, since the intent's outcomes speak of an interrupt alone, and capture it as an intent of its own. Not taken: catching any exception here, which needs a requirement and a second reason in the record.
