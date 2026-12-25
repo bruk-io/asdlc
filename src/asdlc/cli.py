@@ -161,6 +161,21 @@ def _refuse_root(options: Options) -> None:
             raise click.UsageError(text.below_top(top))
 
 
+def _refuse_nested_root(options: Options) -> None:
+    """Refuse a `--root` below the top before a new command changes anything."""
+    root = options.root
+    top = git.top(root)
+    facts = roots.Root(
+        folder=files.is_folder(root),
+        given=options.root_given,
+        in_git_folder=git.inside_git_folder(root),
+        below=files.inside(root, top) if top else None,
+    )
+    if roots.refuses_new(facts):
+        assert top is not None  # `below` is read from it
+        raise click.UsageError(text.root_below_top(top))
+
+
 def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
     documents, found = library(files.document_texts(options.root))
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
@@ -1186,6 +1201,7 @@ def intent_new(
     The target is the new intent's slug: lowercase words joined by hyphens.
     The branch's first commit is an empty one, so git holds when the intent began.
     """
+    _refuse_nested_root(options)
     slug, task = _split(slug)
     if task is not None:
         raise click.UsageError("an intent is named by a slug alone")
@@ -1254,6 +1270,7 @@ def spec_new(options: Options, slug: str, title: str) -> None:
 
     The target is the intent's slug. Its intent must be on main.
     """
+    _refuse_nested_root(options)
     slug, task = _split(slug)
     if task is not None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
@@ -1311,6 +1328,7 @@ def plan_new(options: Options, target: str, title: str) -> None:
     The target is an intent's slug, for the intent's plan on its own branch; or
     <slug>/<task>, for a task's own plan on that task's branch.
     """
+    _refuse_nested_root(options)
     slug, task = _split(target)
     branch = f"plan/{slug}" if task is None else f"task/{slug}/{task}"
     root, ref = _repository(options)
@@ -1703,6 +1721,7 @@ def task_new(
 
     The target is <slug>/<task>. What the task delivers is copied from the step.
     """
+    _refuse_nested_root(options)
     slug, name = _split(id)
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")

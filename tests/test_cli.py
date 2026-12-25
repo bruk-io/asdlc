@@ -521,6 +521,41 @@ def test_intent_new_writes_nothing_when_git_cannot_tell_who_commits(
     assert not (repository / "intent" / "slow-claims" / "intent.md").exists()
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("intent", "new", "slow-claims"),
+        ("spec", "new", "claims"),
+        ("plan", "new", "claims"),
+        ("task", "new", "claims/01-endpoint", "--step", "1", "--size", "2"),
+    ],
+    ids=" ".join,
+)
+def test_a_new_command_refuses_a_root_below_the_top_and_changes_nothing(
+    repository, command
+):
+    folder = nested_project(known_to_git(repository))
+    before = refs_and_changes(repository)
+
+    done = run(*command, "--root", folder)
+
+    assert (done.exit_code, done.stdout) == (2, ""), done.output
+    assert f"below the repository's top, {repository}" in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_intent_new_with_no_root_writes_at_the_top(repository, monkeypatch):
+    monkeypatch.chdir(known_to_git(repository))
+    done = run("intent", "new", "slow-claims")
+    assert (done.exit_code, done.stdout.strip()) == (
+        0,
+        "intent/slow-claims/intent.md",
+    )
+    assert (repository / done.stdout.strip()).is_file()
+    branch = git(repository, "branch", "--show-current").strip()
+    assert branch == "intent/slow-claims"
+
+
 def close_claims(repository):
     """Put the closing of the `claims` intent on main."""
     closing = {"intent/claims/closed.md": "---\nkind: closed\nauthor: a\n---\n"}
