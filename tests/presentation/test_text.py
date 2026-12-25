@@ -263,3 +263,21 @@ def test_pull_requests_that_cannot_be_listed_are_said_to_be():
     said = text.unlisted_pulls("claims")
     assert said.startswith("Warning: the open pull requests could not be listed")
     assert "'claims'" in said
+
+
+def test_a_document_that_cannot_be_read_is_a_warning_with_its_path_and_ref():
+    finding = Finding("intent/a/spec.md", "unreadable", "cannot be read: why")
+    assert text.unreadable_line(finding) == (
+        "Warning: intent/a/spec.md cannot be read: why"
+    )
+    assert text.unreadable_line(finding, "origin/main") == (
+        "Warning: intent/a/spec.md at origin/main cannot be read: why"
+    )
+
+
+def test_a_refusal_for_what_cannot_be_read_names_each_path():
+    paths = ("intent/a/plan.md", "intent/a/spec.md")
+    assert text.unreadable_refusal("close intent 'a'", paths) == (
+        "cannot close intent 'a' while these cannot be read: "
+        "intent/a/plan.md, intent/a/spec.md"
+    )

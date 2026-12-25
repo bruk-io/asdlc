@@ -39,7 +39,8 @@ def test_a_folder_outside_any_repository(tmp_path):
 
 def test_document_texts_are_paths_from_the_root_with_their_text(repository):
     assert files.document_texts(repository) == (
-        ("intent/claims/intent.md", "---\nkind: intent\nauthor: a\n---\n"),
+        (("intent/claims/intent.md", "---\nkind: intent\nauthor: a\n---\n"),),
+        (),
     )
 
 
@@ -291,7 +292,7 @@ def test_each_document_at_a_ref_has_the_text_a_read_of_its_file_gives(remote):
 
     read = git.document_texts_at(remote, "main")
 
-    assert read == files.document_texts(remote)
+    assert (read, ()) == files.document_texts(remote)
     assert len(read) == 8
     assert [dict(read)[path] for path in odd] == [
         "",

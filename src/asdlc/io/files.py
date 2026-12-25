@@ -9,12 +9,36 @@ def is_folder(path: Path) -> bool:
     return path.is_dir()
 
 
-def document_texts(root: Path) -> tuple[tuple[str, str], ...]:
-    """Read every Markdown file under `root/intent` as `(path from root, text)`."""
-    files = sorted((root / "intent").rglob("*.md"))
-    return tuple(
-        (file.relative_to(root).as_posix(), file.read_text()) for file in files
-    )
+def _why_unread(file: Path, error: UnicodeDecodeError | OSError) -> str:
+    """Name why an entry could not be read; another failure is given in its words."""
+    if isinstance(error, UnicodeDecodeError):
+        return "not-utf-8"
+    if file.is_symlink() and not file.exists():
+        return "dangling-symlink"
+    if file.is_dir():
+        return "directory"
+    if isinstance(error, PermissionError):
+        return "permission"
+    return error.strerror or str(error)
+
+
+def document_texts(
+    root: Path,
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
+    """Read every Markdown entry under `root/intent`.
+
+    Give `(path from root, text)` for each that could be read, and
+    `(path from root, reason)` for each that could not.
+    """
+    texts: list[tuple[str, str]] = []
+    unreadable: list[tuple[str, str]] = []
+    for file in sorted((root / "intent").rglob("*.md")):
+        path = file.relative_to(root).as_posix()
+        try:
+            texts.append((path, file.read_text(encoding="utf-8")))
+        except (UnicodeDecodeError, OSError) as error:
+            unreadable.append((path, _why_unread(file, error)))
+    return tuple(texts), tuple(unreadable)
 
 
 def named_texts(folder: Path, suffix: str) -> tuple[tuple[str, str], ...]:

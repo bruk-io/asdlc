@@ -436,3 +436,27 @@ def about(findings: Iterable[Finding], slug: str) -> tuple[Finding, ...]:
         or f.path == POLICY_LIST
         or slug in f.concerns
     )
+
+
+def known_slugs(
+    documents: Iterable[Document], findings: Iterable[Finding]
+) -> tuple[str, ...]:
+    """Name each intent with a document here, whether or not it could be read."""
+    unread = (PurePosixPath(f.path).parts for f in findings if f.rule == "unreadable")
+    return tuple(
+        sorted({d.slug for d in documents} | {p[1] for p in unread if len(p) > 2})
+    )
+
+
+def unreadable_of(findings: Iterable[Finding], slug: str) -> tuple[str, ...]:
+    """Name the documents of one intent that could not be read.
+
+    An entry at a path that is no document's is not one of them.
+    """
+    return tuple(
+        f.path
+        for f in findings
+        if f.rule == "unreadable"
+        and (where := place(f.path)) is not None
+        and where[1] == slug
+    )
