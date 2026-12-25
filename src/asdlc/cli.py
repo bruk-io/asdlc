@@ -946,6 +946,7 @@ def _checkout_commit(plugin: Path) -> str:
 )
 @click.option("--keep", is_flag=True, help="Leave each run's copy and its output.")
 @universal
+@copies.interruptible()
 def eval_start(
     options: Options,
     name: str | None,
@@ -2036,13 +2037,36 @@ def hook_new(options: Options, name: str, force: bool) -> None:
     click.echo(json.dumps(str(path)) if options.json else str(path))
 
 
+def _flush_or_discard() -> None:
+    """Flush stdout and stderr, and point one that cannot be written at `/dev/null`.
+
+    Python flushes them again as it exits, and a failure there makes the status 120.
+    A stream that was closed when Python started is `None`, and is left alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except OSError:
+            with open(os.devnull, "w") as nowhere:
+                os.dup2(nowhere.fileno(), stream.fileno())
+
+
 def main() -> None:
     """Run the command and turn how it ended into an exit status."""
     try:
-        status = cli.main(standalone_mode=False)
-    except click.exceptions.Abort:
-        sys.exit(INTERRUPTED)
-    except click.ClickException as failure:
-        failure.show()
-        sys.exit(failure.exit_code)
-    sys.exit(status if isinstance(status, int) else 0)
+        try:
+            status = cli.main(standalone_mode=False)
+        except click.exceptions.Abort:
+            sys.exit(INTERRUPTED)
+        except click.ClickException as failure:
+            failure.show()
+            sys.exit(failure.exit_code)
+        sys.exit(status if isinstance(status, int) else 0)
+    finally:
+        # After a signal the status is 130 however the command ended: with stderr
+        # gone, click raises `OSError` or `SystemExit` in place of `Abort`.
+        if copies.took_a_signal():
+            _flush_or_discard()
+            sys.exit(INTERRUPTED)
