@@ -1,8 +1,8 @@
-"""Whether a root is read, decided on plain data."""
+"""Whether a root is read or written to, decided on plain data."""
 
 import pytest
 
-from asdlc.domain.roots import Refusal, Root, refusal
+from asdlc.domain.roots import Refusal, Root, refusal, refuses_new
 
 
 def root(
@@ -48,3 +48,20 @@ def test_a_bare_root_below_the_top_is_refused():
 )
 def test_every_other_root_is_read(facts):
     assert refusal(facts) is None
+
+
+def test_a_new_command_refuses_a_given_root_below_the_top():
+    assert refuses_new(root(given=True, below="examples/claims"))
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        root(given=True),
+        root(below="examples/claims"),
+        root(given=True, below=None),
+    ],
+    ids=["the top, named", "below the top, not named", "with no top, named"],
+)
+def test_a_new_command_takes_every_other_root(facts):
+    assert not refuses_new(facts)

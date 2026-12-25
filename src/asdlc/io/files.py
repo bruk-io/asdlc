@@ -42,6 +42,17 @@ def read_text(path: Path) -> str | None:
     return path.read_text() if path.is_file() else None
 
 
+def read_utf8(path: Path) -> tuple[str | None, bool]:
+    """Give a file's text, and whether the file is there and is not UTF-8.
+
+    With no file it is `(None, False)`, and for one that is not UTF-8 `(None, True)`.
+    """
+    try:
+        return read_text(path), False
+    except UnicodeDecodeError:
+        return None, True
+
+
 def read_exact(path: Path) -> str | None:
     """Give a file's text with its line endings as they are; None with no file."""
     return path.read_bytes().decode() if path.is_file() else None
