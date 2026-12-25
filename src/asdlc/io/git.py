@@ -546,6 +546,11 @@ def history(root: Path, ref: str) -> tuple[tuple[str, int, str, tuple[str, ...]]
     return tuple(found)
 
 
+def commit_ids(root: Path, ref: str) -> frozenset[str]:
+    """Give the id of every commit a ref holds, merges included."""
+    return frozenset((_git(root, "rev-list", ref) or "").split())
+
+
 def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
     """Give, for each merge on a ref's own line, the files it brought in or removed."""
     listed = _git(

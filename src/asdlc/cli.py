@@ -608,7 +608,7 @@ def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
             tuple(Event(*row) for row in events[number]),
             files.get(commit) if merged is not None else (),
         )
-        for number, branch, author, opened, merged, commit, draft in rows
+        for number, branch, author, opened, merged, commit, draft, _, _ in rows
     ]
 
 
