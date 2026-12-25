@@ -23,6 +23,7 @@ from asdlc.domain.tasks import Pull
 from tests.conftest import (
     ACCEPTED,
     calls,
+    clone_of,
     commit_files,
     git,
     held_pulls,
@@ -170,6 +171,7 @@ def test_with_no_remote_a_start_reads_that_there_is_nothing_there(repository):
         uncommitted=(),
         unreadable=None,
         texts=(),
+        unreadable_documents=(),
         branches=frozenset(),
         merges=(),
         cut=False,
@@ -909,3 +911,35 @@ def test_a_task_of_an_intent_closed_on_the_remote_is_refused_and_changes_nothing
     assert done.stdout == ""
     assert "its intent 'claims' is closed" in done.stderr
     assert everything(remote, gh) == before
+
+
+SPEC = "intent/claims/spec.md"
+
+
+def break_the_spec_on_main(remote) -> None:
+    """Merge a spec that is not UTF-8, from another clone."""
+    breaker = remote.parent / "breaker"
+    clone_of(origin(remote), breaker)
+    (breaker / SPEC).write_bytes(b"\xff\xfe")
+    git(breaker, "commit", "-q", "-a", "-m", "a spec that is not UTF-8")
+    git(breaker, "push", "-q", "origin", "main")
+
+
+@pytest.mark.parametrize("flags", [(), ("--resume",)], ids=["start", "resume"])
+def test_an_unreadable_document_on_main_refuses_and_changes_nothing(remote, gh, flags):
+    if flags:
+        started(remote, gh)
+    break_the_spec_on_main(remote)
+    before = everything(remote, gh)
+
+    done = start(remote, ENDPOINT, *flags)
+
+    doing = "resume" if flags else "start"
+    failed(
+        done,
+        f"Warning: {SPEC} at origin/main cannot be read",
+        f"cannot {doing} {ENDPOINT} while these cannot be read on the remote's "
+        f"main: {SPEC}",
+    )
+    assert everything(remote, gh) == before
+    assert opened(gh) == []
