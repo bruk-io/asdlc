@@ -19,7 +19,7 @@ This covers a start stopped with Ctrl-C, a push that claimed nothing and a pull 
 
 ## Design
 
-This design is for `task start` without `--resume`. A leftover is stale when the remote's `main` has a commit the branch lacks. A branch that holds all of `main` is used as it is today, with the start commit it has.
+This design is for `task start` without `--resume`. A leftover is stale when the remote's `main` has a commit the branch lacks. A branch that holds all of `main` is used as it is today, with the start commit it has, unless R2 refuses it.
 
 - `read_start` in `src/asdlc/cli.py` also reads whether the local branch is stale, with `git.lacks(root, branch, git.REMOTE_MAIN)` from `src/asdlc/io/git.py`. `Found` in `src/asdlc/domain/build.py` gains a field for it.
 - `start` in `src/asdlc/domain/build.py` refuses a local branch for which `Found.left_merge` is true (R2). `read_start` fills that field today and only `resume` reads it. It is needed because `git.commits` lists a range without merge commits, so `leftover` does not see them, and moving such a branch would drop them. This also refuses a branch whose merge commit holds no work of its own.
@@ -63,3 +63,5 @@ The intent leaves this open. The proposal, which the design follows, is a new ti
 To override it, keep the old time: `_carry_out` then makes the start commit again on top of the remote's `main` with the old commit's date, which `src/asdlc/io/git.py` would have to read and set. A leftover with no start commit gets a new time either way.
 
 This covers only a stale leftover. One that holds all of `main` keeps the start commit it has, as today, and a task started again after a plan-only merge gets a new one.
+
+Decided 2026-12-25 by an agent in the owner's place: a stale leftover gets a new start commit, with the time of this start. Not taken: keeping the old commit's time.
