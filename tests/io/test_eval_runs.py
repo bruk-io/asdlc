@@ -1,6 +1,8 @@
 """The copy an eval runs in, and how a program is run in it."""
 
 import os
+import signal
+import subprocess
 import time
 
 import pytest
@@ -158,3 +160,191 @@ def test_no_line_is_lost_while_a_program_writes_as_it_is_read(copy, monkeypatch)
     _, lines, _ = evals.run(["sh", "-c", script], copy, ENV, 60)
 
     assert lines == tuple(map(str, range(60000)))
+
+
+SIGNALS = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+# A program that starts a child, says who both are and signals what started it.
+LEAVES_A_CHILD = 'sleep 60 & echo "$! $$" > "$PIDS"; kill -{} $PPID; wait'
+
+
+@pytest.fixture
+def handlers():
+    """Start from the handlers Python has, whatever the runner was started with."""
+    starting = {
+        signal.SIGINT: signal.default_int_handler,
+        signal.SIGTERM: signal.SIG_DFL,
+        signal.SIGHUP: signal.SIG_DFL,
+    }
+    before = {number: signal.signal(number, to) for number, to in starting.items()}
+    yield starting
+    for number, handler in before.items():
+        signal.signal(number, handler)
+
+
+def _gone(pid):
+    until = time.monotonic() + 10
+    while time.monotonic() < until:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _assert_none_left(pids):
+    child, parent = map(int, pids.read_text().split())
+    assert _gone(child)
+    assert _gone(parent)
+
+
+@pytest.mark.parametrize("sent", SIGNALS)
+def test_a_signal_leaves_neither_a_program_nor_its_child(
+    copy, tmp_path, handlers, sent
+):
+    pids = tmp_path / "pids"
+    script = LEAVES_A_CHILD.format(sent.value)
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        evals.run(["sh", "-c", script], copy, {**ENV, "PIDS": str(pids)}, 30)
+
+    _assert_none_left(pids)
+    assert evals.took_a_signal()
+    assert {number: signal.getsignal(number) for number in SIGNALS} == handlers
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda folder: evals.ignores(folder, "a"),
+        lambda folder: evals.file_bytes(folder, "main", "a"),
+    ],
+    ids=["_git", "file_bytes"],
+)
+@pytest.mark.parametrize("sent", SIGNALS)
+def test_a_signal_leaves_neither_git_nor_what_git_started(
+    copy, tmp_path, monkeypatch, handlers, sent, call
+):
+    pids = tmp_path / "pids"
+    stand_in = tmp_path / "git"
+    stand_in.write_text(f"#!/bin/sh\n{LEAVES_A_CHILD.format(sent.value)}\n")
+    stand_in.chmod(0o755)
+    evals._repository_variables()  # asked of the real git, once
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PIDS", str(pids))
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        call(copy)
+
+    _assert_none_left(pids)
+
+
+def test_a_signal_ignored_on_entry_stays_ignored(handlers):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+    with evals.interruptible():
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+        signal.raise_signal(signal.SIGHUP)
+
+    assert not evals.took_a_signal()
+    assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+
+def test_a_second_signal_does_not_stop_the_clean_up_of_the_first(handlers):
+    cleaned = []
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        try:
+            signal.raise_signal(signal.SIGINT)
+        finally:
+            for again in SIGNALS:
+                signal.raise_signal(again)
+            cleaned.append(True)
+
+    assert cleaned == [True]
+
+
+def test_a_held_signal_is_acted_on_at_the_end_of_the_block(handlers):
+    reached = []
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        with evals.held():
+            with evals.held():
+                signal.raise_signal(signal.SIGTERM)
+            reached.append("after the inner block")
+        reached.append("after the outer block")
+
+    assert reached == ["after the inner block"]
+
+
+def test_a_hold_outside_interruptible_does_nothing(handlers):
+    with pytest.raises(KeyboardInterrupt), evals.held():
+        signal.raise_signal(signal.SIGINT)
+        raise AssertionError("the signal was held")
+
+
+def test_an_interrupted_run_hands_over_each_line_not_yet_handed_over(copy, handlers):
+    handed = []
+
+    def refused(line):
+        handed.append(line)
+        if line == "a":
+            signal.raise_signal(signal.SIGTERM)
+            return None
+        return "ignored once interrupted"
+
+    # One write, so all three are there when the first is handed over.
+    script = "printf 'a\\nb\\nc'; sleep 60"
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        evals.run(["sh", "-c", script], copy, ENV, 30, refused)
+
+    assert handed == ["a", "b", "c"]
+
+
+def test_run_says_a_program_is_up_only_when_it_was_started(copy):
+    said = []
+
+    evals.run(["true"], copy, ENV, 30, up=lambda: said.append("true"))
+    evals.run(["./missing"], copy, ENV, 30, up=lambda: said.append("missing"))
+
+    assert said == ["true"]
+
+
+def test_a_signal_while_a_program_starts_still_ends_it(copy, monkeypatch, handlers):
+    started, said = [], []
+    popen = subprocess.Popen
+
+    def signalled(*args, **kwargs):
+        started.append(popen(*args, **kwargs))
+        signal.raise_signal(signal.SIGTERM)
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", signalled)
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        evals.run(["sleep", "60"], copy, ENV, 30, up=lambda: said.append("up"))
+
+    assert said == ["up"]
+    assert started[0].returncode == -signal.SIGKILL
+
+
+def test_a_first_signal_as_a_program_is_ended_leaves_nothing(
+    copy, tmp_path, monkeypatch, handlers
+):
+    pids = tmp_path / "pids"
+    end, calls = evals._end, []
+
+    def signalled(started):
+        calls.append(started)
+        if len(calls) == 1:
+            signal.raise_signal(signal.SIGINT)
+        end(started)
+
+    monkeypatch.setattr(evals, "_end", signalled)
+    script = 'sleep 60 & echo "$! $$" > "$PIDS"'
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        evals.run(["sh", "-c", script], copy, {**ENV, "PIDS": str(pids)}, 30)
+
+    _assert_none_left(pids)
