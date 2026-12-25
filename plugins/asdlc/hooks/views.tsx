@@ -1,7 +1,7 @@
 /** Drawing only: every word and order here comes from `model.ts`. */
 import type { Elements, RenderSurface } from 'claude-code'
 
-import type { BoardData, TaskSource, View } from '../types'
+import type { ProgressData, TaskSource, View } from '../types'
 import {
   WIDE_COLUMNS,
   banners,
@@ -14,6 +14,7 @@ import {
   intentsOf,
   isNothingFound,
   layout,
+  offMain,
   prNumber,
   summary,
   wrapName,
@@ -32,7 +33,7 @@ export type Actions = {
 }
 
 export type Screen = {
-  data: BoardData
+  data: ProgressData
   view: View
   /** Cells across the pane's body. */
   columns: number
@@ -54,7 +55,7 @@ function header({ Box, Text, Button }: Kit, screen: Screen, actions: Actions) {
       : `as of ${clock(Math.min(...held))}`
   return (
     <Box flexDirection="row" gap={2} flexWrap="wrap">
-      <Text bold>asdlc board</Text>
+      <Text bold>asdlc</Text>
       {view.screen === 'card' ? (
         <Button key="back" plain hotkey="b" label="back" onPress={actions.back} />
       ) : (
@@ -62,7 +63,7 @@ function header({ Box, Text, Button }: Kit, screen: Screen, actions: Actions) {
           key="toggle"
           plain
           hotkey="v"
-          label={view.screen === 'board' ? 'intents' : 'board'}
+          label={view.screen === 'work' ? 'intents' : 'tasks'}
           onPress={actions.toggle}
         />
       )}
@@ -157,7 +158,7 @@ function column(
   )
 }
 
-function board(kit: Kit, screen: Screen, actions: Actions) {
+function work(kit: Kit, screen: Screen, actions: Actions) {
   const { Box, Text } = kit
   const { data, view, columns } = screen
   const isWide = columns >= WIDE_COLUMNS
@@ -375,9 +376,9 @@ function cardBody(
 }
 
 /** Why the card asked for is not there, or not there yet. */
-function missingCard(data: BoardData, card: string | null): string {
+function missingCard(data: ProgressData, card: string | null): string {
   if (data.isLoading) return 'Loading from asdlc...'
-  if (!card?.startsWith('intent:')) return 'That card is no longer on the board.'
+  if (!card?.startsWith('intent:')) return 'That card is no longer listed.'
   return data.intents.at === null
     ? 'The intent list was not read.'
     : `No intent "${card.slice('intent:'.length)}" in this checkout.`
@@ -411,7 +412,7 @@ function body(kit: Kit, screen: Screen, actions: Actions) {
       </Text>
     )
   }
-  return board(kit, screen, actions)
+  return work(kit, screen, actions)
 }
 
 const SOURCES: Record<TaskSource | 'unchecked', string> = {
@@ -435,6 +436,7 @@ export function pane(kit: Kit, screen: Screen, actions: Actions) {
     )
   }
   const isWide = columns >= WIDE_COLUMNS
+  const off = offMain(data)
   const tasksFrom = SOURCES[data.tasksFrom ?? 'unchecked']
   return (
     <Box flexDirection="column">
@@ -443,6 +445,11 @@ export function pane(kit: Kit, screen: Screen, actions: Actions) {
       {view.message && <Text wrap="wrap">{view.message}</Text>}
       {/* What stays put is kept short: the scroll Box gets the rows left over. */}
       <Box overflowY="scroll" flexDirection="column" marginTop={1}>
+        {off && (
+          <Text color="warning" wrap="truncate-end">
+            {off}
+          </Text>
+        )}
         {banners(data).map(line => (
           <Text color="warning" wrap="wrap">
             {line}
@@ -452,9 +459,12 @@ export function pane(kit: Kit, screen: Screen, actions: Actions) {
       </Box>
       <Box marginTop={1}>
         <Text dimColor wrap="truncate-end">
-          {isWide
-            ? `Intents and requirements: this checkout, may be unmerged or behind main. ${tasksFrom}`
-            : `Checkout may be unmerged or old. ${tasksFrom}`}
+          {/* Off main, the warning above has said it about the checkout. */}
+          {off
+            ? tasksFrom
+            : isWide
+              ? `Intents and requirements: this checkout, may be unmerged or behind main. ${tasksFrom}`
+              : `Checkout may be unmerged or old. ${tasksFrom}`}
         </Text>
       </Box>
     </Box>
