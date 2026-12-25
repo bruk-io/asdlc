@@ -707,6 +707,33 @@ def test_a_merge_says_where_its_branch_left_main_and_what_it_brought(repository)
     assert git.changes_between(repository, f"{merge}^1", merge) == (("A", "a.py"),)
 
 
+def test_changes_give_each_name_exactly(repository):
+    names = ("app/[id]/page.tsx", 'say "hi".txt', "back\\slash.txt", "a\ttab.txt")
+    before = git.commit_at(repository, "HEAD")
+    commit_files(repository, dict.fromkeys(names, "x"), "odd names")
+
+    changes = git.changes_between(repository, before, "HEAD")
+
+    assert sorted(changes) == sorted(("A", name) for name in names)
+
+
+def test_changes_leave_out_a_path_that_is_not_utf_8(repository):
+    before = git.commit_at(repository, "HEAD")
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    # macOS makes no such file on disk, so the commit is built in the index. The
+    # surrogate reaches git as the byte 0xff.
+    for name in ("bad\udcff.txt", "plain.txt"):
+        entry = f"100644,{blob},{name}"
+        run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    run_git(repository, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    assert git.changes_between(repository, before, "HEAD") == (("A", "plain.txt"),)
+
+
+def test_changes_from_a_commit_that_is_not_there_are_none(repository):
+    assert git.changes_between(repository, "no-such-commit", "HEAD") == ()
+
+
 def commit_on(repository, branch, name):
     """Commit one new file on a branch and give the commit."""
     run_git(repository, "switch", "-q", branch)
