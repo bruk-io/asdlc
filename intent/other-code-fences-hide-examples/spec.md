@@ -73,7 +73,7 @@ Carried to C1. That intent, `fence-does-not-hide-headings`, is on main and has n
 ### C1: This spec and `fence-does-not-hide-headings` both decide how a fence is read
 - owner: Bruk Habtu
 
-Its Q1 asks which forms of fence a document supports, including indented fences, `~~~` and longer ones, and both intents change the same lines of `documents.py`. Built apart, one could undo the other's reading. This spec is written so that it can stand alone: it covers `~~~` and longer runs at the start of a line, and leaves inline triple backticks, unclosed fences and indented fences to that intent. Proposed: keep the two apart, and have that intent's spec build on the one reading made here.
+Its Q1 asks which forms of fence a document supports, including indented fences, `~~~` and longer ones, and both intents change the same lines of `documents.py`. Built apart, one could undo the other's reading. This spec is written so that it can stand alone: it covers `~~~` and longer runs at the start of a line, and leaves inline triple backticks, unclosed three-backtick fences and indented fences to that intent. Proposed: keep the two apart, and have that intent's spec build on the one reading made here.
 
 Decided 2026-12-25 by an agent in the owner's place: keep the two apart, and have the spec for `fence-does-not-hide-headings` build on the one reading made here. Option not taken: handle the two intents in one spec.
 
