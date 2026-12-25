@@ -42,3 +42,5 @@ The intent has none.
 - owner: asdlc-loop
 
 building-a-task.R5 says a start uses a local branch again when it holds at most a start commit, and otherwise refuses and names it. `start` asks `leftover` the same question, so it uses a branch that holds a merge commit with work again. From the code, it does not replace the branch, so no work is lost, but the merge commit is pushed with the start. The intent's outcome covers only `--resume`, so this spec leaves `start` as it is. The proposal is to take it as an intent of its own, or to widen this one so that `start` refuses such a branch too.
+
+Decided 2026-12-25 by an agent in the owner's place: keep this spec to `--resume`, as the intent does. `start` loses no work, and its not refusing such a branch is a gap against `building-a-task.R5` that is there today. It is to be taken as an intent of its own, which is not captured yet. Option not taken: widen this spec so that `start` refuses such a branch.
