@@ -110,6 +110,8 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc measure list`, `measure show` | none; an indicator's name | The course's indicators, and the changes behind one. `--since` |
 | `asdlc version` | none | The version |
 
+`asdlc spec new`, `plan new`, `task new` and `branch new` fetch first, so a document merged on the remote counts without a `git fetch` by hand. When the fetch fails they say so, and read what was last fetched. A repository with no remote is not fetched.
+
 Every command takes `-h`, `--json`, `-q` (identifiers only), `-v` (diagnostics on stderr), `--no-color`, `--no-input` and `--root <folder>`.
 
 - **stdout is the result and nothing else.** A check that finds nothing prints nothing.

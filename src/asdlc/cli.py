@@ -240,7 +240,7 @@ def _repository(options: Options) -> tuple[Path, str]:
 
 
 def _fetched(options: Options, must: bool) -> None:
-    """Fetch from the remote before a `task` command reads what is on it.
+    """Fetch from the remote before a command reads what is on it.
 
     A repository with no remote is not fetched, and that is no failure. When the
     fetch fails the command says so. With `must` it stops there, and without it
@@ -1342,6 +1342,7 @@ def spec_new(options: Options, slug: str, title: str) -> None:
     if task is not None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
     root, ref = _repository(options)
+    _fetched(options, must=False)
     _on_branch(root, ref, f"spec/{slug}")
     title = title or _title_of(root, slug)
     _start(options, Kind.SPEC, slug, None, f"spec/{slug}", {}, title)
@@ -1401,6 +1402,7 @@ def plan_new(options: Options, target: str, title: str) -> None:
     slug, task = _split(target)
     branch = f"plan/{slug}" if task is None else f"task/{slug}/{task}"
     root, ref = _repository(options)
+    _fetched(options, must=False)
     _on_branch(root, ref, branch)
     if not title and task is None:
         title = _title_of(root, slug)
@@ -1795,6 +1797,7 @@ def task_new(
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root, ref = _repository(options)
+    _fetched(options, must=False)
     branch = f"tasks/{slug}"
     position, made = git.position(root), not git.has_branch(root, branch)
     _on_branch(root, ref, branch)
@@ -1965,6 +1968,7 @@ def branch_new(options: Options, name: str) -> None:
             f"{options.root} is not a git repository with a main branch",
             NO_REPOSITORY,
         )
+    _fetched(options, must=False)
     reason = waiting(name, git.documents_on(root, ref))
     if reason is not None:
         raise _fail(f"cannot start '{name}': {reason}", FAILED)
