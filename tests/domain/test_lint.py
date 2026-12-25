@@ -80,6 +80,24 @@ def test_a_constraint_is_a_list_item_that_someone_filled_in():
     assert found(new__intent=untouched, new__spec=SPEC) == []
 
 
+@pytest.mark.parametrize("marker", ["*", "+", "1.", "2)"])
+def test_a_constraint_with_any_list_marker_needs_a_row(marker):
+    intent = INTENT + f"## Constraints\n{marker} No new login.\n"
+    head = "## How each constraint in the intent is met\n"
+    head += "| Constraint | Met by |\n|---|---|\n"
+    assert found(new__intent=intent, new__spec=SPEC) == ["constraints"]
+    assert found(new__intent=intent, new__spec=SPEC + head) == ["constraints"]
+    met = SPEC + head + "| No new login | The gateway token. |\n"
+    assert found(new__intent=intent, new__spec=met) == []
+    untouched = INTENT + f"## Constraints\n{marker} <one thing that must not break>\n"
+    assert found(new__intent=untouched, new__spec=SPEC) == []
+
+
+def test_a_thematic_break_is_not_a_constraint():
+    intent = INTENT + "## Constraints\n* * *\n"
+    assert found(new__intent=intent, new__spec=SPEC) == []
+
+
 def test_every_requirement_reaches_a_step_and_every_step_a_task():
     assert found(old__plan=PLAN + "### Step 1: x\n- delivers: R1\n") == ["coverage"]
     plan = PLAN + "### Step 1: x\n- delivers: R1\n### Step 2: y\n- delivers: R2\n"
