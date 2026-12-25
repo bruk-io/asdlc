@@ -1,6 +1,8 @@
 """`asdlc eval start`, on a real repository with a stand-in for `claude`."""
 
 import json
+import sys
+import traceback
 
 import pytest
 from click.testing import CliRunner
@@ -57,7 +59,14 @@ def replay(repository, tmp_path_factory):
 
     def start_eval(*args: str):
         given = ["eval", "start", "--root", str(repository)]
-        return CliRunner().invoke(cli, [*given, "--plugin-dir", str(seen), *args])
+        done = CliRunner().invoke(cli, [*given, "--plugin-dir", str(seen), *args])
+        # pytest shows this only when the test fails.
+        print(done.stdout)
+        print(done.stderr)
+        # A `SystemExit` is what `CliRunner` keeps for an exit status, not a crash.
+        if done.exception and not isinstance(done.exception, SystemExit):
+            traceback.print_exception(*done.exc_info, file=sys.stdout)
+        return done
 
     return made, start_eval, seen
 
@@ -293,3 +302,34 @@ def test_a_plugin_in_a_checkout_is_recorded_by_the_checkouts_head(replay, reposi
     start_eval("--plugin-dir", str(plugin))
 
     assert recorded_plugin(repository) == git(repository, "rev-parse", "HEAD").strip()
+
+
+def test_a_failed_run_is_printed_with_its_reason(replay, capsys):
+    made, start_eval, _ = replay
+    made("true")
+
+    done = start_eval()
+    printed = capsys.readouterr().out
+
+    assert "exited 1" in done.stdout
+    assert done.stdout in printed
+    assert done.stderr and done.stderr in printed
+    assert "Traceback" not in printed
+
+
+def test_a_crash_is_printed_with_its_traceback(replay, monkeypatch, capsys):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+
+    def crash(*_):
+        raise RuntimeError("the replay broke")
+
+    monkeypatch.setattr("asdlc.cli._replay", crash)
+
+    done = start_eval()
+    printed = capsys.readouterr().out
+
+    assert done.stdout in printed
+    assert done.stderr in printed
+    for part in ("Traceback", "RuntimeError", "the replay broke"):
+        assert part in printed

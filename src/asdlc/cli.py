@@ -1067,7 +1067,7 @@ def eval_new(options: Options, name: str, number: int) -> None:
     written = evals.written(evals.drafted(name, pull, checks))
     if not files.write_new(root / path, written):
         raise _fail(f"{path} is there already", FAILED)
-    click.echo(path)
+    click.echo(json.dumps(path) if options.json else path)
 
 
 @cli.group(context_settings=_SETTINGS)
