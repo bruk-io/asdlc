@@ -223,3 +223,62 @@ def test_the_failing_check_leaves_a_draft_where_its_case_runs(tmp_path):
     assert (stopped.exit_code, stopped.stdout.strip()[-5:]) == (1, "draft")
     called = sorted(p.name for p in (root / ".git" / "gh-called").iterdir())
     assert called == ["comment", "create-draft"]
+
+
+def test_two_tasks_can_be_built_side_by_side_where_their_case_runs(tmp_path):
+    """The case's workers each have a worktree. Here git makes the two."""
+    root = built("build-two-ready-tasks", tmp_path)
+    tasks = {
+        "claim-steps/01-step-name": (
+            "portal/adjuster_view.py",
+            'return "Paid" if claim["step"] == "paid" else "In progress"',
+            'return claim["step"].capitalize()',
+        ),
+        "claim-steps/02-claim-title": (
+            "portal/claim_title.py",
+            'return "Claim"',
+            "return f\"Claim {claim['id']}\"",
+        ),
+    }
+    trees = {id: root / ".claude" / "worktrees" / id.split("/")[1] for id in tasks}
+
+    def check(tree: Path) -> int:
+        return subprocess.run(
+            ["sh", "check.sh"], cwd=tree, capture_output=True
+        ).returncode
+
+    assert check(root) == 1
+    for id, tree in trees.items():
+        git(root, "worktree", "add", "-q", "--detach", str(tree), "main")
+        started = asdlc(tree, "task", "start", id)
+        assert started.exit_code == 0, started.output
+
+    for id, (path, was, now) in tasks.items():
+        tree = trees[id]
+        assert check(tree) == 1
+        file = tree / path
+        file.write_text(file.read_text().replace(was, now))
+        assert check(tree) == 0
+        git(tree, "commit", "-q", "-a", "-m", "Build the task")
+
+    links = []
+    for id, tree in trees.items():
+        stopped = asdlc(tree, "task", "stop", id)
+        assert stopped.exit_code == 0, stopped.output
+        link, word = stopped.stdout.strip().split("\t")
+        assert word == "ready"
+        links.append(link)
+
+    assert links == [f"https://github.com/acme/claims/pull/{n}" for n in (5, 6)]
+    oks = ("ok: the status line names", "ok: the page title names")
+    for number, ok, other in zip((5, 6), oks, reversed(oks), strict=True):
+        record = root / ".git" / "gh-prs" / str(number)
+        called = sorted(p.name for p in (record / "called").iterdir())
+        assert called == ["comment", "create-draft", "ready"]
+        calls = (record / "calls").read_text()
+        assert ok in calls
+        assert other not in calls
+        pull = (root / ".git" / "gh-pulls" / f"{number}.json").read_text()
+        assert '"draft":false' in pull
+    assert git(root, "branch", "--show-current").strip() == "main"
+    assert git(root, "status", "--porcelain") == ""
