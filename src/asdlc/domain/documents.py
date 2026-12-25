@@ -137,6 +137,9 @@ _REPLACES = re.compile(
     r"\s*[-*+]\s+replaces\s*:\s*`?(?:[\w-]+\.)?r\d+\b", re.IGNORECASE
 )
 _FENCE = re.compile(r"\s*(```|~~~)")
+# The run that opens or closes a fence, and the same with spaces before it.
+_RUN = re.compile(r"(`{3,}|~{3,})")
+_INDENTED_RUN = re.compile(r" *(`{3,}|~{3,})")
 # The list markers a constraint may have besides '- ', and the '*' line that is not one.
 _OTHER_MARKER = re.compile(r"(?:[*+]|[0-9]+[.)]) ")
 _STAR_BREAK = re.compile(r"\*(?:\s*\*){2,}\s*")
@@ -201,6 +204,31 @@ def frontmatter(
         else:
             meta[key] = raw
     return meta, "\n".join(lines[end + 1 :]), tuple(problems)
+
+
+def fences(
+    lines: Sequence[str], *, indented: bool = False
+) -> tuple[frozenset[int], str | None]:
+    """Give the indices of the lines in a code fence, its opening and closing included.
+
+    Give too the opening run of a fence left open, or None. A fence is closed by a
+    run of the same character at least as long as the one that opened it. A run is
+    read at the start of a line, or also after spaces when `indented` is true.
+    """
+    pattern = _INDENTED_RUN if indented else _RUN
+    fenced = set()
+    opened: str | None = None
+    for index, line in enumerate(lines):
+        found = pattern.match(line)
+        if opened is None:
+            if found is None:
+                continue
+            opened = found[1]
+        # A run holds one character, so this asks for the same one, as many times.
+        elif found is not None and found[1].startswith(opened):
+            opened = None
+        fenced.add(index)
+    return frozenset(fenced), opened
 
 
 def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...], frozenset[int]]:
@@ -396,6 +424,14 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
             meta[key] = (value,)
         elif key not in _LISTS and not isinstance(value, str):
             wrong("frontmatter", f"'{key}' takes one value, not a list")
+    # An unclosed run of exactly three backticks is left as it was.
+    _, unclosed = fences(body.split("\n"))
+    if unclosed is not None and unclosed != "```":
+        wrong(
+            "fence",
+            f"the code fence opened with '{unclosed}' is never closed: end it with "
+            "a line that starts with the same character, at least as many times",
+        )
     found, problems, read = items(body)
     findings += [Finding(path, "heading", problem) for problem in problems]
     for mark in Mark:
