@@ -4,6 +4,11 @@ from importlib import resources
 from pathlib import Path
 
 
+def is_folder(path: Path) -> bool:
+    """Say whether a path is a folder that exists."""
+    return path.is_dir()
+
+
 def document_texts(root: Path) -> tuple[tuple[str, str], ...]:
     """Read every Markdown file under `root/intent` as `(path from root, text)`."""
     files = sorted((root / "intent").rglob("*.md"))

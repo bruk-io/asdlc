@@ -21,7 +21,7 @@ from pathlib import Path
 
 import click
 
-from asdlc.domain import build, evals, policies, scaffold
+from asdlc.domain import build, evals, policies, roots, scaffold
 from asdlc.domain.documents import (
     FILES,
     Document,
@@ -135,6 +135,14 @@ def _note(options: Options, message: str) -> None:
 def _emit(rendered: str) -> None:
     if rendered:
         click.echo(rendered)
+
+
+def _refuse_root(root: Path) -> None:
+    """Refuse a `--root` that would read as a repository with no documents."""
+    facts = roots.Root(folder=files.is_folder(root))
+    match roots.refusal(facts):
+        case roots.Refusal.NO_FOLDER:
+            raise click.UsageError(text.missing_folder(root))
 
 
 def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
@@ -1032,6 +1040,7 @@ def document_check(options: Options, intent: str | None) -> None:
     The target is one intent's slug. Without it, every document is checked.
     Prints one finding per line: path, rule, message. Prints nothing when clean.
     """
+    _refuse_root(options.root)
     documents, found = _checked(options.root)
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
     if intent is not None:
@@ -1669,6 +1678,7 @@ def requirement() -> None:
 @universal
 def requirement_list(options: Options, everything: bool) -> None:
     """List the requirements in force: id, state, title."""
+    _refuse_root(options.root)
     rows = [
         row
         for row in _requirements(options)
