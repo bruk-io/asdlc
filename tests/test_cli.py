@@ -521,6 +521,41 @@ def test_intent_new_writes_nothing_when_git_cannot_tell_who_commits(
     assert not (repository / "intent" / "slow-claims" / "intent.md").exists()
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("intent", "new", "slow-claims"),
+        ("spec", "new", "claims"),
+        ("plan", "new", "claims"),
+        ("task", "new", "claims/01-endpoint", "--step", "1", "--size", "2"),
+    ],
+    ids=" ".join,
+)
+def test_a_new_command_refuses_a_root_below_the_top_and_changes_nothing(
+    repository, command
+):
+    folder = nested_project(known_to_git(repository))
+    before = refs_and_changes(repository)
+
+    done = run(*command, "--root", folder)
+
+    assert (done.exit_code, done.stdout) == (2, ""), done.output
+    assert f"below the repository's top, {repository}" in done.stderr
+    assert refs_and_changes(repository) == before
+
+
+def test_intent_new_with_no_root_writes_at_the_top(repository, monkeypatch):
+    monkeypatch.chdir(known_to_git(repository))
+    done = run("intent", "new", "slow-claims")
+    assert (done.exit_code, done.stdout.strip()) == (
+        0,
+        "intent/slow-claims/intent.md",
+    )
+    assert (repository / done.stdout.strip()).is_file()
+    branch = git(repository, "branch", "--show-current").strip()
+    assert branch == "intent/slow-claims"
+
+
 def close_claims(repository):
     """Put the closing of the `claims` intent on main."""
     closing = {"intent/claims/closed.md": "---\nkind: closed\nauthor: a\n---\n"}
@@ -1039,7 +1074,8 @@ def _github_with_check_runs(remote: Path, total: int, given: int) -> None:
         "pulls": [
             {
                 "number": 7,
-                "head": {"ref": "task/claims/01-endpoint"},
+                "head": {"ref": "task/claims/01-endpoint", "sha": "s1"},
+                "base": {"ref": "main"},
                 "user": {"login": "ann"},
                 "created_at": "2026-01-01T01:00:00Z",
                 "merged_at": "2026-01-01T02:00:00Z",
@@ -1138,6 +1174,36 @@ def test_measure_show_prints_the_changes_behind_a_value_and_since_limits_them(
 
     assert (shown.exit_code, len(shown.stdout.splitlines())) == (0, 1)
     assert (none.exit_code, none.stdout) == (0, "")
+
+
+def test_measure_in_a_shallow_clone_gives_no_value_that_needs_the_history(
+    repository, tmp_path_factory
+):
+    clone = tmp_path_factory.mktemp("shallow") / "clone"
+    git(repository, "clone", "-q", "--depth", "1", repository.as_uri(), str(clone))
+    # With no `origin`, no `gh` is asked.
+    git(clone, "remote", "remove", "origin")
+    needing = {
+        "time-to-intent",
+        "intent-churn",
+        "intent-to-spec",
+        "spec-rework",
+        "diff-matches-plan",
+        "repeated-mistakes",
+    }
+
+    for since in ((), ("--since", "2000-01-01")):
+        done = run("measure", "list", *since, "--json", "--root", clone)
+        rows = [r for r in json.loads(done.stdout) if r["name"] in needing]
+
+        assert done.exit_code == 0
+        assert [(r["value"], r["count"], r["note"]) for r in rows] == [
+            (None, 0, "the clone is shallow")
+        ] * 6
+
+    shown = run("measure", "show", "repeated-mistakes", "--root", clone)
+
+    assert (shown.exit_code, shown.stdout) == (0, "")
 
 
 def test_measure_show_of_an_unknown_name_is_status_3(repository):
@@ -1302,3 +1368,59 @@ def test_spec_set_with_no_main_is_status_4_and_leaves_the_file(tmp_path):
     done = spec_set(tmp_path)
     assert done.exit_code == 4
     assert spec.read_text() == "---\nkind: spec\n---\n"
+
+
+def undecodable_list(root: Path) -> None:
+    declare(root)
+    listed = root / ".asdlc" / "policies.md"
+    listed.write_bytes(listed.read_bytes() + b"\xff\n")
+
+
+def ran_without_traceback(done) -> None:
+    assert done.exception is None or isinstance(done.exception, SystemExit)
+    assert "Traceback" not in done.output
+
+
+def test_policy_list_reports_a_list_that_is_not_utf8(tmp_path):
+    undecodable_list(tmp_path)
+    done = run("policy", "list", "--root", tmp_path)
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert ".asdlc/policies.md" in done.stderr
+
+
+@pytest.mark.parametrize("target", [(), ("claims",)], ids=["all", "one intent"])
+def test_document_check_reports_a_policy_list_that_is_not_utf8(repository, target):
+    undecodable_list(repository)
+    done = run("document", "check", *target, "--root", repository)
+    ran_without_traceback(done)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == (".asdlc/policies.md", "policy-list")
+
+
+def test_spec_set_refuses_a_policy_list_that_is_not_utf8(repository):
+    spec = a_spec(repository)
+    undecodable_list(repository)
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "pii-in-logs")
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert ".asdlc/policies.md" in done.stderr
+    assert spec.read_bytes() == before
+
+
+def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
+    undecodable_list(repository)
+    payload = {
+        "tool_name": "Write",
+        "cwd": str(repository),
+        "tool_input": {
+            "file_path": str(repository / "intent" / "claims" / "intent.md")
+        },
+    }
+    done = run("hook", "run", "lint", input=json.dumps(payload))
+    ran_without_traceback(done)
+    assert done.exit_code == 0
+    context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert ".asdlc/policies.md: [policy-list]" in context

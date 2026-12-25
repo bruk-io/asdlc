@@ -264,6 +264,15 @@ def test_a_list_that_cannot_be_read_is_reported_and_nothing_is_judged_by_it():
     assert under(LIST + "| pii | | |\n", "nobody") == ["policy-list"]
 
 
+def test_a_list_that_is_not_utf8_judges_no_name_and_still_checks_the_documents():
+    texts = {**applying("nobody"), "intent/old/plan.md": "---\nkind: spec\n---\n"}
+    findings = library_under_policies(texts.items(), None, (), list_undecodable=True)[1]
+    found = {(f.path, f.rule) for f in findings}
+    assert (".asdlc/policies.md", "policy-list") in found
+    assert ("intent/old/plan.md", "kind") in found
+    assert "policy" not in {rule for _, rule in found}
+
+
 def test_what_concerns_an_intent_is_its_documents_and_the_policy_list():
     findings = tuple(
         Finding(path, "rule", "message")
