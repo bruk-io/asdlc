@@ -535,3 +535,79 @@ def test_a_long_or_tilde_fence_never_closed_is_a_finding(kind, run):
 def test_a_closed_fence_or_an_unclosed_three_backtick_one_is_no_fence_finding(block):
     _, findings = spec_with(block)
     assert "fence" not in rules(findings)
+
+
+def placeholders_in(path, text):
+    _, findings = documents.parse(path, text)
+    return [f for f in findings if f.rule == "placeholder"]
+
+
+def assert_placeholder(path, text, placeholder):
+    [finding] = placeholders_in(path, text)
+    assert finding.path == path
+    assert f"'{placeholder}'" in finding.message
+
+
+def test_a_title_that_is_a_placeholder_is_reported():
+    assert_placeholder(
+        "intent/a/spec.md",
+        "---\nkind: spec\n---\n# Spec: <the intent's title>\n",
+        "<the intent's title>",
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "heading"),
+    [
+        ("spec", "### R1: <one thing that must be true>"),
+        ("spec", "### Q1: <the question>"),
+        ("spec", "### C1: <something that could go wrong>\n- owner: x"),
+        ("plan", "### Step 1: <one piece of the work>"),
+    ],
+)
+def test_an_item_title_that_is_a_placeholder_is_reported(kind, heading):
+    text = f"---\nkind: {kind}\n---\n# A\n\n{heading}\n"
+    placeholder = heading.partition(": ")[2].partition("\n")[0]
+    assert_placeholder(f"intent/a/{kind}.md", text, placeholder)
+
+
+def test_a_property_value_that_is_a_placeholder_is_reported():
+    assert_placeholder(
+        "intent/a/spec.md",
+        "---\nkind: spec\n---\n# A\n\n### C1: A risk\n- owner: <who decides>\n",
+        "<who decides>",
+    )
+
+
+def test_a_frontmatter_value_that_is_a_placeholder_is_reported():
+    assert_placeholder(
+        "intent/a/intent.md",
+        "---\nkind: intent\nauthor: <who asked for this>\n---\n# A\n",
+        "<who asked for this>",
+    )
+
+
+def test_a_frontmatter_list_entry_that_is_a_placeholder_is_reported():
+    assert_placeholder(
+        "intent/a/tasks/01-a/task.md",
+        "---\nkind: task\nstep: 1\ndelivers: [R1]\n"
+        "depends: [<another task's folder name>]\n---\n# A\n",
+        "<another task's folder name>",
+    )
+
+
+@pytest.mark.parametrize("value", ["intent/<slug>", "<slug> and <task>"])
+def test_angle_brackets_as_part_of_a_title_or_value_are_not_reported(value):
+    text = (
+        f"---\nkind: spec\npolicies: [{value}]\n---\n# {value}\n\n"
+        f"### C1: {value}\n- owner: {value}\n"
+    )
+    assert placeholders_in("intent/a/spec.md", text) == []
+
+
+def test_a_heading_inside_a_fence_of_three_backticks_is_not_judged():
+    text = (
+        "---\nkind: spec\n---\n# A\n\n```\n### C1: <a risk>\n"
+        "- owner: <who decides>\n```\n"
+    )
+    assert placeholders_in("intent/a/spec.md", text) == []
