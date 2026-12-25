@@ -21,7 +21,7 @@ from asdlc.domain.documents import (
 )
 from asdlc.domain.policies import PATH as POLICY_LIST
 from asdlc.domain.policies import Policy, policies
-from asdlc.domain.requirements import requirements
+from asdlc.domain.requirements import Standing, requirements
 
 _ANSWERS = ("answered", "carried")
 _WHY = "Why"
@@ -253,8 +253,12 @@ def lint(
 
     for plan in plans.values():
         planned = {ref for step in plan.items for ref in step_delivers(plan, step)}
-        for id in known:
-            if id.split(".")[0] == plan.slug and id not in planned:
+        for id, requirement in known.items():
+            if (
+                requirement.standing is Standing.IN_FORCE
+                and id.split(".")[0] == plan.slug
+                and id not in planned
+            ):
                 wrong(plan, "coverage", f"no step delivers {id}")
         mine = [task for task in tasks if task.slug == plan.slug]
         if not mine:
