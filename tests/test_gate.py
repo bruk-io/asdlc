@@ -1,6 +1,7 @@
 """`run-gate`: what stands between Claude and main when asdlc cannot answer."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -78,6 +79,22 @@ def test_every_hook_before_a_tool_goes_through_the_gate_and_blocks_on_failure():
     for hook in hooks_before_bash():
         assert hook["command"].startswith('"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate" ')
         assert hook["onFailure"] == "block"
+
+
+def test_the_hooks_module_stands_above_no_hook_that_judges_a_tool():
+    """A hooks module runs above the plugin's command hooks, so one that hooked a
+    tool call could answer in place of the guard or the merge gate."""
+    hooks = GATE.parents[1] / "hooks"
+    [module] = json.loads((hooks / "hooks.json").read_text())["modules"]
+    sources = [p for p in hooks.glob("*.ts*") if ".test." not in p.name]
+    events = [
+        event
+        for source in sources
+        for event in re.findall(r"\bon\(\s*'([^']+)'", source.read_text())
+    ]
+
+    assert hooks / module in sources
+    assert set(events) == {"session.start", "command.run", "turn.complete", "ui.render"}
 
 
 def test_a_push_is_refused_when_the_guard_has_no_asdlc(repository, tmp_path_factory):

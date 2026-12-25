@@ -121,12 +121,48 @@ Two rules about commits hold a pull request back: the intent's `plan.md` changes
 
 One checkout holds one task at a time. To build tasks side by side, give each a session of its own in a worktree of its own, started with `claude --worktree <name>`, and run `asdlc task start` there.
 
-## The loop workflow and the progress board
+## The loop workflow
 
-Neither is part of the plugin.
+This is not part of the plugin. `.claude/workflows/asdlc-loop.js`, a workflow script for this repository. Given `{root, repo}`, it takes every intent as far as it can go without a person: documents as pull requests, ready tasks built in clones of their own, three at a time, a review of each by another agent, and an intent for each defect found. It never merges, and returns what waits for the owner. `resume` lists started tasks to pick up. `asdlc-workflow-generator.js` rewrites it.
 
-- `.claude/workflows/asdlc-loop.js`, a workflow script for this repository. Given `{root, repo}`, it takes every intent as far as it can go without a person: documents as pull requests, ready tasks built in clones of their own, three at a time, a review of each by another agent, and an intent for each defect found. It never merges, and returns what waits for the owner. `resume` lists started tasks to pick up. `asdlc-workflow-generator.js` rewrites it.
-- [`plugins/asdlc-board/`](plugins/asdlc-board/README.md), a read-only board of intents and tasks beside the chat. It is not in the marketplace: start `claude --plugin-dir <checkout>/plugins/asdlc-board` and type `/board`.
+## Progress in the session
+
+`/asdlc` opens a read-only pane beside the chat that shows where the work is. It is a hooks module of the plugin, so it is there once the plugin is installed.
+
+| Command | Opens |
+| --- | --- |
+| `/asdlc` | what needs you, and the work in columns |
+| `/asdlc full` | the same over the whole window, for five columns side by side |
+| `/asdlc <slug>` | one intent |
+
+Start the session at the top of a repository with a main branch. It asks about the session's project root; if every list comes back empty there, it asks again at the top of the git repository.
+
+It shows intents waiting for a document, and tasks, in the columns NEEDS DOC, READY, CLAIMED, IN REVIEW and DONE. Below 100 columns they stack: IN REVIEW, READY, CLAIMED, NEEDS DOC, DONE. An intent that the tasks on main name and this checkout lacks is listed with what its tasks say, its title as `not in this checkout` and its requirements as `?`.
+
+| Key | Does |
+| --- | --- |
+| `1`-`9` | open a card |
+| `v` | switch between the columns and the intents view |
+| `b` | go back from a card |
+| `r` | read again |
+| `d` | show or fold waiting tasks and built intents; on an intent card, done tasks and built requirements |
+| `y` | on a card, copy the next command, PR link or branch |
+| Esc | close |
+
+Keys work while the pane has focus. `y` only copies; nothing is run.
+
+It learns about asdlc only by running `asdlc`, and only these commands: `task list`, `intent list`, `requirement list --all`, `document check`, and `-h` to find the command. It also runs `git rev-parse` to see which main the tasks come from, which branch the checkout is on and, when every list is empty, where the repository's top is. `task list` runs `git fetch --prune`, which updates remote-tracking refs. It reads again every 60 seconds, and after a turn of the main session if the last read started over 20 seconds ago, only while the pane is up.
+
+It looks for the command in this order: the plugin's `command` option, the session's copy under `$TMPDIR` (or `/tmp`), then `asdlc` on `PATH`. A configured command that does not run is passed over, and the pane says so with the reason.
+
+Its limits:
+
+- Open intent, spec, plan and tasks pull requests are not shown: asdlc's JSON does not report them.
+- Intents and requirements come from the checkout; tasks come from `origin/main`, from local `main` when there is no `origin/main`, and from the working files when there is neither. On a branch, unmerged documents look accepted, and a checkout behind `main` shows old ones; the pane warns when the checkout is not on `main`.
+- Without a working `gh`, no task shows as in review. The review count and missing PR links show as unknown.
+- Measures are not shown.
+
+The module hooks no tool call, so it cannot answer in place of the guard or the merge gate, and a test holds it to that. `claude plugin test plugins/asdlc` runs its tests; `just check` does not.
 
 ## Who may merge
 
@@ -169,11 +205,11 @@ A second kind of eval replays a real task. A case is `.asdlc/evals/<name>.toml`:
 
 ## Code
 
-The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks and the script that installs `asdlc` when a session starts. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the tests. CI runs those, the guard and the manifest checks on each pull request.
+The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the tests. CI runs those, the guard and the manifest checks on each pull request.
 
 ## What is built, and what is not
 
-Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the progress board, the loop workflow, four templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
+Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the loop workflow, four templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
 
 Not built yet:
 
