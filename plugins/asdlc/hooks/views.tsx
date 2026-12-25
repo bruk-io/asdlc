@@ -13,6 +13,8 @@ import {
   intentRows,
   intentsOf,
   isNothingFound,
+  isOver,
+  isSettled,
   layout,
   offMain,
   prNumber,
@@ -173,8 +175,8 @@ function work(kit: Kit, screen: Screen, actions: Actions) {
   const widthOf = (one: Column) =>
     !isWide ? columns : isBare(one) ? Math.min(EMPTY_WIDTH, even) : full
   // `d` sits under DONE, or under READY when only waiting tasks are folded.
-  const isBuilt = intentsOf(data).some(one => one.stage === 'built')
-  const unfoldIn = hasFolded(data) ? (isBuilt ? 'done' : 'ready') : undefined
+  const hasOver = intentsOf(data).some(isOver)
+  const unfoldIn = hasFolded(data) ? (hasOver ? 'done' : 'ready') : undefined
   return (
     <Box flexDirection={isWide ? 'row' : 'column'} gap={1} alignItems="flex-start">
       {data.intents.at !== null && data.intents.rows.length === 0 && (
@@ -190,7 +192,7 @@ function work(kit: Kit, screen: Screen, actions: Actions) {
 function intents(kit: Kit, screen: Screen, actions: Actions) {
   const { Box, Text, Button } = kit
   const { data, view, columns } = screen
-  const { rows, folded } = intentRows(data, view.isUnfolded)
+  const { rows, folded, foldedAs } = intentRows(data, view.isUnfolded)
   const isRoomy = columns >= 60
   // As wide as the longest slug where the other columns leave that much.
   const longest = Math.max(0, ...rows.map(row => row.slug.length))
@@ -246,7 +248,7 @@ function intents(kit: Kit, screen: Screen, actions: Actions) {
           </Box>
         )
       })}
-      {folded > 0 && <Text dimColor>{`   + ${folded} more built`}</Text>}
+      {folded > 0 && <Text dimColor>{`   + ${folded} more ${foldedAs}`}</Text>}
       {(folded > 0 || view.isUnfolded) && (
         <Button
           key="unfold"
@@ -309,8 +311,12 @@ function cardBody(
   )
   if (found.kind === 'intent') {
     const { intent, next, tasks, requirements } = found
-    const open = tasks?.filter(one => one.state !== 'done') ?? []
-    const done = (tasks?.length ?? 0) - open.length
+    const open = tasks?.filter(one => !isSettled(one)) ?? []
+    const settled = (tasks?.length ?? 0) - open.length
+    const tally = (['done', 'closed'] as const)
+      .map(state => ({ state, n: tasks?.filter(one => one.state === state).length }))
+      .flatMap(({ state, n }) => (n ? [`${n} ${state}`] : []))
+      .join(', ')
     const unbuilt = requirements?.filter(one => one.progress !== 'built') ?? []
     const built = (requirements?.length ?? 0) - unbuilt.length
     return (
@@ -328,7 +334,7 @@ function cardBody(
           {(isUnfolded ? tasks : open)?.map(one => (
             <Text wrap="wrap">{` ${one.state.padEnd(9)} ${one.name}`}</Text>
           ))}
-          {!isUnfolded && done > 0 && <Text dimColor>{` + ${done} done`}</Text>}
+          {!isUnfolded && tally && <Text dimColor>{` + ${tally}`}</Text>}
         </Box>
         {requirementList(
           kit,
@@ -336,7 +342,7 @@ function cardBody(
           requirements && (isUnfolded ? requirements : unbuilt),
           isUnfolded ? 0 : built,
         )}
-        {done + built > 0 && (
+        {settled + built > 0 && (
           <Button
             key="unfold"
             plain

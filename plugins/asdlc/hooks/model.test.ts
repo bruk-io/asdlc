@@ -307,3 +307,67 @@ describe('the shell', () => {
     expect(shortId('measuring-asdlc/08-first-suite')).toBe('measuring-asdlc/08')
   })
 })
+
+describe('a closed intent', () => {
+  const withClosed = (stage: string, states: string[]): ProgressData => ({
+    ...data(),
+    intents: slot(
+      parseIntents(JSON.stringify([{ ...INTENTS[1], slug: 'dropped', stage }])),
+    ),
+    tasks: slot(
+      parseTasks(
+        JSON.stringify(
+          states.map((state, n) => ({ ...TASKS[0], id: `dropped/0${n}-x`, state })),
+        ),
+      ),
+    ),
+    requirements: slot([]),
+  })
+  const stage = (all: ProgressData) => intentRows(all, false).rows[0]?.stage
+
+  test('is read, with its tasks, and asks for nothing', () => {
+    const all = withClosed('closed', ['done', 'closed'])
+    expect(stage(all)).toBe('closed')
+    expect(layout(all, false, false).find(c => c.id === 'needs')).toBeUndefined()
+    expect(layout(all, false, false).find(c => c.id === 'done')?.folded).toEqual([
+      '1 done task',
+      '1 closed task',
+      '1 closed intent',
+    ])
+    const cards = layout(all, false, true).flatMap(c => c.cards)
+    expect(cards.map(card => [card.name, card.note])).toEqual([['dropped', 'closed']])
+    expect(summary(all)).toBe('Nothing needs you. 0 claimed, 0 waiting.')
+    const found = detail(all, 'intent:dropped')!
+    expect(found.kind === 'intent' && found.next).toBe('nothing, it is closed')
+    expect(copyFor(found)).toBeNull()
+  })
+
+  test('with no tasks stays closed', () => {
+    expect(stage(withClosed('closed', []))).toBe('closed')
+  })
+
+  test('on main is closed in a checkout that is behind', () => {
+    expect(stage(withClosed('tasks', ['closed']))).toBe('closed')
+  })
+
+  test('not yet on main still shows its open tasks', () => {
+    expect(stage(withClosed('closed', ['ready']))).toBe('tasks')
+  })
+
+  test('that only the tasks name is closed too', () => {
+    const all = { ...withClosed('closed', ['closed']), intents: slot([]) }
+    expect(stage(all)).toBe('closed')
+  })
+
+  test('is folded after one built intent', () => {
+    const all = data()
+    all.intents = slot(
+      all.intents.rows.map(one =>
+        one.slug === 'older-work' ? { ...one, stage: 'closed' as const } : one,
+      ),
+    )
+    const { rows, folded, foldedAs } = intentRows(all, false)
+    expect(rows.at(-1)?.slug).toBe('old-work')
+    expect([folded, foldedAs]).toEqual([1, 'closed'])
+  })
+})
