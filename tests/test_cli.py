@@ -191,6 +191,71 @@ def test_intent_list_and_show_read_a_closed_intent_as_closed(example, tmp_path):
     assert "stage\tclosed\n" in shown
 
 
+SMALL_PLAN = "---\nkind: plan\n---\n### Step 1: refunds\n- delivers: R1\n"
+
+
+def small_intent(repository: Path, folder: str) -> Path:
+    """Commit an intent with a spec and a plan, and no task, to main."""
+    root = repository / folder
+    intent = f"{folder}intent/refunds"
+    commit_files(
+        repository,
+        {
+            f"{intent}/intent.md": "---\nkind: intent\nauthor: a\n---\n",
+            f"{intent}/spec.md": "---\nkind: spec\n---\n### R1: money goes back\n",
+            f"{intent}/plan.md": SMALL_PLAN,
+        },
+        "refunds, accepted",
+    )
+    return root
+
+
+def states(root: Path) -> dict[str, str]:
+    """Give what each of the four commands says of the small intent."""
+    rows = json.loads(run("requirement", "list", "--json", "--root", root).stdout)
+    listed = json.loads(run("intent", "list", "--json", "--root", root).stdout)
+    shown = run("requirement", "show", "refunds.R1", "--json", "--root", root)
+    one = run("intent", "show", "refunds", "--json", "--root", root)
+    return {
+        "requirement list": {r["id"]: r["state"] for r in rows}["refunds.R1"],
+        "requirement show": json.loads(shown.stdout)["state"],
+        "intent list": {i["slug"]: i["stage"] for i in listed}["refunds"],
+        "intent show": json.loads(one.stdout)["stage"],
+    }
+
+
+UNBUILT = {
+    "requirement list": "planned",
+    "requirement show": "planned",
+    "intent list": "plan",
+    "intent show": "plan",
+}
+
+
+@pytest.mark.parametrize("folder", ["", "examples/one/"], ids=["top", "below"])
+def test_a_small_intent_reads_as_built_once_its_change_is_merged(repository, folder):
+    root = small_intent(repository, folder)
+    git(repository, "switch", "-q", "-c", "change/refunds")
+    commit_files(repository, {"api/refunds.py": "pass\n"}, "refunds")
+    git(repository, "switch", "-q", "main")
+    assert states(root) == UNBUILT
+
+    git(repository, "merge", "-q", "--no-ff", "--no-edit", "change/refunds")
+
+    assert states(root) == dict.fromkeys(UNBUILT, "built")
+
+
+def test_a_root_below_the_top_counts_its_own_documents_as_documents(repository):
+    root = small_intent(repository, "examples/one/")
+    git(repository, "switch", "-q", "-c", "change/refunds")
+    plan = "examples/one/intent/refunds/plan.md"
+    commit_files(repository, {plan: SMALL_PLAN + "more\n"}, "the plan")
+    git(repository, "switch", "-q", "main")
+    git(repository, "merge", "-q", "--no-ff", "--no-edit", "change/refunds")
+
+    assert states(root) == UNBUILT
+
+
 def test_requirement_list_is_what_is_in_force_unless_asked(example):
     lines = run("requirement", "list", "--root", example).stdout.strip().split("\n")
     assert "claims-status.R3" not in {line.split("\t")[0] for line in lines}
