@@ -32,7 +32,7 @@ from asdlc.domain.documents import (
     step_delivers,
 )
 from asdlc.domain.guard import Verdict, closed, guard, waiting
-from asdlc.domain.lint import library
+from asdlc.domain.lint import about, library, library_under_policies
 from asdlc.domain.measures import (
     INDICATORS,
     Change,
@@ -140,6 +140,18 @@ def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...
     documents, found = library(files.document_texts(options.root))
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
     return documents, found
+
+
+def _checked(root: Path) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+    """Read the documents and the policy list, and judge one against the other.
+
+    Only lint does this. The other readers of the library warn about no policy.
+    """
+    return library_under_policies(
+        files.document_texts(root),
+        files.read_text(root / policies.PATH),
+        files.skill_names(root),
+    )
 
 
 def _warn_of(found: tuple[Finding, ...]) -> None:
@@ -1009,14 +1021,15 @@ def document_check(options: Options, intent: str | None) -> None:
     The target is one intent's slug. Without it, every document is checked.
     Prints one finding per line: path, rule, message. Prints nothing when clean.
     """
-    documents, found = _library(options)
+    documents, found = _checked(options.root)
+    _note(options, f"read {len(documents)} documents under {options.root}/intent")
     if intent is not None:
         slugs = sorted({d.slug for d in documents})
         if intent not in slugs:
             raise _fail(
                 f"no intent '{intent}'. The intents are: {', '.join(slugs)}", NO_TARGET
             )
-        found = tuple(f for f in found if f.path.startswith(f"intent/{intent}/"))
+        found = about(found, intent)
     _emit(
         output.listing(
             found,
@@ -1725,10 +1738,8 @@ def _lint_hook() -> None:
     relative = files.inside(call.path, root) if root else None
     if root is None or relative is None or not relative.startswith("intent/"):
         return  # not a document, so there is nothing to lint
-    _, found = library(files.document_texts(root))
-    slug = relative.split("/")[1]
-    mine = [f for f in found if f.path.startswith(f"intent/{slug}/")]
-    _emit(hook_text.lint_feedback(mine))
+    _, found = _checked(root)
+    _emit(hook_text.lint_feedback(about(found, relative.split("/")[1])))
 
 
 def _guard_hook() -> None:
