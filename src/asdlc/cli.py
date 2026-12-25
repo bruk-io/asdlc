@@ -31,7 +31,7 @@ from asdlc.domain.documents import (
     bullets,
     step_delivers,
 )
-from asdlc.domain.guard import Verdict, guard, waiting
+from asdlc.domain.guard import Verdict, closed, guard, waiting
 from asdlc.domain.lint import library
 from asdlc.domain.measures import (
     INDICATORS,
@@ -1088,6 +1088,10 @@ def intent_new(
     if task is not None:
         raise click.UsageError("an intent is named by a slug alone")
     root, ref = _repository(options)
+    on_main = git.documents_on(root, ref)
+    for named in (slug, parent):
+        if named and (reason := closed(named, on_main)):
+            raise _fail(f"cannot start intent '{slug}': {reason}", FAILED)
     author = author or git.user_name(root)
     if not author:
         raise click.UsageError("no --author given, and git has no user.name")
