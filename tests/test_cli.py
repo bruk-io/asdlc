@@ -1368,3 +1368,59 @@ def test_spec_set_with_no_main_is_status_4_and_leaves_the_file(tmp_path):
     done = spec_set(tmp_path)
     assert done.exit_code == 4
     assert spec.read_text() == "---\nkind: spec\n---\n"
+
+
+def undecodable_list(root: Path) -> None:
+    declare(root)
+    listed = root / ".asdlc" / "policies.md"
+    listed.write_bytes(listed.read_bytes() + b"\xff\n")
+
+
+def ran_without_traceback(done) -> None:
+    assert done.exception is None or isinstance(done.exception, SystemExit)
+    assert "Traceback" not in done.output
+
+
+def test_policy_list_reports_a_list_that_is_not_utf8(tmp_path):
+    undecodable_list(tmp_path)
+    done = run("policy", "list", "--root", tmp_path)
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert ".asdlc/policies.md" in done.stderr
+
+
+@pytest.mark.parametrize("target", [(), ("claims",)], ids=["all", "one intent"])
+def test_document_check_reports_a_policy_list_that_is_not_utf8(repository, target):
+    undecodable_list(repository)
+    done = run("document", "check", *target, "--root", repository)
+    ran_without_traceback(done)
+    assert done.exit_code == 1
+    path, rule, _ = done.stdout.strip().split("\t")
+    assert (path, rule) == (".asdlc/policies.md", "policy-list")
+
+
+def test_spec_set_refuses_a_policy_list_that_is_not_utf8(repository):
+    spec = a_spec(repository)
+    undecodable_list(repository)
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "pii-in-logs")
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert ".asdlc/policies.md" in done.stderr
+    assert spec.read_bytes() == before
+
+
+def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
+    undecodable_list(repository)
+    payload = {
+        "tool_name": "Write",
+        "cwd": str(repository),
+        "tool_input": {
+            "file_path": str(repository / "intent" / "claims" / "intent.md")
+        },
+    }
+    done = run("hook", "run", "lint", input=json.dumps(payload))
+    ran_without_traceback(done)
+    assert done.exit_code == 0
+    context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert ".asdlc/policies.md: [policy-list]" in context

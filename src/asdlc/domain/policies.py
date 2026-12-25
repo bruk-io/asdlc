@@ -97,12 +97,17 @@ def _row_problems(policy: Policy, retired: str) -> tuple[str, ...]:
     return tuple(problems)
 
 
-def policies(text: str | None) -> tuple[tuple[Policy, ...], tuple[Finding, ...]]:
+def policies(
+    text: str | None, undecodable: bool = False
+) -> tuple[tuple[Policy, ...], tuple[Finding, ...]]:
     """Read the declared policies from the list's text; None when there is no file.
 
     Give the policies in the file's order, and what is wrong with the list. With
     anything wrong it gives no policy, so look at the findings first.
+    `undecodable` says the file is there and is not UTF-8, so there is no text.
     """
+    if undecodable:
+        return (), (Finding(PATH, _RULE_NAME, "the file is not UTF-8"),)
     if text is None:
         return (), ()
     tables = _tables(text)
@@ -140,6 +145,7 @@ def spec_set(
     on_main: bool,
     listed: str | None,
     names: Sequence[str],
+    list_undecodable: bool = False,
 ) -> str | Refusal:
     """Decide what `spec set` writes, or why it writes nothing.
 
@@ -152,7 +158,7 @@ def spec_set(
         return Refusal(f"{path} is on main, and an accepted spec is not edited")
     if spec is None:
         return Refusal(f"'{slug}' has no spec: there is no {path}", no_spec=True)
-    declared, found = policies(listed)
+    declared, found = policies(listed, list_undecodable)
     if found:
         wrong = "; ".join(finding.message for finding in found)
         return Refusal(f"{PATH} cannot be read: {wrong}")

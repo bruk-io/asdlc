@@ -187,10 +187,12 @@ def _checked(root: Path) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
 
     Only lint does this. The other readers of the library warn about no policy.
     """
+    listed, undecodable = files.read_utf8(root / policies.PATH)
     return library_under_policies(
         files.document_texts(root),
-        files.read_text(root / policies.PATH),
+        listed,
         files.skill_names(root),
+        list_undecodable=undecodable,
     )
 
 
@@ -1305,12 +1307,14 @@ def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
     root, ref = _repository(options)
     relative = scaffold.path(Kind.SPEC, slug)
+    listed, undecodable = files.read_utf8(root / policies.PATH)
     decided = policies.spec_set(
         slug,
         files.read_exact(root / relative),
         relative in git.documents_on(root, ref),
-        files.read_text(root / policies.PATH),
+        listed,
         names,
+        list_undecodable=undecodable,
     )
     if isinstance(decided, policies.Refusal):
         raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
@@ -1823,8 +1827,8 @@ def policy() -> None:
 @universal
 def policy_list(options: Options) -> None:
     """List the policies in use: name, owner."""
-    listed = files.read_text(options.root / policies.PATH)
-    declared, found = policies.policies(listed)
+    listed, undecodable = files.read_utf8(options.root / policies.PATH)
+    declared, found = policies.policies(listed, undecodable)
     if found:
         for finding in found:
             click.echo(text.error(f"{finding.path}: {finding.message}"), err=True)
