@@ -47,3 +47,7 @@ The skill, the scaffold and the package's code are not changed.
 - owner: asdlc-loop
 
 No eval was run for the intent or for this spec. That `target: files` lists paths under `.git/`, and only those still there when the run ends, is taken from how other cases and `intent/building-a-task/plan.md` use it. The test in the design checks the pattern against git, not against the eval harness. Proposed: the person who next runs `just eval` reads this grader's result for this case against what the run did. The owner named is the intent's author, as the intent names no person who decides this.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept the grader as designed, proved against git by the test, with no eval run now. The next `just eval` reads its result for this case against what the run did.
+
+Not taken: holding the spec until a paid run of the case has judged the grader.
