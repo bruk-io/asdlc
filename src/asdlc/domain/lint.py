@@ -9,7 +9,7 @@ from asdlc.domain.documents import (
     Finding,
     Kind,
     Mark,
-    bullets,
+    constraint_items,
     filled,
     label,
     listed,
@@ -30,6 +30,30 @@ _WHY = "Why"
 def _plain(text: str) -> str:
     """Give a constraint as it is compared: spacing, case and a final stop aside."""
     return " ".join(text.split()).rstrip(".").casefold()
+
+
+def _replacement_cycles(
+    replaces: Mapping[str, str | None],
+) -> tuple[tuple[str, ...], ...]:
+    """Find the requirements that replace each other, or themselves.
+
+    Follow what each id replaces until the chain ends, leaves `replaces` or meets
+    an id already walked. Start each cycle at its first id, and sort the cycles.
+    """
+    walked: set[str] = set()
+    cycles: list[tuple[str, ...]] = []
+    for start in replaces:
+        path: dict[str, int] = {}
+        id: str | None = start
+        while id is not None and id in replaces and id not in walked:
+            walked.add(id)
+            path[id] = len(path)
+            id = replaces[id]
+        if id is not None and id in path:
+            cycle = list(path)[path[id] :]
+            first = cycle.index(min(cycle))
+            cycles.append(tuple(cycle[first:] + cycle[:first]))
+    return tuple(sorted(cycles))
 
 
 def _cycles(depends: Mapping[str, Sequence[str]]) -> tuple[tuple[str, ...], ...]:
@@ -168,6 +192,14 @@ def lint(
             )
         if known[target].retired_by:
             wrong(owner, "replaces", f"{target} is both replaced and retired")
+    for cycle in _replacement_cycles({id: r.replaces for id, r in known.items()}):
+        if len(cycle) == 1:
+            message = f"{cycle[0]} replaces itself"
+        else:
+            message = f"{', '.join(cycle)} replace each other in a cycle"
+        # A folder name may hold a dot, and a label never does.
+        for slug in dict.fromkeys(id.rpartition(".")[0] for id in cycle):
+            wrong(specs[slug], "replaces", message)
 
     for intent in intents.values():
         spec = specs.get(intent.slug)
@@ -189,7 +221,9 @@ def lint(
                 )
         rows = table_rows(spec.sections.get(CONSTRAINTS_MET, ()))
         met = {_plain(row[0]) for row in rows}
-        for constraint in filled(bullets(intent.sections.get(CONSTRAINTS, ()))):
+        for constraint in filled(
+            constraint_items(intent.sections.get(CONSTRAINTS, ()))
+        ):
             if _plain(constraint) not in met:
                 wrong(
                     spec,

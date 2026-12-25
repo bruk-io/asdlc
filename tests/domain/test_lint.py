@@ -80,6 +80,24 @@ def test_a_constraint_is_a_list_item_that_someone_filled_in():
     assert found(new__intent=untouched, new__spec=SPEC) == []
 
 
+@pytest.mark.parametrize("marker", ["*", "+", "1.", "2)"])
+def test_a_constraint_with_any_list_marker_needs_a_row(marker):
+    intent = INTENT + f"## Constraints\n{marker} No new login.\n"
+    head = "## How each constraint in the intent is met\n"
+    head += "| Constraint | Met by |\n|---|---|\n"
+    assert found(new__intent=intent, new__spec=SPEC) == ["constraints"]
+    assert found(new__intent=intent, new__spec=SPEC + head) == ["constraints"]
+    met = SPEC + head + "| No new login | The gateway token. |\n"
+    assert found(new__intent=intent, new__spec=met) == []
+    untouched = INTENT + f"## Constraints\n{marker} <one thing that must not break>\n"
+    assert found(new__intent=untouched, new__spec=SPEC) == []
+
+
+def test_a_thematic_break_is_not_a_constraint():
+    intent = INTENT + "## Constraints\n* * *\n"
+    assert found(new__intent=intent, new__spec=SPEC) == []
+
+
 def test_every_requirement_reaches_a_step_and_every_step_a_task():
     assert found(old__plan=PLAN + "### Step 1: x\n- delivers: R1\n") == ["coverage"]
     plan = PLAN + "### Step 1: x\n- delivers: R1\n### Step 2: y\n- delivers: R2\n"
@@ -371,3 +389,89 @@ def test_cycles_of_several_intents_are_reported_in_document_order():
 def test_a_cycle_concerns_its_intent():
     findings = lint_of(cut(a="b", b="a"))
     assert [f.rule for f in about(findings, "old")] == ["depends"]
+
+
+def replacing(**specs: list[str]) -> tuple[Finding, ...]:
+    """Everything wrong with one intent per spec.
+
+    Each spec is a list of what its requirements replace, in order, and "" is a
+    requirement that replaces nothing.
+    """
+    texts = {}
+    for slug, targets in specs.items():
+        texts[f"intent/{slug}/intent.md"] = INTENT
+        texts[f"intent/{slug}/spec.md"] = SPEC + "".join(
+            f"### R{number}: x\n" + (f"- replaces: {target}\n" if target else "")
+            for number, target in enumerate(targets, start=1)
+        )
+    return library(texts.items())[1]
+
+
+def cycles(findings: tuple[Finding, ...]) -> list[tuple[str, str]]:
+    """The cycle findings, as (path, message)."""
+    return [
+        (finding.path, finding.message)
+        for finding in findings
+        if finding.message.endswith(("replaces itself", "in a cycle"))
+    ]
+
+
+@pytest.mark.parametrize("target", ["R1", "a.R1"])
+def test_a_requirement_that_replaces_itself_is_reported(target):
+    assert about(replacing(a=[target]), "a") == (
+        Finding("intent/a/spec.md", "replaces", "a.R1 replaces itself"),
+    )
+
+
+def test_two_requirements_that_replace_each_other_are_reported_once():
+    assert replacing(a=["R2", "R1"]) == (
+        Finding(
+            "intent/a/spec.md",
+            "replaces",
+            "a.R1, a.R2 replace each other in a cycle",
+        ),
+    )
+
+
+def test_a_cycle_across_specs_is_reported_on_each_spec_once():
+    findings = replacing(a=["b.R1", "c.R1"], b=["a.R2"], c=["a.R1"])
+    message = "a.R1, b.R1, a.R2, c.R1 replace each other in a cycle"
+    assert len(findings) == 3
+    for slug in "abc":
+        assert about(findings, slug) == (
+            Finding(f"intent/{slug}/spec.md", "replaces", message),
+        )
+
+
+@pytest.mark.parametrize("others", [{}, {"v1": [""]}])
+def test_a_cycle_in_a_folder_with_a_dot_is_reported_on_its_own_spec(others):
+    assert cycles(replacing(**{"v1.2": ["R1"]}, **others)) == [
+        ("intent/v1.2/spec.md", "v1.2.R1 replaces itself")
+    ]
+
+
+def test_separate_cycles_are_each_reported_with_their_own_requirements():
+    assert cycles(replacing(a=["R2", "R1", "R4", "R3"])) == [
+        ("intent/a/spec.md", "a.R1, a.R2 replace each other in a cycle"),
+        ("intent/a/spec.md", "a.R3, a.R4 replace each other in a cycle"),
+    ]
+
+
+def test_a_requirement_that_only_leads_into_a_cycle_is_not_named():
+    assert [finding.message for finding in replacing(a=["R2", "R3", "R2"])] == [
+        "a.R2 is replaced 2 times; one requirement replaces it, and a later one "
+        "replaces that",
+        "a.R2, a.R3 replace each other in a cycle",
+    ]
+
+
+def test_a_chain_of_replacements_is_not_a_cycle():
+    assert replacing(a=["", "R1", "R2"], b=["a.R3"]) == ()
+
+
+def test_a_very_long_cycle_is_reported():
+    length = 5000
+    targets = [f"R{number % length + 1}" for number in range(1, length + 1)]
+    [(path, message)] = cycles(replacing(a=targets))
+    assert path == "intent/a/spec.md"
+    assert message.count("a.R") == length

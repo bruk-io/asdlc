@@ -304,7 +304,7 @@ def test_a_file_is_read_at_a_ref_and_is_none_when_the_ref_has_none(remote):
 
 
 def test_a_clean_checkout_has_nothing_uncommitted(remote):
-    assert git.uncommitted(remote) == ()
+    assert git.uncommitted(remote) == ((), None)
 
 
 def test_what_is_uncommitted_is_changed_staged_and_untracked_and_not_ignored(remote):
@@ -318,7 +318,10 @@ def test_what_is_uncommitted_is_changed_staged_and_untracked_and_not_ignored(rem
     run_git(remote, "mv", "intent/claims/plan.md", "intent/claims/moved.md")
     run_git(remote, "rm", "-q", ".asdlc/checks")
 
-    assert sorted(git.uncommitted(remote)) == [
+    paths, said = git.uncommitted(remote)
+
+    assert said is None
+    assert sorted(paths) == [
         ".asdlc/checks",
         "a new file.py",
         "intent/claims/moved.md",
@@ -334,7 +337,18 @@ def test_an_untracked_file_is_listed_when_the_user_hides_untracked_files(remote)
     (remote / "scratch" / "notes.txt").write_text("ignored\n")
     (remote / "a new file.py").write_text("x = 1\n")
 
-    assert git.uncommitted(remote) == ("a new file.py",)
+    assert git.uncommitted(remote) == (("a new file.py",), None)
+
+
+def test_a_git_status_that_fails_is_not_an_empty_answer(remote):
+    run_git(remote, "config", "status.showUntrackedFiles", "bogus")
+    (remote / "a new file.py").write_text("x = 1\n")
+
+    paths, said = git.uncommitted(remote)
+
+    assert paths == ()
+    assert said is not None
+    assert "status.showuntrackedfiles" in said.lower()
 
 
 def test_a_position_is_the_branch_or_the_commit_and_the_checkout_goes_back_to_it(
@@ -460,6 +474,43 @@ def test_a_push_to_a_remote_that_is_gone_says_so_and_answers_nothing(remote):
     pushed = git.push_claim(remote, "task/claims/01-endpoint")
     assert (pushed.ok, pushed.out) == (False, "")
     assert "gone.git" in pushed.err
+
+
+def test_the_remote_gives_the_commit_it_has_a_branch_at(remote):
+    branch = "task/claims/01-endpoint"
+    git.switch_new(remote, branch, "origin/main")
+    git.commit_empty(remote, "Start task claims/01-endpoint")
+    git.push_claim(remote, branch)
+
+    assert git.remote_branch(remote, branch) == git.head(remote)
+
+
+def test_a_branch_the_remote_has_not_is_empty_even_when_a_longer_ref_ends_like_it(
+    remote,
+):
+    branch = "task/claims/01-endpoint"
+    assert git.remote_branch(remote, branch) == ""
+
+    run_git(remote, "push", "-q", "origin", f"main:refs/heads/a/refs/heads/{branch}")
+
+    assert git.remote_branch(remote, branch) == ""
+
+
+def test_a_branch_another_clone_pushed_is_found_without_a_fetch(remote):
+    branch = "task/claims/01-endpoint"
+    other = second_clone(remote)
+    git.switch_new(other, branch, "origin/main")
+    commit_files(other, {"who.txt": "other\n"}, "Start")
+    git.push_claim(other, branch)
+
+    assert git.remote_branch(remote, branch) == git.head(other)
+    assert branch not in git.remote_branches(remote)
+
+
+def test_a_remote_that_cannot_be_asked_gives_no_answer_for_a_branch(remote):
+    run_git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    assert git.remote_branch(remote, "main") is None
 
 
 def test_the_commits_of_a_range_come_oldest_first_with_their_files_and_no_merges(
@@ -729,3 +780,17 @@ def test_an_inherited_git_dir_does_not_move_the_top(repository, monkeypatch):
     monkeypatch.delenv("GIT_WORK_TREE", raising=False)
     assert git.top(repository / "intent") == repository
     assert git.inside_git_folder(repository / ".git") is True
+
+
+def test_a_range_is_said_to_hold_a_merge_commit_only_when_it_has_one(remote):
+    run_git(remote, "switch", "-q", "-c", "task/claims/01-a")
+    commit_files(remote, {"app.py": "x = 1\n"}, "code")
+    span = "origin/main..task/claims/01-a"
+    assert git.holds_merge(remote, span) is False
+
+    move_main(remote)
+    assert git.fetch(remote) is True
+    run_git(remote, "merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
+
+    assert git.holds_merge(remote, span) is True
+    assert git.holds_merge(remote, "origin/main..task/claims/09-gone") is False
