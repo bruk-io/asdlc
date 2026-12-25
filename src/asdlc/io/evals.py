@@ -44,6 +44,17 @@ def write_lines(path: Path, lines: Sequence[str]) -> None:
     path.write_text("".join(f"{line}\n" for line in lines))
 
 
+def append_line(path: Path, line: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as out:
+        out.write(f"{line}\n")
+
+
+def ignores(root: Path, path: str) -> bool:
+    """Say whether git ignores a path in a repository."""
+    return _git(root, "check-ignore", "-q", path) is not None
+
+
 def new_folder() -> Path:
     """Make an empty folder directly under `/tmp`.
 

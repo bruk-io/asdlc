@@ -214,3 +214,19 @@ def test_a_case_its_grading_files_pass_untouched_is_refused(replay, repository):
     done = start_eval()
 
     assert (verdict(done)[1], (seen / "args").exists()) == ("refused", False)
+
+
+def test_each_run_is_recorded_and_shown_and_measured(replay, repository):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    start_eval()
+
+    record = repository / ".asdlc" / "eval-results.jsonl"
+    [held] = [json.loads(line) for line in record.read_text().splitlines()]
+    given = ["--root", str(repository)]
+    shown = CliRunner().invoke(cli, ["eval", "show", *given])
+    measured = CliRunner().invoke(cli, ["measure", "show", "eval-pass-rate", *given])
+
+    assert (held["case"], held["verdict"], held["cost"]) == ("a", "passed", 0.5)
+    assert shown.stdout.split("\t")[1:4] == ["100%", "1/1", "$0.50"]
+    assert measured.stdout.startswith("a\t100%\t")

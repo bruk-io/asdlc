@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from asdlc.domain.documents import Finding
-from asdlc.domain.evals import Case, Outcome
+from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.requirements import Requirement, Standing
@@ -143,3 +143,17 @@ def case_line(case: Case) -> str:
 def outcome_line(outcome: Outcome) -> str:
     why = " ".join(outcome.why.split())
     return f"{outcome.case}\t{outcome.verdict}\t${outcome.cost:.2f}\t{why}"
+
+
+def suite_line(suite: Suite) -> str:
+    when = datetime.fromtimestamp(suite.at, UTC).strftime("%Y-%m-%d %H:%M")
+    return "\t".join(
+        (
+            when,
+            f"{suite.rate:.0%}",
+            f"{suite.passed}/{suite.asked}",
+            f"${suite.cost:.2f}",
+            ",".join(suite.models),
+            ",".join(suite.plugins),
+        )
+    )

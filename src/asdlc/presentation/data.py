@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
-from asdlc.domain.evals import Case, Outcome
+from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure
 from asdlc.domain.requirements import Requirement
@@ -105,4 +105,17 @@ def outcome(found: Outcome) -> dict[str, object]:
         "verdict": found.verdict,
         "cost": found.cost,
         "why": found.why,
+        "model": found.model,
+    }
+
+
+def suite(found: Suite) -> dict[str, object]:
+    return {
+        "at": found.at,
+        "passed": found.passed,
+        "asked": found.asked,
+        "rate": found.rate,
+        "cost": found.cost,
+        "models": list(found.models),
+        "plugin_versions": list(found.plugins),
     }
