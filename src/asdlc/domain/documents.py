@@ -137,6 +137,9 @@ _REPLACES = re.compile(
     r"\s*[-*+]\s+replaces\s*:\s*`?(?:[\w-]+\.)?r\d+\b", re.IGNORECASE
 )
 _FENCE = re.compile(r"\s*(```|~~~)")
+# The list markers a constraint may have besides '- ', and the '*' line that is not one.
+_OTHER_MARKER = re.compile(r"(?:[*+]|[0-9]+[.)]) ")
+_STAR_BREAK = re.compile(r"\*(?:\s*\*){2,}\s*")
 
 
 def label(item: Item) -> str:
@@ -291,6 +294,33 @@ def bullets(lines: Sequence[str]) -> tuple[str, ...]:
     for line in lines:
         if line.startswith("- "):
             found.append(line[2:].strip())
+        elif found and line.startswith((" ", "\t")):
+            found[-1] = f"{found[-1]} {line.strip()}"
+    return tuple(found)
+
+
+def constraint_items(lines: Sequence[str]) -> tuple[str, ...]:
+    """Give the list items among a section's lines, whatever marker each one has.
+
+    A '- ' line is an item wherever it is. A '*', '+' or numbered line is one only
+    outside a code fence, which is closed only by the marker that opened it.
+    """
+    found: list[str] = []
+    fence: str | None = None
+    for line in lines:
+        if marker := _FENCE.match(line):
+            if fence is None:
+                fence = marker[1]
+            elif fence == marker[1]:
+                fence = None
+        if line.startswith("- "):
+            found.append(line[2:].strip())
+        elif (
+            fence is None
+            and (other := _OTHER_MARKER.match(line))
+            and not _STAR_BREAK.fullmatch(line)
+        ):
+            found.append(line[other.end() :].strip())
         elif found and line.startswith((" ", "\t")):
             found[-1] = f"{found[-1]} {line.strip()}"
     return tuple(found)

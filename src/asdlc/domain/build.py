@@ -44,6 +44,7 @@ class Found:
     pulls: tuple[Pull, ...] | None  # the open pull requests; None: not listed
     checks: str | None  # the checks file on the remote's main; None: no file
     uncommitted: tuple[str, ...]  # the paths with a change that is not committed
+    unreadable: str | None  # what git said when it could not list them
     texts: tuple[tuple[str, str], ...]  # the documents on the remote's main
     branches: frozenset[str]  # the remote's branches
     merges: tuple[str, ...]  # the subjects of the merges on the remote's main
@@ -338,8 +339,15 @@ def _cannot_finish(found: Found) -> Refused | None:
     return None
 
 
+def unreadable(said: str) -> str:
+    """Word the refusal of a checkout git cannot say the uncommitted changes of."""
+    return f"git could not tell what is uncommitted: {said}"
+
+
 def _dirty(found: Found) -> Refused | None:
-    """Give the refusal of a checkout with a change that is not committed."""
+    """Give the refusal of a checkout not known to have everything committed."""
+    if found.unreadable is not None:
+        return Refused(unreadable(found.unreadable))
     if not found.uncommitted:
         return None
     return Refused(
