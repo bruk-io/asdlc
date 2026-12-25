@@ -2,17 +2,23 @@
 
 The indicators are those each lesson of Anthropic's AI-native SDLC playbook names
 under "How you measure whether it worked". Nothing here judges a change: a value
-comes from times, branch names and the files each commit changed.
+comes from times, branch names, the files each commit changed, and what GitHub
+keeps about a pull request.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from statistics import median
 
 LEADING, LAGGING = "leading", "lagging"
 _START = "Start intent "
 _LATER = "not computed yet"
+_NO_ANSWER = "GitHub did not answer"
+_WEEK = 7 * 86400
+_BUILD = ("task", "change")
+_GATES = ("intent", "spec", "plan", "tasks", "build")
+_PASSED = frozenset({"success", "neutral", "skipped"})
 
 
 class Unit(StrEnum):
@@ -29,6 +35,40 @@ class Commit:
     when: int
     subject: str
     files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Event:
+    """One thing on a pull request's timeline.
+
+    `kind` is GitHub's name for it, such as `committed`, `reviewed` or
+    `ready_for_review`. A commit has its id, and `merge` says it has two parents.
+    """
+
+    kind: str
+    when: int
+    who: str = ""
+    sha: str = ""
+    merge: bool = False
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    """A pull request that was closed, merged or not, and what it changed."""
+
+    number: int
+    branch: str
+    author: str
+    opened: int
+    merged: int | None
+    draft: bool
+    events: tuple[Event, ...]
+    files: tuple[str, ...] = ()  # what its merge changed on main
+
+
+# Each check run on a commit, as `(name, conclusion, when it started)`; the
+# conclusion is empty while it runs.
+type Checks = tuple[tuple[str, str, int], ...]
 
 
 @dataclass(frozen=True)
@@ -52,7 +92,8 @@ class Measure:
     """An indicator's value, and what it was worked out from.
 
     `basis` is one `(what, number)` for each change behind the value. `value` is
-    None when there is no number, and `note` then says why.
+    None when there is no number, and `note` then says why. `parts` is the value
+    again for each kind of change, where an indicator is asked for by kind.
     """
 
     indicator: Indicator
@@ -60,6 +101,7 @@ class Measure:
     unit: Unit = Unit.CHANGES
     basis: tuple[tuple[str, float], ...] = ()
     note: str = ""
+    parts: tuple[tuple[str, float], ...] = ()
 
 
 _TELEMETRY = "needs telemetry"
@@ -195,19 +237,279 @@ def _changes_after(
     return Measure(indicator, total, Unit.CHANGES, tuple(basis), "in all")
 
 
-def measures(history: Sequence[Commit]) -> tuple[Measure, ...]:
-    """Give one measure for each indicator, from main's commits oldest first."""
-    from_commits = {
+def _kind(branch: str) -> str:
+    first = branch.partition("/")[0]
+    return "build" if first in _BUILD else first
+
+
+def _slug_of(branch: str) -> str:
+    return branch.split("/")[1] if "/" in branch else ""
+
+
+def _ready(pull: PullRequest) -> int | None:
+    """Give when a pull request was first ready for review; None when never.
+
+    One with no `ready_for_review` on its timeline was ready from its opening,
+    unless it is still a draft.
+    """
+    marked = [e.when for e in pull.events if e.kind == "ready_for_review"]
+    if marked:
+        return min(marked)
+    return None if pull.draft else pull.opened
+
+
+def first_ready_commit(pull: PullRequest) -> str:
+    """Give the commit a build's checks judged first; empty when there is none."""
+    ready = _ready(pull)
+    if ready is None or _kind(pull.branch) != "build":
+        return ""
+    made = [e for e in pull.events if e.kind == "committed" and e.when <= ready]
+    return max(made, key=lambda e: e.when).sha if made else ""
+
+
+def _rework(pull: PullRequest) -> int:
+    """Count the times a ready pull request was followed by further commits.
+
+    Commits pushed one after another are one time, until it is marked ready or
+    reviewed again. A merge of main into the branch is not further work.
+    """
+    ready = _ready(pull)
+    if ready is None:
+        return 0
+    cycles, waiting = 0, True
+    for event in sorted(pull.events, key=lambda e: e.when):
+        if event.when <= ready:
+            continue
+        if event.kind in ("ready_for_review", "reviewed"):
+            waiting = True
+        elif event.kind == "committed" and not event.merge and waiting:
+            cycles, waiting = cycles + 1, False
+    return cycles
+
+
+def _share(
+    indicator: Indicator, basis: list[tuple[str, float]], none: str, note: str = ""
+) -> Measure:
+    if not basis:
+        return Measure(indicator, unit=Unit.SHARE, note=none)
+    value = sum(number for _, number in basis) / len(basis)
+    return Measure(indicator, value, Unit.SHARE, tuple(basis), note)
+
+
+def _named(pull: PullRequest) -> str:
+    return f"#{pull.number} {pull.branch}"
+
+
+def _merged_builds(pulls: Sequence[PullRequest]) -> list[PullRequest]:
+    return [p for p in pulls if p.merged is not None and _kind(p.branch) == "build"]
+
+
+def _survival(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    survived: dict[str, bool] = {}
+    for pull in pulls:
+        if _kind(pull.branch) == "intent":
+            slug = _slug_of(pull.branch)
+            survived[slug] = survived.get(slug, False) or pull.merged is not None
+    basis = [(slug, float(kept)) for slug, kept in sorted(survived.items())]
+    return _share(indicator, basis, "no intent's pull request is closed")
+
+
+def _first_pass(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    basis = [
+        (_named(p), float(not _rework(p)))
+        for p in _merged_builds(pulls)
+        if _ready(p) is not None
+    ]
+    return _share(indicator, basis, "no build has merged")
+
+
+def _plan_to_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    accepted: dict[str, int] = {}
+    for p in pulls:
+        if p.merged is not None and _kind(p.branch) == "plan":
+            slug = _slug_of(p.branch)
+            accepted[slug] = min(p.merged, accepted.get(slug, p.merged))
+    basis = [
+        (_named(p), p.merged - accepted[_slug_of(p.branch)])
+        for p in _merged_builds(pulls)
+        if _slug_of(p.branch) in accepted
+    ]
+    return _durations(indicator, basis, "no build merged after a plan's pull request")
+
+
+def _rework_cycles(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    basis = [(_named(p), _rework(p)) for p in _merged_builds(pulls)]
+    if not basis:
+        return Measure(indicator, note="no build has merged")
+    mean = sum(number for _, number in basis) / len(basis)
+    return Measure(indicator, mean, Unit.CHANGES, tuple(basis), "mean")
+
+
+def planned_path(entry: str) -> str:
+    """Give the path a plan's file list entry names, without a note such as `(new)`."""
+    return entry.partition(" (")[0].strip()
+
+
+def _listed(path: str, entries: Sequence[str]) -> bool:
+    return any(path == e or (e.endswith("/") and path.startswith(e)) for e in entries)
+
+
+def _matches_plan(
+    indicator: Indicator,
+    pulls: Sequence[PullRequest],
+    planned: Mapping[str, Sequence[str]],
+) -> Measure:
+    basis = []
+    for slug, entries in sorted(planned.items()):
+        changed = {
+            path
+            for p in _merged_builds(pulls)
+            if _slug_of(p.branch) == slug
+            for path in p.files
+            if not path.startswith("intent/")
+        }
+        if not changed:
+            continue
+        same = all(_listed(path, entries) for path in changed) and all(
+            any(_listed(path, [entry]) for path in changed) for entry in entries
+        )
+        basis.append((slug, float(same)))
+    return _share(indicator, basis, "no intent has every task done")
+
+
+def _claude_changes(indicator: Indicator, history: Sequence[Commit]) -> Measure:
+    if not history:
+        return Measure(indicator, note="no commits")
+    basis = tuple((c.id[:7], 1.0) for c in history if "CLAUDE.md" in c.files)
+    return Measure(indicator, len(basis), Unit.CHANGES, basis, "in all")
+
+
+def _first_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    opened: dict[str, int] = {}
+    merged: dict[str, int] = {}
+    for p in pulls:
+        opened[p.author] = min(p.opened, opened.get(p.author, p.opened))
+        if p.merged is not None:
+            merged[p.author] = min(p.merged, merged.get(p.author, p.merged))
+    basis = [(who, when - opened[who]) for who, when in sorted(merged.items())]
+    return _durations(indicator, basis, "nothing has merged")
+
+
+def _per_week(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    merged = [p for p in pulls if p.merged is not None]
+    if not merged:
+        return Measure(indicator, note="nothing has merged")
+    times = [p.merged for p in merged]
+    weeks = max((max(times) - min(times)) / _WEEK, 1)
+    basis = tuple((_named(p), 1.0) for p in merged)
+    return Measure(indicator, len(merged) / weeks, Unit.CHANGES, basis, "per week")
+
+
+def _first_ci(
+    indicator: Indicator,
+    pulls: Sequence[PullRequest],
+    checks: Mapping[str, Checks | None],
+) -> Measure:
+    basis = []
+    for pull in pulls:
+        sha = first_ready_commit(pull)
+        if not sha:
+            continue
+        runs = checks.get(sha)
+        if runs is None:
+            return Measure(indicator, unit=Unit.SHARE, note=_NO_ANSWER)
+        first: dict[str, tuple[int, str]] = {}
+        for name, conclusion, started in runs:
+            if name not in first or started < first[name][0]:
+                first[name] = started, conclusion
+        conclusions = [conclusion for _, conclusion in first.values()]
+        if conclusions and all(conclusions):
+            passed = all(c in _PASSED for c in conclusions)
+            basis.append((_named(pull), float(passed)))
+    return _share(indicator, basis, "no build has finished checks")
+
+
+def _waits(pulls: Sequence[PullRequest]) -> list[tuple[PullRequest, int]]:
+    """Give each merged pull request with how long it was ready before merging."""
+    found = []
+    for pull in pulls:
+        ready = _ready(pull)
+        if pull.merged is not None and ready is not None:
+            found.append((pull, pull.merged - ready))
+    return found
+
+
+def _review_time(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    basis = [(_named(p), took) for p, took in _waits(_merged_builds(pulls))]
+    return _durations(indicator, basis, "no build has merged")
+
+
+def _first_review(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    basis = []
+    for pull in pulls:
+        ready = _ready(pull)
+        others = [
+            e.when for e in pull.events if e.kind == "reviewed" and e.who != pull.author
+        ]
+        if ready is not None and others:
+            basis.append((_named(pull), max(min(others) - ready, 0)))
+    none = "no pull request was reviewed by someone other than its author"
+    return _durations(indicator, basis, none)
+
+
+def _gate_waiting(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
+    waits = [(p, took) for p, took in _waits(pulls) if _kind(p.branch) in _GATES]
+    basis = [(_named(p), took) for p, took in waits]
+    measure = _durations(indicator, basis, "no pull request has merged")
+    by_kind = ((g, [t for p, t in waits if _kind(p.branch) == g]) for g in _GATES)
+    parts = tuple((g, median(times)) for g, times in by_kind if times)
+    return replace(measure, parts=parts)
+
+
+def measures(
+    history: Sequence[Commit],
+    pulls: Sequence[PullRequest] | None = None,
+    checks: Mapping[str, Checks | None] | None = None,
+    planned: Mapping[str, Sequence[str]] | None = None,
+) -> tuple[Measure, ...]:
+    """Give one measure for each indicator.
+
+    `history` is main's commits, oldest first. `pulls` is the closed pull
+    requests, None when GitHub did not give them, and then every value that needs
+    them is missing, not zero. `checks` holds the check runs of the commits
+    `first_ready_commit` names. `planned` is, for each intent with every task
+    done, the files its plan lists.
+    """
+    from_commits: dict[str, Callable[[Indicator], Measure]] = {
         "time-to-intent": lambda i: _time_to_intent(i, history),
         "intent-churn": lambda i: _changes_after(i, history, "intent.md", "spec.md"),
         "intent-to-spec": lambda i: _between(i, history, "intent.md", "spec.md"),
         "spec-rework": lambda i: _changes_after(i, history, "spec.md", "plan.md"),
+        "repeated-mistakes": lambda i: _claude_changes(i, history),
     }
-    return tuple(
-        Measure(i, note=i.why_none)
-        if i.why_none
-        else from_commits[i.name](i)
-        if i.name in from_commits
-        else Measure(i, note=_LATER)
-        for i in INDICATORS
-    )
+    from_pulls: dict[str, Callable[[Indicator], Measure]] = {
+        "intent-survival": lambda i: _survival(i, pulls),
+        "first-pass-merges": lambda i: _first_pass(i, pulls),
+        "plan-to-merge": lambda i: _plan_to_merge(i, pulls),
+        "rework-cycles": lambda i: _rework_cycles(i, pulls),
+        "diff-matches-plan": lambda i: _matches_plan(i, pulls, planned or {}),
+        "time-to-first-merge": lambda i: _first_merge(i, pulls),
+        "merged-per-week": lambda i: _per_week(i, pulls),
+        "first-pass-ci": lambda i: _first_ci(i, pulls, checks or {}),
+        "review-time": lambda i: _review_time(i, pulls),
+        "first-review": lambda i: _first_review(i, pulls),
+        "gate-waiting": lambda i: _gate_waiting(i, pulls),
+    }
+
+    def one(i: Indicator) -> Measure:
+        if i.why_none:
+            return Measure(i, note=i.why_none)
+        if i.name in from_commits:
+            return from_commits[i.name](i)
+        if i.name in from_pulls:
+            if pulls is None:
+                return Measure(i, note=_NO_ANSWER)
+            return from_pulls[i.name](i)
+        return Measure(i, note=_LATER)
+
+    return tuple(one(i) for i in INDICATORS)

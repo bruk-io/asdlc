@@ -12,7 +12,7 @@ compare with; 130 interrupted.
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -20,15 +20,32 @@ from pathlib import Path
 import click
 
 from asdlc.domain import build, scaffold
-from asdlc.domain.documents import Document, Finding, Kind, Mark, step_delivers
+from asdlc.domain.documents import (
+    FILES,
+    Document,
+    Finding,
+    Kind,
+    Mark,
+    bullets,
+    step_delivers,
+)
 from asdlc.domain.guard import Verdict, guard, waiting
 from asdlc.domain.lint import library
-from asdlc.domain.measures import Commit, measures
+from asdlc.domain.measures import (
+    Commit,
+    Event,
+    Measure,
+    PullRequest,
+    first_ready_commit,
+    measures,
+    planned_path,
+)
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
 from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
 from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
     Pull,
+    State,
     Task,
     branch_of,
     done,
@@ -496,6 +513,64 @@ def show_version() -> None:
     click.echo(package_version("asdlc"))
 
 
+def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
+    """Read the closed pull requests; None when GitHub did not or cannot give them."""
+    if not git.has_remote(root):
+        return None
+    _note(options, "asking GitHub for the closed pull requests and their timelines")
+    rows = github.closed_pulls(root)
+    events = None if rows is None else github.timelines(root, [r[0] for r in rows])
+    if rows is None or events is None:
+        _note(options, f"{github.program(root)} did not give the pull requests")
+        return None
+    files = git.merged_files(root, ref)
+    return [
+        PullRequest(
+            number,
+            branch,
+            author,
+            opened,
+            merged,
+            draft,
+            tuple(Event(*row) for row in events[number]),
+            files.get(commit, ()) if merged is not None else (),
+        )
+        for number, branch, author, opened, merged, commit, draft in rows
+    ]
+
+
+def _planned(
+    documents: Sequence[Document], found: Sequence[Task]
+) -> dict[str, tuple[str, ...]]:
+    """Give the files each plan lists, for the intents with every task done."""
+    states: dict[str, set[State]] = {}
+    for task in found:
+        states.setdefault(task.slug, set()).add(task.state)
+    return {
+        d.slug: tuple(map(planned_path, bullets(d.sections.get(FILES, ()))))
+        for d in documents
+        if d.kind is Kind.PLAN and d.task is None and states.get(d.slug) == {State.DONE}
+    }
+
+
+def _measures(options: Options) -> tuple[Measure, ...]:
+    """Read what the measures are worked out from, and work them out."""
+    root = git.repository(options.root)
+    ref = git.base(root) if root else None
+    if root is None or ref is None:
+        raise _fail("no repository with a main to measure", NO_REPOSITORY)
+    history = [Commit(*row) for row in git.history(root, ref)]
+    documents, broken = _library(options)
+    _warn_of(broken)
+    pulls = _closed(options, root, ref)
+    check_runs = {}
+    if pulls is not None:
+        judged = filter(None, map(first_ready_commit, pulls))
+        check_runs = github.check_runs(root, judged)
+    planned = _planned(documents, _tasks(options, documents))
+    return measures(history, pulls, check_runs, planned)
+
+
 @cli.group(context_settings=_SETTINGS)
 def measure() -> None:
     """One of the course's indicators of whether the work goes well."""
@@ -506,14 +581,11 @@ def measure() -> None:
 def measure_list(options: Options) -> None:
     """List the indicators: name, stage, kind, value, count, note, title.
 
-    Values are worked out from the commits on main as last fetched. The count is
-    how many changes a value is from.
+    Values are worked out from the commits on main as last fetched, and from the
+    closed pull requests GitHub holds. The count is how many changes a value is
+    from.
     """
-    root = git.repository(options.root)
-    ref = git.base(root) if root else None
-    if root is None or ref is None:
-        raise _fail("no repository with a main to measure", NO_REPOSITORY)
-    found = measures([Commit(*row) for row in git.history(root, ref)])
+    found = _measures(options)
     _emit(
         output.listing(
             found,

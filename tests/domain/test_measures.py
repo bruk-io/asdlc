@@ -2,7 +2,15 @@
 
 import pytest
 
-from asdlc.domain.measures import INDICATORS, Commit, measures
+from asdlc.domain.measures import (
+    INDICATORS,
+    Commit,
+    Event,
+    PullRequest,
+    first_ready_commit,
+    measures,
+    planned_path,
+)
 
 
 def commit(when: int, *files: str, subject: str = "work") -> Commit:
@@ -73,3 +81,155 @@ def test_commits_are_compared_by_date_not_by_the_order_they_are_listed_in():
     )
 
     assert found(history)["spec-rework"].value == 1
+
+
+def event(kind: str, when: int, **more) -> Event:
+    return Event(kind, when, **more)
+
+
+def made(when: int, sha: str = "", merge: bool = False) -> Event:
+    return Event("committed", when, sha=sha or f"s{when}", merge=merge)
+
+
+def pull(
+    number: int,
+    branch: str,
+    merged: int | None = 1000,
+    events: tuple[Event, ...] = (),
+    *,
+    opened: int = 100,
+    draft: bool = False,
+    author: str = "ann",
+    files: tuple[str, ...] = (),
+) -> PullRequest:
+    return PullRequest(number, branch, author, opened, merged, draft, events, files)
+
+
+def asked(*pulls: PullRequest, checks=None, planned=None) -> dict:
+    return {
+        m.indicator.name: m
+        for m in measures(HISTORY, list(pulls), checks or {}, planned or {})
+    }
+
+
+READY = event("ready_for_review", 400)
+
+
+def test_without_an_answer_from_github_there_is_no_number_and_never_zero():
+    measure = found()["rework-cycles"]
+
+    assert (measure.value, measure.note) == (None, "GitHub did not answer")
+
+
+def test_survival_is_the_share_of_intents_whose_pull_request_merged():
+    of = asked(
+        pull(1, "intent/a"),
+        pull(2, "intent/b", merged=None),
+        pull(3, "intent/c", merged=None),
+        pull(4, "intent/c"),
+    )
+
+    assert of["intent-survival"].value == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize(
+    ("later", "cycles"),
+    [
+        ((), 0),
+        ((made(300),), 0),
+        ((made(500), made(600)), 1),
+        ((made(500), event("reviewed", 600), made(700)), 2),
+        ((made(500, merge=True),), 0),
+    ],
+)
+def test_rework_is_the_times_a_ready_pull_request_got_further_commits(later, cycles):
+    of = asked(pull(1, "task/a/01-x", events=(made(200), READY, *later)))
+
+    assert of["rework-cycles"].value == cycles
+    assert of["first-pass-merges"].value == (cycles == 0)
+
+
+def test_a_pull_request_never_marked_ready_was_ready_when_opened_unless_a_draft():
+    of = asked(pull(1, "task/a/01-x"), pull(2, "change/b", draft=True))
+
+    assert of["review-time"].basis == (("#1 task/a/01-x", 900),)
+
+
+def test_a_plans_approval_is_timed_to_each_build_that_merged_after_it():
+    of = asked(pull(1, "plan/a", merged=300), pull(2, "task/a/01-x", merged=1000))
+
+    assert of["plan-to-merge"].value == 700
+
+
+@pytest.mark.parametrize(
+    ("changed", "listed", "same"),
+    [
+        (("src/a.py", "intent/a/plan.md"), ("src/a.py",), 1),
+        (("src/a.py", "src/b.py"), ("src/a.py",), 0),
+        (("src/a.py",), ("src/a.py", "README.md"), 0),
+        (("cases/one.toml",), ("cases/",), 1),
+    ],
+)
+def test_a_diff_matches_its_plan_when_the_two_name_the_same_files(
+    changed, listed, same
+):
+    of = asked(pull(1, "task/a/01-x", files=changed), planned={"a": listed})
+
+    assert of["diff-matches-plan"].value == same
+
+
+def test_first_pass_ci_judges_the_commit_that_was_ready_by_each_checks_first_run():
+    built = pull(1, "task/a/01-x", events=(made(200, "first"), READY, made(500)))
+    checks = {"first": (("check", "success", 450), ("check", "failure", 410))}
+
+    assert first_ready_commit(built) == "first"
+    assert asked(built, checks=checks)["first-pass-ci"].value == 0
+
+
+@pytest.mark.parametrize(
+    ("runs", "value", "note"),
+    [
+        ((("check", "success", 1),), 1, ""),
+        ((("check", "", 1),), None, "no build has finished checks"),
+        (None, None, "GitHub did not answer"),
+    ],
+)
+def test_checks_that_are_running_or_unread_give_no_number(runs, value, note):
+    built = pull(1, "task/a/01-x", events=(made(200, "first"), READY))
+    measure = asked(built, checks={"first": runs})["first-pass-ci"]
+
+    assert (measure.value, measure.note) == (value, note)
+
+
+def test_a_first_review_is_one_by_someone_else():
+    reviews = (
+        READY,
+        event("reviewed", 450, who="ann"),
+        event("reviewed", 700, who="b"),
+    )
+    of = asked(pull(1, "task/a/01-x", events=reviews))
+
+    assert of["first-review"].value == 300
+
+
+def test_gate_waiting_is_given_for_each_kind_of_branch():
+    of = asked(pull(1, "spec/a", merged=200), pull(2, "change/b", merged=900))
+
+    assert of["gate-waiting"].parts == (("spec", 100), ("build", 800))
+    assert of["gate-waiting"].indicator.stand_in
+
+
+def test_merged_per_week_and_a_new_authors_first_merge():
+    week = 7 * 86400
+    of = asked(
+        pull(1, "task/a/01-x", merged=1000),
+        pull(2, "fix/b", merged=1000 + 2 * week, author="bo", opened=600),
+    )
+
+    assert of["merged-per-week"].value == 1
+    assert [who for who, _ in of["time-to-first-merge"].basis] == ["ann", "bo"]
+
+
+@pytest.mark.parametrize("entry", ["a.py", "a.py (new)", "a.py (removed)"])
+def test_a_note_after_a_path_in_a_plan_is_not_part_of_it(entry):
+    assert planned_path(entry) == "a.py"

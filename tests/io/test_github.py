@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from asdlc.io import files, github
+from asdlc.io import files, git, github
 from tests.conftest import calls, held_pulls, pull_row, write_pulls
 from tests.conftest import git as run_git
 
@@ -319,3 +319,86 @@ def test_a_comment_that_cannot_be_added_gives_what_the_program_said(gh, remote):
     added = github.comment(remote, 3, "body")
 
     assert (added.ok, "told to fail" in added.err) == (False, True)
+
+
+PULLS = """[{"number": 7, "head": {"ref": "task/a/01-x"}, "user": {"login": "ann"},
+ "created_at": "2026-01-01T00:00:00Z", "merged_at": "2026-01-01T01:00:00Z",
+ "merge_commit_sha": "abc", "draft": false}]"""
+TIMELINE = """[{"event": "committed", "sha": "s1", "parents": [{}],
+ "committer": {"date": "2026-01-01T00:10:00Z"}},
+ {"event": "ready_for_review", "created_at": "2026-01-01T00:20:00Z",
+  "actor": {"login": "ann"}},
+ {"event": "reviewed", "submitted_at": "2026-01-01T00:30:00Z",
+  "user": {"login": "bo"}},
+ {"event": "line-commented"}]"""
+CHECKS = """{"check_runs": [{"name": "check", "conclusion": null,
+ "started_at": "2026-01-01T00:21:00Z"}]}"""
+NEW_YEAR = 1767225600
+
+
+@pytest.fixture
+def answers(repository, tmp_path):
+    """Stand in for `gh` with one file for each closed-history route."""
+    folder = tmp_path / "answers"
+    folder.mkdir()
+    program = tmp_path / "gh"
+    program.write_text(
+        "#!/bin/sh\n"
+        "for last; do :; done\n"
+        'case "$last" in\n'
+        f'  *check-runs*) exec cat "{folder}/checks" ;;\n'
+        f'  *timeline*) exec cat "{folder}/timeline" ;;\n'
+        f'  *state=closed*) exec cat "{folder}/pulls" ;;\n'
+        "esac\n"
+        "exit 1\n"
+    )
+    program.chmod(0o755)
+    run_git(repository, "config", "asdlc.gh", str(program))
+    return folder
+
+
+def test_closed_pull_requests_are_plain_rows(repository, answers):
+    (answers / "pulls").write_text(PULLS)
+
+    assert github.closed_pulls(repository) == (
+        (7, "task/a/01-x", "ann", NEW_YEAR, NEW_YEAR + 3600, "abc", False),
+    )
+
+
+def test_a_timeline_gives_each_dated_event_with_who_and_the_commit(repository, answers):
+    (answers / "timeline").write_text(TIMELINE)
+
+    assert github.timelines(repository, [7]) == {
+        7: (
+            ("committed", NEW_YEAR + 600, "", "s1", False),
+            ("ready_for_review", NEW_YEAR + 1200, "ann", "", False),
+            ("reviewed", NEW_YEAR + 1800, "bo", "", False),
+        )
+    }
+
+
+def test_check_runs_are_name_conclusion_and_start(repository, answers):
+    (answers / "checks").write_text(CHECKS)
+
+    assert github.check_runs(repository, ["s1"]) == {
+        "s1": (("check", "", NEW_YEAR + 1260),)
+    }
+
+
+def test_an_answer_not_given_is_none_not_empty(repository, answers):
+    assert github.closed_pulls(repository) is None
+    assert github.timelines(repository, [7]) is None
+    assert github.check_runs(repository, ["s1"]) == {"s1": None}
+
+
+def test_a_merge_lists_the_files_it_brought_to_main(repository):
+    run_git(repository, "switch", "-q", "-c", "side")
+    (repository / "a.py").write_text("x")
+    run_git(repository, "add", "a.py")
+    run_git(repository, "commit", "-q", "-m", "a")
+    run_git(repository, "switch", "-q", "main")
+    run_git(repository, "merge", "-q", "--no-ff", "--no-edit", "side")
+
+    merged = git.merged_files(repository, "main")
+
+    assert list(merged.values()) == [("a.py",)]
