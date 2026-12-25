@@ -30,7 +30,7 @@ With one task or more, a merge of `change/<slug>` changes neither the progress o
 Whether a change is merged is read from git each time it is asked for, as whether a task is done is. Nothing is stored.
 
 - `src/asdlc/io/git.py` gives, for each merge commit on `main`'s first-parent line, its subject and the files it brought in or removed. `merge_subjects` and `merged_files` there each give half of this today.
-- `src/asdlc/domain/tasks.py` takes those pairs and returns the slugs of the intents whose change is merged: a subject `merged_branches` reads as `change/<slug>`, with at least one file that is not under `intent/` (R1, R2). `_stage` gives `built` for such an intent when it has no task (R4), and keeps its present order when it has one (R5).
+- `src/asdlc/domain/tasks.py` takes those pairs and returns the slugs of the intents whose change is merged: a subject `merged_branches` reads as `change/<slug>`, with at least one file that is not under `intent/` (R1, R2). `_stage` gives `built` for such an intent when it has no task (R4), and keeps its present order when it has one (R5). A closed intent still reads as `closed`, which comes ahead of `built` (`ending-an-intent.R9`).
 - `src/asdlc/domain/requirements.py`: `requirements` takes those slugs beside `done`, and `_progress` gives `built` for a requirement of such an intent only when the intent has no task file at all, not merely when no task delivers that requirement (R1, R5).
 - `src/asdlc/cli.py` reads the merges through `git` and hands the slugs to both, in `_requirements` and in `intent list` and `intent show`.
 - `README.md` says what makes a small intent read as built.
