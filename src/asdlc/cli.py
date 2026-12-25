@@ -205,15 +205,15 @@ def _checked(root: Path) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
     )
 
 
-def _name_unreadable(found: tuple[Finding, ...]) -> None:
-    """Name on stderr each document that cannot be read."""
+def _name_unreadable(found: tuple[Finding, ...], ref: str | None = None) -> None:
+    """Name on stderr each document that cannot be read, and the ref it was at."""
     for finding in found:
         if finding.rule == "unreadable":
-            click.echo(text.unreadable_line(finding), err=True)
+            click.echo(text.unreadable_line(finding, ref), err=True)
 
 
-def _warn_of(found: tuple[Finding, ...]) -> None:
-    _name_unreadable(found)
+def _warn_of(found: tuple[Finding, ...], ref: str | None = None) -> None:
+    _name_unreadable(found, ref)
     if found:
         click.echo(
             f"Warning: {len(found)} finding(s) in the documents, so this may be "
@@ -260,22 +260,25 @@ def _fetched(options: Options, must: bool) -> None:
 
 def _remote_library(
     options: Options,
-) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+) -> tuple[tuple[Document, ...], tuple[Finding, ...], str | None]:
     """Give the documents the `task` commands read: those on the remote's main.
 
     A repository with no remote has its local main read. A `--root` below the top
     of its repository reads that folder's `intent/` on main. Where there is no
     repository with a main, the files are read, as `_library` reads them.
+
+    The last of what is given is the ref that was read, and None for the files.
     """
     found = _main(options)
     if found is None:
-        return _library(options)
+        return *_library(options), None
     root, ref = found
     below = files.inside(options.root, root)
     prefix = "" if below in (None, ".") else f"{below}/"
-    documents, findings = library(git.document_texts_at(root, ref, prefix))
+    texts, unreadable = git.document_texts_at(root, ref, prefix)
+    documents, findings = library(texts, unreadable=unreadable)
     _note(options, f"read {len(documents)} documents under {prefix}intent at {ref}")
-    return documents, findings
+    return documents, findings, ref
 
 
 def _merged(options: Options) -> frozenset[str]:
@@ -446,6 +449,7 @@ def read_start(root: Path, id: str) -> build.Found:
     theirs = f"refs/remotes/origin/{branch_of(id)}"
     merging = git.merging(root)
     uncommitted, unreadable = git.uncommitted(root)
+    texts, unreadable_documents = git.document_texts_at(root, main)
     return build.Found(
         remote=git.has_remote(root),
         main=git.has_branch(root, main),
@@ -453,7 +457,8 @@ def read_start(root: Path, id: str) -> build.Found:
         checks=git.file_at(root, main, build.CHECKS),
         uncommitted=uncommitted,
         unreadable=unreadable,
-        texts=git.document_texts_at(root, main),
+        texts=texts,
+        unreadable_documents=unreadable_documents,
         branches=git.remote_branches(root),
         merges=git.merge_subjects(root, main),
         cut=here or git.file_at(root, f"origin/tasks/{slug}", document) is not None,
@@ -716,8 +721,8 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         raise _fail("no repository with a main to measure", NO_REPOSITORY)
     _fetched(options, must=False)
     history = [Commit(*row) for row in git.history(root, ref)]
-    documents, broken = _remote_library(options)
-    _warn_of(broken)
+    documents, broken, read_at = _remote_library(options)
+    _warn_of(broken, read_at)
     pulls = _closed(options, root, ref)
     check_runs = {}
     if pulls is not None:
@@ -1422,8 +1427,8 @@ def task_list(options: Options, intent: str | None) -> None:
     The tasks are those on the remote's main, read after a fetch.
     """
     _fetched(options, must=False)
-    documents, found = _remote_library(options)
-    _warn_of(found)
+    documents, found, read_at = _remote_library(options)
+    _warn_of(found, read_at)
     rows = _tasks(options, documents)
     if intent is not None:
         slugs = sorted({d.slug for d in documents})
@@ -1453,8 +1458,8 @@ def task_show(options: Options, id: str) -> None:
     The task is read from the remote's main, after a fetch.
     """
     _fetched(options, must=False)
-    documents, found = _remote_library(options)
-    _warn_of(found)
+    documents, found, read_at = _remote_library(options)
+    _warn_of(found, read_at)
     match = next((row for row in _tasks(options, documents) if row.id == id), None)
     if match is None:
         raise _fail(
@@ -1501,9 +1506,9 @@ def task_start(options: Options, id: str, resume: bool) -> None:
     root = _top(options)
     _fetched(options, must=True)
     found = read_start(root, id)
-    documents, findings = library(found.texts)
+    documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _note(options, f"read {len(documents)} documents at {git.REMOTE_MAIN}")
-    _warn_of(findings)
+    _warn_of(findings, git.REMOTE_MAIN)
     decide = build.resume if resume else build.start
     decided = decide(id, found, documents)
     if isinstance(decided, build.Refused):
@@ -1709,8 +1714,8 @@ def task_stop(options: Options, id: str, message: str) -> None:
     root = _top(options)
     _fetched(options, must=True)
     found = read_start(root, id)
-    documents, findings = library(found.texts)
-    _warn_of(findings)
+    documents, findings = library(found.texts, unreadable=found.unreadable_documents)
+    _warn_of(findings, git.REMOTE_MAIN)
     decided = build.stop(id, found, documents)
     if isinstance(decided, build.Refused):
         _conflicts(options, decided.files)
