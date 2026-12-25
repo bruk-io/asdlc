@@ -486,6 +486,24 @@ def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
     return found
 
 
+def merges(root: Path, ref: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Give each merge on a ref's own line as its subject and its files.
+
+    The files are the ones the merge brought in or removed. Newest merge first.
+    """
+    listed = _git(
+        root,
+        *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
+        *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        *("--format=%x1e%s", ref),
+    )
+    found = []
+    for record in (listed or "").split("\x1e")[1:]:
+        subject, _, rest = record.partition("\n")
+        found.append((subject, tuple(line for line in rest.split("\n") if line)))
+    return tuple(found)
+
+
 def left_at(root: Path, merge: str) -> str | None:
     """Give the commit a merged branch left its base at; None when not to be had.
 
