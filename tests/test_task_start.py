@@ -788,3 +788,25 @@ def test_when_git_will_not_make_the_merge_the_checkout_is_put_back(
     # No merge is left to finish, so this is a failure like any other.
     assert everything(remote, gh) == before
     assert on(remote) == "main"
+
+
+@pytest.mark.parametrize("flags", [(), ("--resume",)], ids=["start", "resume"])
+def test_a_task_of_an_intent_closed_on_the_remote_is_refused_and_changes_nothing(
+    remote, gh, flags
+):
+    other = started(remote, gh, WORK) if flags else second_clone(remote)
+    git(other, "switch", "-q", "main")
+    closing = (
+        "---\nkind: closed\nauthor: a\n---\n# Closed: claims\n## Why\nNot wanted.\n"
+    )
+    commit_files(other, {"intent/claims/closed.md": closing}, "close claims")
+    git(other, "push", "-q", "origin", "main")
+    git(remote, "fetch", "-q", "origin")
+    before = everything(remote, gh)
+
+    done = start(remote, ENDPOINT, *flags)
+
+    assert done.exit_code == 1, done.output
+    assert done.stdout == ""
+    assert "its intent 'claims' is closed" in done.stderr
+    assert everything(remote, gh) == before
