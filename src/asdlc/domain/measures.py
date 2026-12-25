@@ -349,13 +349,35 @@ def _ready(pull: PullRequest) -> int | None:
     return None if pull.draft else pull.opened
 
 
+def _ancestors(sha: str, parents: Mapping[str, tuple[str, ...]]) -> set[str]:
+    """Give every commit that one builds on, as far as `parents` goes."""
+    found: set[str] = set()
+    waiting = list(parents.get(sha, ()))
+    while waiting:
+        parent = waiting.pop()
+        if parent not in found:
+            found.add(parent)
+            waiting.extend(parents.get(parent, ()))
+    return found
+
+
 def first_ready_commit(pull: PullRequest) -> str:
-    """Give the commit a build's checks judged first; empty when there is none."""
+    """Give the commit a build's checks judged first; empty when there is none.
+
+    Of commits made in the same second, it is the one the others do not build
+    on, and the last on the timeline where none builds on another.
+    """
     ready = _ready(pull)
     if ready is None or _kind(pull.branch) != "build":
         return ""
     made = [e for e in pull.events if e.kind == "committed" and e.when <= ready]
-    return max(made, key=lambda e: e.when).sha if made else ""
+    if not made:
+        return ""
+    latest = max(e.when for e in made)
+    tied = [e.sha for e in made if e.when == latest]
+    parents = {e.sha: e.parents for e in pull.events if e.kind == "committed"}
+    built_on = set().union(*(_ancestors(sha, parents) for sha in tied))
+    return [sha for sha in tied if sha not in built_on][-1]
 
 
 def _rework(pull: PullRequest) -> int:
