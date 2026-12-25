@@ -22,6 +22,7 @@ from asdlc.domain.documents import (
 from asdlc.domain.requirements import requirements
 
 _ANSWERS = ("answered", "carried")
+_WHY = "Why"
 
 
 def _plain(text: str) -> str:
@@ -48,6 +49,16 @@ def lint(documents: Sequence[Document]) -> tuple[Finding, ...]:
     for plan in plans.values():
         if plan.slug not in specs:
             wrong(plan, "chain", "a plan needs its spec.md beside it")
+    for closed in of_kind(documents, Kind.CLOSED):
+        if closed.slug not in intents:
+            wrong(closed, "chain", "a closed.md needs its intent.md beside it")
+        if not filled(line.strip() for line in closed.sections.get(_WHY, ())):
+            wrong(
+                closed,
+                "why",
+                f"a closing says why the intent is ended: write the reason under "
+                f"'## {_WHY}', in place of the template's placeholder",
+            )
     for intent in intents.values():
         parent = intent.meta.get("parent")
         if parent is not None and parent not in intents:
