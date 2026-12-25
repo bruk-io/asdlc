@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from asdlc.io import files, git
 from tests.conftest import ACCEPTED, commit_files, second_clone
 from tests.conftest import git as run_git
@@ -710,3 +712,20 @@ def test_a_merge_whose_parents_have_two_best_common_commits(repository):
     assert sorted(git.merge_bases(repository, merge)) == sorted((work, other))
     assert set(git.merged_parents(repository, merge)) == {work, other}
     assert git.first_parents_since(repository, merge, left) == (crossed, other)
+
+
+@pytest.mark.parametrize(
+    ("below", "has_top", "in_git_folder"),
+    [(".", True, False), ("intent/claims", True, False), (".git", False, True)],
+)
+def test_the_top_and_gits_own_folder(repository, below, has_top, in_git_folder):
+    folder = repository / below
+    assert git.top(folder) == (repository if has_top else None)
+    assert git.inside_git_folder(folder) is in_git_folder
+
+
+def test_an_inherited_git_dir_does_not_move_the_top(repository, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", str(repository / ".git"))
+    monkeypatch.delenv("GIT_WORK_TREE", raising=False)
+    assert git.top(repository / "intent") == repository
+    assert git.inside_git_folder(repository / ".git") is True

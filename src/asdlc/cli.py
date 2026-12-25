@@ -91,6 +91,7 @@ class Options:
     """The flags every command has."""
 
     root: Path
+    root_given: bool  # --root was on the command line
     json: bool
     quiet: bool
     verbose: bool
@@ -102,7 +103,7 @@ def universal[**P, R](command: Callable[P, R]) -> Callable[P, R]:
         click.option(
             "--root",
             type=click.Path(file_okay=False, path_type=Path),
-            default=".",
+            default=None,
             help="The repository to act on. Defaults to the current folder.",
         ),
         click.option("--json", "as_json", is_flag=True, help="Machine-readable."),
@@ -113,7 +114,9 @@ def universal[**P, R](command: Callable[P, R]) -> Callable[P, R]:
     ]
 
     def wrapped(root, as_json, quiet, verbose, color, reads, **rest):
-        return command(Options(root, as_json, quiet, verbose), **rest)
+        given = root is not None
+        options = Options(root or Path("."), given, as_json, quiet, verbose)
+        return command(options, **rest)
 
     wrapped.__name__ = command.__name__
     wrapped.__doc__ = command.__doc__
@@ -137,12 +140,24 @@ def _emit(rendered: str) -> None:
         click.echo(rendered)
 
 
-def _refuse_root(root: Path) -> None:
-    """Refuse a `--root` that would read as a repository with no documents."""
-    facts = roots.Root(folder=files.is_folder(root))
+def _refuse_root(options: Options) -> None:
+    """Refuse a root that would be judged in place of the repository's documents."""
+    root = options.root
+    top = git.top(root)
+    facts = roots.Root(
+        folder=files.is_folder(root),
+        given=options.root_given,
+        in_git_folder=git.inside_git_folder(root),
+        below=files.inside(root, top) if top else None,
+    )
     match roots.refusal(facts):
         case roots.Refusal.NO_FOLDER:
             raise click.UsageError(text.missing_folder(root))
+        case roots.Refusal.IN_GIT_FOLDER:
+            raise click.UsageError(text.in_git_folder())
+        case roots.Refusal.BELOW_TOP:
+            assert top is not None  # `below` is read from it
+            raise click.UsageError(text.below_top(top))
 
 
 def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
@@ -1040,7 +1055,7 @@ def document_check(options: Options, intent: str | None) -> None:
     The target is one intent's slug. Without it, every document is checked.
     Prints one finding per line: path, rule, message. Prints nothing when clean.
     """
-    _refuse_root(options.root)
+    _refuse_root(options)
     documents, found = _checked(options.root)
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
     if intent is not None:
@@ -1678,7 +1693,7 @@ def requirement() -> None:
 @universal
 def requirement_list(options: Options, everything: bool) -> None:
     """List the requirements in force: id, state, title."""
-    _refuse_root(options.root)
+    _refuse_root(options)
     rows = [
         row
         for row in _requirements(options)
