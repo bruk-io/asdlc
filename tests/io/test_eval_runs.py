@@ -348,3 +348,40 @@ def test_a_first_signal_as_a_program_is_ended_leaves_nothing(
         evals.run(["sh", "-c", script], copy, {**ENV, "PIDS": str(pids)}, 30)
 
     _assert_none_left(pids)
+
+
+@pytest.fixture
+def original(repository, copy):
+    """Make a copy of a repository, to be copied and then damaged."""
+    commit_files(repository, {"a.txt": "held"}, "start")
+    assert evals.make_copy(repository, git.commit_at(repository, "main"), copy)
+    return copy
+
+
+@pytest.fixture
+def second(original):
+    folder = evals.new_folder()
+    evals.copy_folder(original, folder)
+    yield folder
+    evals.remove_folder(folder)
+
+
+def test_a_deleted_object_is_reported_in_a_copy(original, second):
+    # Committed here so that the object is sure to be a loose one.
+    commit_files(second, {"b.txt": "only here"}, "more")
+    blob = run_git(second, "rev-parse", "HEAD:b.txt").strip()
+    assert evals.connected(second)
+
+    (second / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+    assert not evals.connected(second)
+
+
+def test_a_deleted_branch_is_reported_in_a_copy(original, second):
+    whole = evals.history(original)
+    assert None not in whole
+    assert evals.history(second) == whole
+
+    (second / ".git" / "refs" / "heads" / "main").unlink()
+
+    assert evals.history(second) == (None, "")
