@@ -21,7 +21,7 @@ from pathlib import Path
 
 import click
 
-from asdlc.domain import build, evals, scaffold
+from asdlc.domain import build, evals, policies, scaffold
 from asdlc.domain.documents import (
     FILES,
     Document,
@@ -31,7 +31,7 @@ from asdlc.domain.documents import (
     bullets,
     step_delivers,
 )
-from asdlc.domain.guard import Verdict, guard, waiting
+from asdlc.domain.guard import Verdict, closed, guard, waiting
 from asdlc.domain.lint import library
 from asdlc.domain.measures import (
     INDICATORS,
@@ -1095,6 +1095,10 @@ def intent_new(
     if task is not None:
         raise click.UsageError("an intent is named by a slug alone")
     root, ref = _repository(options)
+    on_main = git.documents_on(root, ref)
+    for named in (slug, parent):
+        if named and (reason := closed(named, on_main)):
+            raise _fail(f"cannot start intent '{slug}': {reason}", FAILED)
     author = author or git.user_name(root)
     if not author:
         raise click.UsageError("no --author given, and git has no user.name")
@@ -1613,6 +1617,33 @@ def requirement_show(options: Options, id: str) -> None:
             text=text.requirement_record(found, chain),
             identifier=found.id,
             document=data.requirement_in_full(found, chain),
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+
+
+@cli.group(context_settings=_SETTINGS)
+def policy() -> None:
+    """A skill a repository declares that its specs have to follow."""
+
+
+@policy.command("list", context_settings=_SETTINGS)
+@universal
+def policy_list(options: Options) -> None:
+    """List the policies in use: name, owner."""
+    listed = files.read_text(options.root / policies.PATH)
+    declared, found = policies.policies(listed)
+    if found:
+        for finding in found:
+            click.echo(text.error(f"{finding.path}: {finding.message}"), err=True)
+        raise click.exceptions.Exit(FAILED)
+    _emit(
+        output.listing(
+            [p for p in declared if not p.retired],
+            line=text.policy_line,
+            identifier=lambda p: p.name,
+            document=data.policy,
             as_json=options.json,
             quiet=options.quiet,
         )

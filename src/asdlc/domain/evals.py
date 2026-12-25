@@ -134,6 +134,13 @@ def task_prompt(task_id: str, task: str) -> str:
     )
 
 
+# A pull request's words are often of what was done, which a run could take as done.
+_NOT_YET = (
+    "Make the change described below in this folder, and add tests for it. "
+    "It is not made yet."
+)
+
+
 @dataclass(frozen=True)
 class Merged:
     """A merged pull request, as much as a case is made from."""
@@ -151,7 +158,7 @@ class Merged:
 def drafted(name: str, pull: Merged, checks: Sequence[str]) -> Case:
     """Make a case from a merged pull request, for a person to read over."""
     if pull.task is None:
-        prompt = f"{pull.title}\n\n{pull.body}".strip()
+        prompt = f"{_NOT_YET}\n\n{pull.title}\n\n{pull.body}".strip()
     else:
         prompt = task_prompt(pull.branch.removeprefix("task/"), pull.task)
     changed = tuple(path for _, path in pull.changed)
