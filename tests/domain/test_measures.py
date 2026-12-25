@@ -4,6 +4,8 @@ import pytest
 
 from asdlc.domain.measures import (
     INDICATORS,
+    SHALLOW,
+    Change,
     Commit,
     Event,
     PullRequest,
@@ -366,3 +368,48 @@ def test_a_branch_merely_called_build_is_not_a_build():
 
     assert [c.what for c in of["review-time"].basis] == ["#2 task/a/01-x"]
     assert [c.what for c in of["gate-waiting"].basis] == ["#2 task/a/01-x"]
+
+
+NEEDS_HISTORY = {
+    "time-to-intent",
+    "intent-churn",
+    "intent-to-spec",
+    "spec-rework",
+    "diff-matches-plan",
+    "repeated-mistakes",
+}
+
+
+def shallow_and_whole(pulls) -> tuple[dict, dict]:
+    """Give the measures of the same data in a shallow clone and in a full one."""
+    return tuple(
+        {
+            m.indicator.name: m
+            for m in measures(
+                HISTORY + (commit(900, "CLAUDE.md"),),
+                pulls,
+                planned={"claims": ["app.py"]},
+                evaluated=[Change("case", 1.0, 100)],
+                end=1000,
+                shallow=shallow,
+            )
+        }
+        for shallow in (True, False)
+    )
+
+
+@pytest.mark.parametrize("pulls", [(), None], ids=["answered", "no answer"])
+def test_a_shallow_clone_has_no_value_for_what_depends_on_the_history(pulls):
+    shallow, _ = shallow_and_whole(pulls)
+
+    for name in NEEDS_HISTORY:
+        for measure in (shallow[name], since(shallow[name], 500)):
+            assert (measure.value, measure.note, measure.basis) == (None, SHALLOW, ())
+
+
+@pytest.mark.parametrize("pulls", [(), None], ids=["answered", "no answer"])
+def test_a_shallow_clone_changes_no_other_indicator(pulls):
+    shallow, whole = shallow_and_whole(pulls)
+
+    others = set(whole) - NEEDS_HISTORY
+    assert {n: shallow[n] for n in others} == {n: whole[n] for n in others}
