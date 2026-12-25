@@ -30,6 +30,22 @@ intent/
 | `tasks/<slug>` | the `task.md` files | the plan |
 | `task/<slug>/<task>` | the code, and the task's own plan | its `task.md` |
 | `change/<slug>` | a small intent's plan and code together | the spec |
+| `close/<slug>` | `closed.md`, which ends the intent | the intent |
+| `archive/<slug>` | nothing: it retires documents | the documents it retires |
+
+## Ending an intent
+
+`asdlc intent close <slug>` ends an intent that is accepted, whether or not anything of it was built. It makes the branch `close/<slug>` from `main`, or switches to it, writes `intent/<slug>/closed.md` with git's `user.name` (or `--author`) as its author, and prints the path. Write the reason under `## Why`: lint asks for one. It commits and pushes nothing. It names on stderr the slug's open `intent/`, `spec/`, `plan/`, `tasks/`, `task/` and `change/` pull requests, or says that they could not be listed, and it closes none of them. It refuses an intent that is not on `main`, or is closed there already.
+
+The intent is closed once a person merges that pull request. A `close/<slug>` branch changes `closed.md` and nothing else.
+
+- The intent reads as `closed`, and so does each of its tasks that was not done. `task start` refuses them.
+- Its requirements read as retired, and one already replaced still reads as replaced. What its spec replaces and retires stays as it was, built or not. It removes no code.
+- No branch that builds it is made, and the guard denies every file on one, so work not yet pushed there cannot be pushed from it. A check that passed before the closing stays green until it runs again.
+- Its slug is not used again, and no new intent names it as its parent. Its child intents stay open.
+- An `archive/` branch cannot move or delete its documents. A closing merged by mistake cannot be undone on a branch the guard allows.
+
+A command that reads `main` knows of a closing only once that `main` is fetched.
 
 ## What a document looks like
 
@@ -46,7 +62,16 @@ policies: [pii-in-logs]
 
 `R` is a requirement, `Q` an open question, `C` an area of concern, `Step` a plan step. A requirement's id is `<slug>.R<n>` and is never reused. A later spec ends an earlier requirement with `- replaces:`; the earlier spec is never edited.
 
-`policies` names the policy skills applied while the spec was written, as the course's example spec has a "Skills applied" line. A policy skill is a rule of the repository that adopts asdlc, written as a skill of its own under `.claude/skills/`. This plugin ships none, and `pii-in-logs` above is an example name, not a skill that exists. Lint accepts the list and does not check that a skill of that name exists.
+`policies` names the policy skills applied while the spec was written. A policy is what the adopting repository's `.asdlc/policies.md` lists, each with its owner:
+
+```markdown
+| Skill | Owner | Retired |
+|---|---|---|
+| pii-in-logs | Security team | |
+| claudecode-authoring:authoring-skills | Bruk Habtu | yes |
+```
+
+A repository's own skill is named as its folder under `.claude/skills/` is, and a plugin's as `<plugin>:<skill>`. This plugin ships none (`pii-in-logs` is an example name). Lint checks the names: every name in a spec's `policies` is in the list, and each repository skill in use has its `SKILL.md`. A plugin's skill is checked against the list only, so a misspelt, renamed or removed one passes lint. Retire a policy by writing `yes` under Retired and leave its row, or every accepted spec that names it fails lint. A repository that already has names in its specs has to list them.
 
 Lint also reads two sections, both named as the course names them:
 
@@ -59,32 +84,37 @@ Lint also reads two sections, both named as the course names them:
 asdlc <noun> <verb> [target] [flags]
 ```
 
-The grammar is the one steg's command uses: a singular noun, a verb from a closed set, at most one positional (the target), and everything else a flag. `asdlc` alone lists the nouns, and `asdlc <noun>` lists its verbs.
+A singular noun, a verb from a closed set, at most one positional (the target), and everything else a flag. `asdlc` alone lists the nouns, and `asdlc <noun>` its verbs.
 
 | Command | Target | What it does |
 |---|---|---|
 | `asdlc intent new` | The new intent's slug | Starts an intent on its branch from the template. The branch's first commit is an empty one, so git holds when the intent began. `--author`, `--parent`, `--title` |
-| `asdlc intent list`, `intent show` | none; an intent's slug | The intents and how far each has got: intent, spec, plan, tasks, built |
+| `asdlc intent close` | An intent's slug | Starts its closing on `close/<slug>`, once the intent is on `main`. `--author` |
+| `asdlc intent list`, `intent show` | none; an intent's slug | The intents and how far each has got: intent, spec, plan, tasks, built, closed |
 | `asdlc spec new` | An intent's slug | Starts its spec on its branch, once the intent is on `main` |
+| `asdlc spec set` | An intent's slug | Writes the policies the spec applied into its `policies`, and prints the file's path. `--policy` repeats, and with none given the list is `[]`. Refuses a name that is not a policy in use, and a spec already on `main` |
 | `asdlc plan new` | An intent's slug, or `<slug>/<task>` | Starts the intent's plan, or a task's own plan |
 | `asdlc task new` | `<slug>/<task>` | Cuts a task from a plan step. `--step`, `--size`, `--depends`; what it delivers is copied from the step |
-| `asdlc task list`, `task show` | An intent's slug, or none; `<slug>/<task>` | The tasks and their state: waiting, ready, claimed, in review, done |
+| `asdlc task list`, `task show` | An intent's slug, or none; `<slug>/<task>` | The tasks and their state: waiting, ready, claimed, in review, done, closed |
 | `asdlc task start` | `<slug>/<task>` | Starts a ready task: moves the checkout it is run in to the task's branch, pushes it, and opens a draft pull request. `--resume` picks up a task that is started already |
 | `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
+| `asdlc policy list` | none | The policies in use, from `.asdlc/policies.md`: name, owner. A retired one is left out |
 | `asdlc requirement list` | none | The requirements in force. `--all` adds replaced and retired ones |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
-| `asdlc hook run` | A hook's name (`guard`, `lint`) | Runs a Claude Code hook on the tool call read from standard input |
+| `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `revoke`) | Runs a Claude Code hook on the tool call read from standard input |
 | `asdlc hook new` | A git hook's name (`pre-push`) | Optional: installs a git hook that runs the guard for pushes made by hand |
+| `asdlc eval list`, `eval start`, `eval show` | none; a case's name, or none; none | The cases, a run of them (it spends money), and the pass rate over time |
+| `asdlc measure list`, `measure show` | none; an indicator's name | The course's indicators, and the changes behind one. `--since` |
 | `asdlc version` | none | The version |
 
 Every command takes `-h`, `--json`, `-q` (identifiers only), `-v` (diagnostics on stderr), `--no-color`, `--no-input` and `--root <folder>`.
 
 - **stdout is the result and nothing else.** A check that finds nothing prints nothing.
 - **A list is one record per line, tab-separated,** with no header: `requirement list` prints id, state, title.
-- **`--json` is one array for a list and one object for `show`.**
+- **`--json` is one array for a list, and one object for `intent show`, `task show` and `requirement show`.** `measure show` and `eval show` print lists.
 
 | Status | Meaning |
 |---|---|
@@ -95,7 +125,7 @@ Every command takes `-h`, `--json`, `-q` (identifiers only), `-v` (diagnostics o
 | 4 | No git repository, or no `main` to compare with |
 | 130 | Interrupted |
 
-State is never stored. A task is claimed because its branch `task/<slug>/<task>` exists, in review because that branch has an open pull request (read through `gh`), and done because it was merged. A pull request that is a draft does not count as open here, so its task reads as claimed until the pull request is marked ready. `asdlc task show` gives the link of the task's pull request, draft or not. A requirement is built when every task that delivers it is done. This depends on pull requests being merged with a merge commit. `asdlc task list` and `asdlc task show` read which tasks exist from the remote's `main`, and fetch first. So a task on a branch that is not merged is not listed, and a task whose branch was pushed from another clone shows as claimed. When the fetch fails they say so, and read what was last fetched. A repository with no remote has its local `main` read.
+State is never stored. A task is claimed because its branch `task/<slug>/<task>` exists, in review because that branch has an open pull request (read through `gh`), and done because it was merged. A pull request that is a draft does not count as open here, so its task reads as claimed until the pull request is marked ready. `asdlc task show` gives the link of the task's pull request, draft or not. A requirement is built when every task that delivers it is done. A task of a closed intent that was not done reads as closed. This depends on pull requests being merged with a merge commit. `asdlc task list` and `asdlc task show` read which tasks exist from the remote's `main`, and fetch first. So a task on a branch that is not merged is not listed, and a task whose branch was pushed from another clone shows as claimed. When the fetch fails they say so, and read what was last fetched. A repository with no remote has its local `main` read.
 
 Lint judges the documents and reads only files. The guard judges a change: the branch, the files it touched and what is on `main`. Neither runs a model, and both give the same answer every time. A gate, in this project, is a person's decision recorded as a merge; the guard is what stops work getting ahead of one.
 
@@ -103,18 +133,11 @@ Try them on the worked example: `uv run asdlc requirement list --all --root exam
 
 ## Starting a task
 
-`asdlc task start <slug>/<task>` starts a task that reads as ready on the remote. In order:
+`asdlc task start <slug>/<task>` starts a task that reads as ready on the remote. It fetches and moves the checkout it is run in (it makes no worktree) to a new branch, `task/<slug>/<task>`, from the remote's `main`. It makes an empty commit, `Start task <slug>/<task>`, so git holds when the task began. It pushes the branch, which is the claim: from then on the task reads as claimed in every clone. It opens a draft pull request, and prints the branch and the link.
 
-1. It fetches, and moves the checkout it is run in to a new branch, `task/<slug>/<task>`, made from the remote's `main`. It makes no worktree.
-2. It makes an empty commit, `Start task <slug>/<task>`, so git holds when the task began.
-3. It pushes the branch. The push is the claim: from then on the task reads as claimed in every clone.
-4. It opens a draft pull request against `main`, and prints the branch and the pull request's link.
+It starts nothing in a checkout with uncommitted changes, with no remote, with a `gh` that cannot reach the pull requests, or with no checks on `main`. When it fails part way, it puts the checkout back and takes its branch off the remote, or says that the branch is left there. When two clones start one task at once, one push wins and the other start is undone.
 
-It starts nothing in a checkout with uncommitted changes, and nothing it can tell it could not finish: with no remote, with a `gh` that cannot reach the repository's pull requests, or with no checks on `main`. When it fails part way, it puts the checkout back where it was.
-
-When two clones start one task at the same moment, one push makes the branch and the other start is undone and says whose pull request won. When the pull request cannot be opened, the start takes its branch off the remote again, so the task reads as ready. When the remote will not give the branch up, the start says that it is left there, and names `asdlc task start --resume` to finish it.
-
-`asdlc task start --resume <slug>/<task>` picks up a task that is started already, from this clone or another. It moves the checkout to the task's branch as the remote has it, opens a draft pull request when the branch has none, and makes one that was ready a draft again. A local branch with work on it is kept, and the remote's branch is merged into it. When that merge conflicts, the command prints the files in conflict, exits 1 and leaves the merge as git left it: resolve them, commit the merge, and run it again.
+`asdlc task start --resume <slug>/<task>` picks up a started task, from this clone or another. It moves the checkout to the branch as the remote has it, opens a draft pull request when there is none, and makes a ready one a draft again. Local work is kept and the remote's branch merged into it; on a conflict it prints the files, exits 1 and leaves the merge for you to commit before running it again.
 
 The checks are the command lines in `.asdlc/checks` on the remote's `main`, one to a line, with `#` for a comment. They are what a task has to pass before its pull request is marked ready. In this repository the file holds one line, `just check`. `asdlc task stop` runs them, and no task is started without them.
 
@@ -123,6 +146,10 @@ The checks are the command lines in `.asdlc/checks` on the remote's `main`, one 
 Two rules about commits hold a pull request back: the intent's `plan.md` changes only in a commit that has code too, and a task of size 8 starts with a commit of its own `plan.md` alone. A commit that breaks one is refused while it is not pushed, and leaves a draft once it is. While such a task's branch holds only its plan, `task stop` runs no check and prints `plan`, for a person to read the plan.
 
 One checkout holds one task at a time. To build tasks side by side, give each a session of its own in a worktree of its own, started with `claude --worktree <name>`, and run `asdlc task start` there.
+
+## The loop workflow
+
+This is not part of the plugin. `.claude/workflows/asdlc-loop.js`, a workflow script for this repository. Given `{root, repo}`, it takes every intent as far as it can go without a person: documents as pull requests, ready tasks built in clones of their own, three at a time, a review of each by another agent, and an intent for each defect found. It never merges, and returns what waits for the owner. `resume` lists started tasks to pick up. `asdlc-workflow-generator.js` rewrites it.
 
 ## Progress in the session
 
@@ -177,7 +204,7 @@ This stops accidents, and is no sandbox. It judges the command it is shown, so a
 /plugin install asdlc --marketplace bruk-io/asdlc
 ```
 
-When a session starts, the plugin installs the `asdlc` command with uv and puts it first on the session's `PATH`. uv fetches Python 3.15, click and the command itself from this repository the first time, and again when the plugin's version changes. More Claude Code hooks call that command: lint after Claude writes a document, the guard before Claude runs `git push`, and the ones under [Who may merge](#who-may-merge). If the install fails, the session says why, and so does each hook when it cannot run.
+When a session starts, the plugin installs the `asdlc` command with uv and puts it first on the session's `PATH`. uv fetches Python 3.15, click and the command itself from this repository's `main` the first time, and again when `main` or the plugin's version moves. More Claude Code hooks call that command: lint after Claude writes a document, the guard before Claude runs `git push`, and the ones under [Who may merge](#who-may-merge). If the install fails, the session says why, and so does each hook when it cannot run.
 
 The Claude Code hooks cover agents. To cover pushes you make by hand as well, install the command for your own terminal and add the git hook:
 
@@ -186,7 +213,7 @@ uv tool install git+https://github.com/bruk-io/asdlc
 asdlc hook new pre-push
 ```
 
-## Skills and their evals
+## Skills and evals
 
 A skill tells Claude how to run one stage. Each lands with eval cases that judge whether Claude does the job with it.
 
@@ -198,33 +225,44 @@ A skill tells Claude how to run one stage. Each lands with eval cases that judge
 | `generating-tasks` | Someone asks for the tasks of an intent, or to cut, split or size the work of an accepted plan | `task.md` files on `tasks/<slug>`, as a pull request: a task for each step, each with a size, what it depends on, and enough to build from alone. It cuts nothing until the plan is on `main`, nothing while a step has an open product question, and it never merges |
 | `building-a-task` | Someone asks for a task to be built, or for a task's pull request to be picked up | The task built on `task/<slug>/<task>` through `asdlc task start` and `asdlc task stop`, as a pull request with the output of its checks. A task of size 8 stops after its plan. It never merges |
 
-The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` reads. `just eval` runs them three times each, with the plugin and without it, and writes a report under `plugins/asdlc/evals/results/`. `just eval --tag <skill>` runs one skill's cases. It runs a model, so it is not part of `just check`. `just check` does read the cases: it fails when a skill lacks a case where it must act or one where it must stay out, or when a case has no pattern grader.
+The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` reads. `just eval` runs them three times each, with the plugin and without it, and writes a report under `plugins/asdlc/evals/results/`. `just eval --tag <skill>` runs one skill's cases. It spends money, so it is not part of `just check`. `just check` does read the cases: it fails when a skill lacks a case where it must act or one where it must stay out, or when a case has no pattern grader.
 
-## When each thing runs
+A second kind of eval replays a real task. A case is `.asdlc/evals/<name>.toml`: a starting commit, a prompt, the checks and the files it may change. `asdlc eval start` runs each in an isolated copy ([how](docs/eval-isolation.md)), with a $15 ceiling unless `--max-cost-usd` says otherwise, and records each run in `.asdlc/eval-results.jsonl`, which `asdlc eval show` and `asdlc measure` read. This repository has no case on `main` yet.
 
-| When | What runs | Why there |
-|---|---|---|
-| Starting a branch (`asdlc branch new`) | The prerequisite check | Stops work before it begins on a document that is not merged |
-| After Claude writes a document | Lint, as a Claude Code hook | The model fixes it in the same turn |
-| Ending work on a task (`asdlc task stop`) | The guard, then the checks in `.asdlc/checks` on `main` | A pull request is marked ready only when they passed and no commit breaks a rule. `plan` means only a task's plan is there, to be read |
-| Before Claude runs `git push` | The guard, as a Claude Code hook | Sees every committed change however it was written, and tells Claude which files and why |
-| Before Claude runs a command that merges or moves `main` | The merge gate, as a Claude Code hook | Only a person's typed command lets it through |
-| Before a push by hand | The guard, as a git `pre-push` hook, if you install it | Covers people |
-| On the pull request | Lint and the guard | The one that cannot be skipped. Not set up yet |
+## Measures and evals
+
+Both run on your machine and need no CI.
+
+**Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
+
+- They are few, so each is printed with the number of changes behind it.
+- The build measures count pull requests from `task/` and `change/` branches only.
+- "First pass" leaves merges of `main` into a branch out of the commits that follow ready.
+- The first review is the first by anyone but the author, which may be a bot.
+- `--since` dates rework of an intent or spec by when the first spec or plan appeared, and an unmerged pull request by its opening.
+- It asks GitHub for every closed pull request, so it takes a while.
+
+**Eval cases** are real tasks replayed, in `.asdlc/evals/<name>.toml`: `from` (a commit), `prompt`, `checks`, `may_change`, `grading` with `graded_at`, and `allow`, the commands a run may use besides the checks. `asdlc eval new` drafts one from a merged pull request; read it over before you rely on it. These are not the skill cases under `plugins/asdlc/evals/`, which `just eval` runs.
+
+`asdlc eval start` costs money. Its ceiling is $15 a time unless `--max-cost-usd` says otherwise: no run is given more than $4, and $1 is held back, because `claude` looks at its budget between turns only and a run can end a little over. A run passes when every check passes and nothing outside `may_change` changed. A case whose checks already pass untouched is refused. The command exits 1 when the share that passed is under `--threshold`, which is every run unless said otherwise. Each is recorded in `.asdlc/eval-results.jsonl`, which git should ignore. The record stays in the checkout it was made in.
+
+**It is not a sandbox.** A run loads only the project's settings, with no MCP servers. Of your environment it gets `HOME`, `USER`, `PATH`, `TMPDIR` and `LANG` and nothing else, and its copy has no remote. But the checks, and any command in `allow`, execute code the run wrote, as you: it can read your files and use your logins. `docs/eval-isolation.md` says what was tried.
+
+The first full run of this repository's five replayed tasks passed four (80%) on `claude-opus-5-6` and cost $4.23. It is one run of each, so it says little about how much the rate moves.
 
 ## Code
 
-The repository is a marketplace with two parts. `plugins/asdlc/` is the Claude Code plugin: its manifest, its hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the tests.
+The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the tests. CI runs those, the guard and the manifest checks on each pull request.
 
 ## What is built, and what is not
 
-Built: the document format and its lint, scaffold commands for each document, task and intent state read from git, requirements and lineage, the guard as one function behind `asdlc branch check` and the hook before a push, lint after each document edit, four templates, a worked example, `asdlc task start` and `asdlc task stop` with the checks in `.asdlc/checks`, and the merge gate. Five skills, `capturing-intent`, `generating-a-spec`, `generating-a-plan`, `generating-tasks` and `building-a-task`, each with its eval cases under `plugins/asdlc/evals/`, and `allow-merge`, which only a person can load.
+Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the loop workflow, four templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
 
 Not built yet:
 
-- **Building more than one task at once.** There is no worker agent that gives each task a worktree and a fresh context, and no command that starts several tasks.
-- **The measures.** Nothing reads merge commits or pull requests yet.
-- **Making CI required.** `.github/workflows/ci.yml` runs lint, the tests and the guard on every pull request, but branch protection and `CODEOWNERS` are not set up, so nothing stops a merge made outside Claude Code.
-- **Commit order.** The guard judges which files a branch changed, not that a plan was committed before the code.
-- **Evals in CI.** The cases run by hand, with `just eval`. Nothing runs them on a pull request or on a schedule yet, and no pass mark is set.
-- **Review and releases.** Version 1 had both, and an eval suite. They are on `main` and not carried over.
+- **Several tasks at once, in the plugin.** It has no worker agent and no command that starts several tasks. Only the loop workflow does that, and only here.
+- **Some measures.** `asdlc measure list` shows no value for one that needs what is not there, such as telemetry, an incident tracker, a deployment or policy skills, and says why.
+- **Requiring a pull request.** A ruleset on `main` requires the CI check to pass, but no pull request or `CODEOWNERS` review.
+- **Commit order, beyond two rules.** `asdlc task stop` holds a task to [two rules](#starting-a-task). The guard does not check that a plan was committed before the code.
+- **Evals in CI.** Both kinds run by hand. Nothing runs them on a pull request or a schedule.
+- **Review and releases.** Version 1 had both. They are in git history and not carried over.

@@ -17,7 +17,7 @@ _LATER = "not computed yet"
 _NO_ANSWER = "GitHub did not answer"
 _WEEK = 7 * 86400
 _BUILD = ("task", "change")
-_GATES = ("intent", "spec", "plan", "tasks", "build")
+_GATES = ("intent", "spec", "plan", "tasks", "build", "close")
 _PASSED = frozenset({"success", "neutral", "skipped"})
 
 
@@ -198,7 +198,7 @@ def since(measure: Measure, when: int) -> Measure:
 _TELEMETRY = "needs telemetry"
 _INCIDENTS = "needs an incident tracker"
 _DEPLOYMENT = "needs a deployment"
-_NO_POLICY = "no policy skills"
+_NO_POLICY = "policy skills are not measured yet"
 
 
 def _row(

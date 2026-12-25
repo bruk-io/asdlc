@@ -2,7 +2,8 @@
 
 Nothing here is stored. A task is claimed because its branch exists, in review
 because that branch has an open pull request that is not a draft, and done
-because it was merged.
+because it was merged. An intent is closed because it has a `closed.md`, and so
+is each of its tasks that was not merged.
 """
 
 import re
@@ -19,16 +20,18 @@ class State(StrEnum):
     CLAIMED = "claimed"
     IN_REVIEW = "in review"
     DONE = "done"
+    CLOSED = "closed"  # its intent was closed before it was done
 
 
 class Stage(StrEnum):
-    """How far an intent has got: the last document it has, then its tasks."""
+    """How far an intent has got: its last document, then its tasks, unless closed."""
 
     INTENT = "intent"
     SPEC = "spec"
     PLAN = "plan"
     TASKS = "tasks"
     BUILT = "built"
+    CLOSED = "closed"
 
 
 @dataclass(frozen=True)
@@ -90,12 +93,15 @@ def branch_of(task_id: str) -> str:
 def _state(
     branch: str,
     blocked: bool,
+    closed: bool,
     branches: frozenset[str],
     open_pulls: frozenset[str],
     merged: frozenset[str],
 ) -> State:
     if branch in merged:
         return State.DONE
+    if closed:
+        return State.CLOSED
     if branch in open_pulls:
         return State.IN_REVIEW
     if branch in branches:
@@ -120,6 +126,7 @@ def tasks(
     """
     links = links or {}
     own_plans = {(d.slug, d.task) for d in of_kind(documents, Kind.PLAN, own_plan=True)}
+    closed = {d.slug for d in of_kind(documents, Kind.CLOSED)}
     found = []
     for document in of_kind(documents, Kind.TASK):
         id = f"{document.slug}/{document.task}"
@@ -141,10 +148,33 @@ def tasks(
                 depends=depends,
                 branch=branch_of(id),
                 has_plan=(document.slug, document.task) in own_plans,
-                state=_state(branch_of(id), blocked, branches, open_pulls, merged),
+                state=_state(
+                    branch_of(id),
+                    blocked,
+                    document.slug in closed,
+                    branches,
+                    open_pulls,
+                    merged,
+                ),
                 pull_request=links.get(branch_of(id), ""),
             )
         )
+    return tuple(found)
+
+
+def of_intent(slug: str, pulls: Iterable[Pull]) -> tuple[Pull, ...]:
+    """Pick the pull requests on the branches that build the intent `slug`."""
+    found = []
+    for pull in pulls:
+        match pull.branch.split("/"):
+            case ["intent" | "spec" | "plan" | "tasks" | "change", named]:
+                pass
+            case ["task", named, _]:
+                pass
+            case _:
+                continue
+        if named == slug:
+            found.append(pull)
     return tuple(found)
 
 
@@ -179,6 +209,8 @@ def done(known: Iterable[Task]) -> frozenset[str]:
 
 
 def _stage(kinds: set[Kind], mine: Sequence[Task]) -> Stage:
+    if Kind.CLOSED in kinds:
+        return Stage.CLOSED
     if mine and all(task.state is State.DONE for task in mine):
         return Stage.BUILT
     if mine:

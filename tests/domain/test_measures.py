@@ -69,6 +69,13 @@ def test_every_indicator_has_one_measure_and_one_without_a_number_says_why():
     assert found()["dora"].note == "needs a deployment"
 
 
+@pytest.mark.parametrize("name", ["policy-to-skill", "policy-findings"])
+def test_a_policy_indicator_has_no_number_and_says_it_is_not_measured(name):
+    measure = found()[name]
+
+    assert (measure.value, measure.note) == (None, "policy skills are not measured yet")
+
+
 def test_indicator_names_are_distinct():
     assert len({i.name for i in INDICATORS}) == len(INDICATORS)
 
@@ -220,6 +227,13 @@ def test_gate_waiting_is_given_for_each_kind_of_branch():
 
     assert of["gate-waiting"].parts == (("spec", 100), ("build", 800))
     assert of["gate-waiting"].indicator.stand_in
+
+
+def test_gate_waiting_counts_the_time_a_closing_waited():
+    of = asked(pull(1, "close/a", merged=300))
+
+    assert of["gate-waiting"].parts == (("close", 200),)
+    assert [c.what for c in of["gate-waiting"].basis] == ["#1 close/a"]
 
 
 def test_merged_per_week_and_a_new_authors_first_merge():

@@ -22,6 +22,7 @@ class Kind(StrEnum):
     SPEC = "spec"
     PLAN = "plan"
     TASK = "task"
+    CLOSED = "closed"
 
 
 class Mark(StrEnum):
@@ -71,7 +72,12 @@ CONSTRAINTS = "Constraints"
 CONSTRAINTS_MET = "How each constraint in the intent is met"
 
 _FILES = frozendict(
-    {"intent.md": Kind.INTENT, "spec.md": Kind.SPEC, "plan.md": Kind.PLAN}
+    {
+        "intent.md": Kind.INTENT,
+        "spec.md": Kind.SPEC,
+        "plan.md": Kind.PLAN,
+        "closed.md": Kind.CLOSED,
+    }
 )
 _REQUIRED = frozendict(
     {
@@ -79,6 +85,7 @@ _REQUIRED = frozendict(
         Kind.SPEC: (),
         Kind.PLAN: (),
         Kind.TASK: ("step", "delivers"),
+        Kind.CLOSED: ("author",),
     }
 )
 _OPTIONAL = frozendict(
@@ -87,6 +94,7 @@ _OPTIONAL = frozendict(
         Kind.SPEC: ("policies", "retires"),
         Kind.PLAN: (),
         Kind.TASK: ("depends", "size"),
+        Kind.CLOSED: (),
     }
 )
 _LISTS = frozenset({"policies", "retires", "delivers", "depends"})
@@ -96,6 +104,7 @@ _MARKS = frozendict(
         Kind.SPEC: (Mark.REQUIREMENT, Mark.QUESTION, Mark.CONCERN),
         Kind.PLAN: (Mark.STEP,),
         Kind.TASK: (),
+        Kind.CLOSED: (),
     }
 )
 _PROPS = frozendict(
@@ -119,7 +128,7 @@ _KEY = re.compile(r"([a-z][a-z-]*): (\S.*)")
 _ITEM = re.compile(r"### (Step |[RQC])(\d+): (\S.*)")
 _NEARLY_ITEM = re.compile(r"### (Step |[RQC]) ?\d")
 _PROP = re.compile(r"- ([a-z][a-z-]*): (\S.*)")
-_TITLE = re.compile(r"# (?:(?:Intent|Spec|Plan|Task): )?(\S.*)")
+_TITLE = re.compile(r"# (?:(?:Intent|Spec|Plan|Task|Closed): )?(\S.*)")
 _SECTION = re.compile(r"## (\S.*)")
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r":?-+:?")
@@ -303,8 +312,8 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
     where = place(path)
     if where is None:
         message = (
-            "not a document: expected intent/<slug>/intent.md, spec.md or plan.md, "
-            "or tasks/<task>/task.md or plan.md under it"
+            "not a document: expected intent/<slug>/intent.md, spec.md, plan.md or "
+            "closed.md, or tasks/<task>/task.md or plan.md under it"
         )
         return None, (Finding(path, "place", message),)
     kind, slug, task = where

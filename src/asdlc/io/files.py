@@ -37,6 +37,16 @@ def read_text(path: Path) -> str | None:
     return path.read_text() if path.is_file() else None
 
 
+def read_exact(path: Path) -> str | None:
+    """Give a file's text with its line endings as they are; None with no file."""
+    return path.read_bytes().decode() if path.is_file() else None
+
+
+def write_exact(path: Path, text: str) -> None:
+    """Write over a file, changing no line ending."""
+    path.write_bytes(text.encode())
+
+
 def write_program(path: Path, text: str) -> None:
     """Write a file a person or git can run."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -55,3 +65,9 @@ def inside(path: Path, root: Path) -> str | None:
     if not resolved.is_relative_to(top):
         return None
     return resolved.relative_to(top).as_posix()
+
+
+def skill_names(root: Path) -> tuple[str, ...]:
+    """Name the folders under `root/.claude/skills` that hold a `SKILL.md`."""
+    found = (root / ".claude" / "skills").glob("*/SKILL.md")
+    return tuple(sorted(file.parent.name for file in found if file.is_file()))

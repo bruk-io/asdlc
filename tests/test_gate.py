@@ -1,6 +1,10 @@
-"""`run-gate`: what stands between Claude and main when asdlc cannot answer."""
+"""`run-gate`: what stands between Claude and main when asdlc cannot answer.
+
+And `command`, the script that chooses which asdlc it and the other hooks call.
+"""
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -9,7 +13,9 @@ import pytest
 
 from tests.conftest import ROOT
 
-GATE = ROOT / "plugins" / "asdlc" / "scripts" / "run-gate"
+PLUGIN = ROOT / "plugins" / "asdlc"
+GATE = PLUGIN / "scripts" / "run-gate"
+CHOOSE = PLUGIN / "scripts" / "command"
 
 
 def run_gate(
@@ -19,17 +25,51 @@ def run_gate(
     return subprocess.run(
         [str(GATE), hook],
         input=json.dumps(call),
-        env={"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_DATA": str(data)},
+        env=environment(data),
         capture_output=True,
         text=True,
     )
 
 
-def install(data: Path, script: str) -> None:
-    asdlc = data / "asdlc" / "venv" / "bin" / "asdlc"
+def environment(data: Path, plugin: Path = PLUGIN) -> dict[str, str]:
+    return {
+        "PATH": "/usr/bin:/bin",
+        "CLAUDE_PLUGIN_ROOT": str(plugin),
+        "CLAUDE_PLUGIN_DATA": str(data),
+    }
+
+
+def install(data: Path, script: str, folder: Path | None = None) -> Path:
+    """Put a command in `folder`, which is `asdlc/` under `data` by default."""
+    asdlc = (folder or data / "asdlc") / "venv" / "bin" / "asdlc"
     asdlc.parent.mkdir(parents=True)
     asdlc.write_text(f"#!/bin/sh\n{script}\n")
     asdlc.chmod(0o755)
+    return asdlc
+
+
+def install_marked(data: Path, name: str, when: int, script: str = "") -> Path:
+    """Put a command under `by/`, marked as installed at `when`."""
+    folder = data / "asdlc" / "by" / name
+    asdlc = install(data, script, folder)
+    (folder / "installed").touch()
+    os.utime(folder / "installed", (when, when))
+    return asdlc
+
+
+def choose(data: Path, *args: str, plugin: Path = PLUGIN) -> str:
+    done = subprocess.run(
+        [str(CHOOSE), *args],
+        env=environment(data, plugin),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.removesuffix("\n")
+
+
+def own_folder(data: Path) -> Path:
+    return Path(choose(data, "folder"))
 
 
 @pytest.mark.parametrize("installed", [None, "exit 1"], ids=["missing", "failing"])
@@ -101,3 +141,106 @@ def test_a_push_is_refused_when_the_guard_has_no_asdlc(repository, tmp_path_fact
     data = tmp_path_factory.mktemp("data")
 
     assert run_gate("git push", repository, data, "guard").returncode == 2
+
+
+def test_a_folders_place_is_named_for_the_folder_and_a_sum_of_its_path(tmp_path):
+    plugin = tmp_path / "one" / "0123456789ab"
+    namesake = tmp_path / "two" / "0123456789ab"
+    summed = subprocess.run(
+        ["cksum"], input=str(plugin), capture_output=True, text=True, check=True
+    )
+
+    folder = choose(tmp_path, "folder", plugin=plugin)
+
+    name = f"0123456789ab-{summed.stdout.split()[0]}"
+    assert folder == str(tmp_path / "asdlc" / "by" / name)
+    assert choose(tmp_path, "folder", plugin=namesake) != folder
+
+
+def test_the_folders_own_command_is_chosen_over_a_newer_other_one(tmp_path):
+    own = install(tmp_path, "", own_folder(tmp_path))
+    (own_folder(tmp_path) / "installed").touch()
+    os.utime(own_folder(tmp_path) / "installed", (1_000, 1_000))
+    install_marked(tmp_path, "other", 2_000)
+    install(tmp_path, "")
+
+    assert choose(tmp_path) == str(own)
+
+
+def test_without_one_of_its_own_the_newest_marked_command_is_chosen(tmp_path):
+    install_marked(tmp_path, "a", 1_000)
+    newest = install_marked(tmp_path, "b", 3_000)
+    install_marked(tmp_path, "c", 2_000)
+    install(tmp_path, "", tmp_path / "asdlc" / "by" / "unmarked")
+    install(tmp_path, "")
+
+    assert choose(tmp_path) == str(newest)
+
+
+def test_with_none_marked_the_command_in_asdlc_venv_is_chosen(tmp_path):
+    old = install(tmp_path, "")
+    install(tmp_path, "", tmp_path / "asdlc" / "by" / "unmarked")
+
+    assert choose(tmp_path) == str(old)
+
+
+def hooks_that_call_the_command() -> dict[str, str]:
+    """Return each hook in hooks.json that runs asdlc itself, by what it runs."""
+    registered = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())
+    return {
+        f"{event} {hook['command'].rsplit(' ', 1)[-1]}": hook["command"]
+        for event, entries in registered["hooks"].items()
+        for entry in entries
+        for hook in entry["hooks"]
+        if "hook run" in hook["command"]
+    }
+
+
+HOOKS = hooks_that_call_the_command()
+
+
+def run_hook(command: str, data: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["/bin/sh", "-c", command],
+        input="{}",
+        env=environment(data),
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_hooks_that_run_asdlc_themselves_are_lint_grant_and_both_revokes():
+    assert sorted(HOOKS) == [
+        "PostToolUse lint",
+        "SessionEnd revoke",
+        "SessionStart revoke",
+        "UserPromptExpansion grant",
+    ]
+
+
+@pytest.mark.parametrize("name", HOOKS)
+def test_a_hook_calls_the_command_that_is_chosen(tmp_path, name):
+    install_marked(tmp_path, "other", 1_000, 'echo "$@"')
+    install(tmp_path, "echo old")
+
+    done = run_hook(HOOKS[name], tmp_path)
+
+    assert (done.returncode, done.stdout) == (0, f"hook run {name.split()[1]}\n")
+
+
+@pytest.mark.parametrize("name", HOOKS)
+def test_with_no_command_a_hook_says_it_was_not_installed(tmp_path, name):
+    done = run_hook(HOOKS[name], tmp_path)
+
+    assert done.returncode == 1
+    assert "the command was not installed" in done.stderr
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_the_gate_calls_the_command_that_is_chosen(repository, tmp_path, hook):
+    install_marked(tmp_path, "other", 1_000, 'cat >/dev/null; echo "$@"')
+    install(tmp_path, "exit 1")
+
+    done = run_gate("git push", repository, tmp_path, hook)
+
+    assert (done.returncode, done.stdout) == (0, f"hook run {hook}\n")
