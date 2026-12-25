@@ -438,6 +438,23 @@ def suites(held: Sequence[Run]) -> tuple[Suite, ...]:
     )
 
 
+def counted(held: Sequence[Run]) -> tuple[Run, ...]:
+    """Give each run a suite was asked for, oldest suite first.
+
+    One asked for that has no line is given as not run, whatever the reason, so
+    that it counts as not passed. It is never written to the record.
+    """
+    grouped: dict[float, list[Run]] = {}
+    for run in held:
+        grouped.setdefault(run.suite, []).append(run)
+    every: list[Run] = []
+    for suite, found in sorted(grouped.items()):
+        asked, at = found[0].asked, found[-1].at
+        unrecorded = Run(suite, asked, at, "not recorded", "not run", 0, "", "", "")
+        every += [*found, *[unrecorded] * (asked - len(found))]
+    return tuple(every)
+
+
 def plugin_version(folder: str, commit: str) -> str:
     """Give what a run records of its plugin: the commit, else the folder's name."""
     return commit or folder
