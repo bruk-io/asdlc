@@ -323,8 +323,12 @@ def _changes_after(
 
 
 def _kind(branch: str) -> str:
+    """Give the group a branch belongs to; empty for one asdlc does not name."""
     first = branch.partition("/")[0]
-    return "build" if first in _BUILD else first
+    if first in _BUILD:
+        return "build"
+    # A branch merely called `build/...` is not a build of a task or a change.
+    return "" if first == "build" else first
 
 
 def _slug_of(branch: str) -> str:
