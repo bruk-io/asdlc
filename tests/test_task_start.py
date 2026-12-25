@@ -304,6 +304,30 @@ def test_when_the_push_fails_the_checkout_is_put_back_on_the_commit_it_was_on(
     assert opened(gh) == []
 
 
+def test_a_start_the_remote_refuses_for_its_own_rules_says_so_and_leaves_nothing(
+    remote, gh
+):
+    hook = origin(remote) / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\necho "this remote takes no pushes" >&2\nexit 1\n')
+    hook.chmod(0o755)
+    before = everything(remote, gh)
+
+    done = start(remote)
+
+    failed(
+        done,
+        "this remote takes no pushes",
+        f"the remote refused the push of '{BRANCH}', so {ENDPOINT} is not started",
+    )
+    assert "another start claimed" not in done.stderr
+    assert everything(remote, gh) == before
+    assert on(remote) == "main"
+    assert BRANCH not in branches(remote)
+    assert BRANCH not in branches(origin(remote))
+    assert opened(gh) == []
+
+
 def test_when_the_draft_cannot_be_opened_the_start_is_undone_here_and_on_the_remote(
     remote, gh
 ):
