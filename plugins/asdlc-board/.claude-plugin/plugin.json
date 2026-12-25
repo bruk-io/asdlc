@@ -1,0 +1,14 @@
+{
+  "name": "asdlc-board",
+  "version": "0.1.0",
+  "description": "A read-only progress board for asdlc intents and tasks, opened with /board",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "command": {
+      "type": "string",
+      "title": "asdlc command",
+      "description": "Path to the asdlc command. Leave empty to use the session's copy, then asdlc on PATH."
+    }
+  }
+}
