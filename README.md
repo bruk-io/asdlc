@@ -92,6 +92,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc intent close` | An intent's slug | Starts its closing on `close/<slug>`, once the intent is on `main`. `--author` |
 | `asdlc intent list`, `intent show` | none; an intent's slug | The intents and how far each has got: intent, spec, plan, tasks, built, closed |
 | `asdlc spec new` | An intent's slug | Starts its spec on its branch, once the intent is on `main` |
+| `asdlc spec set` | An intent's slug | Writes the policies the spec applied into its `policies`, and prints the file's path. `--policy` repeats, and with none given the list is `[]`. Refuses a name that is not a policy in use, and a spec already on `main` |
 | `asdlc plan new` | An intent's slug, or `<slug>/<task>` | Starts the intent's plan, or a task's own plan |
 | `asdlc task new` | `<slug>/<task>` | Cuts a task from a plan step. `--step`, `--size`, `--depends`; what it delivers is copied from the step |
 | `asdlc task list`, `task show` | An intent's slug, or none; `<slug>/<task>` | The tasks and their state: waiting, ready, claimed, in review, done, closed |

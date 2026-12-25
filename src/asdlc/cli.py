@@ -1182,6 +1182,39 @@ def spec_new(options: Options, slug: str, title: str) -> None:
     _start(options, Kind.SPEC, slug, None, f"spec/{slug}", {}, title)
 
 
+@spec.command("set", context_settings=_SETTINGS)
+@click.argument("slug")
+@click.option(
+    "--policy",
+    "names",
+    multiple=True,
+    help="A policy the spec applied. Repeats. With none, the list is empty.",
+)
+@universal
+def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
+    """Write the policies a spec applied into it. Prints the file's path.
+
+    The target is the intent's slug. Its spec must not be on main yet.
+    """
+    slug, task = _split(slug)
+    if task is not None:
+        raise click.UsageError("a spec belongs to an intent: give its slug alone")
+    root, ref = _repository(options)
+    relative = scaffold.path(Kind.SPEC, slug)
+    decided = policies.spec_set(
+        slug,
+        files.read_exact(root / relative),
+        relative in git.documents_on(root, ref),
+        files.read_text(root / policies.PATH),
+        names,
+    )
+    if isinstance(decided, policies.Refusal):
+        raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
+    files.write_exact(root / relative, decided)
+    _note(options, f"wrote {relative}")
+    click.echo(json.dumps(relative) if options.json else relative)
+
+
 @cli.group(context_settings=_SETTINGS)
 def plan() -> None:
     """How an intent, or one of its tasks, gets built."""
