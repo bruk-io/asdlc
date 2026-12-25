@@ -56,6 +56,7 @@ class Found:
     left: tuple[Commit, ...] | None
     # What a resume decides from, and a start does not.
     behind: bool  # the remote's branch for the task has a commit the local one lacks
+    left_merge: bool  # the local branch holds a merge commit the remote's main lacks
     merging: bool  # a merge is in progress in the checkout
     conflicts: tuple[str, ...]  # the files that merge has left in conflict
 
@@ -401,8 +402,10 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
     has left in conflict.
 
     A local branch with work on it is switched to, and the remote's branch is
-    merged into it when that has anything new. No local branch, or one that a
-    start left with at most its start commit, is put at the remote's commit.
+    merged into it when that has anything new. A branch with a merge commit the
+    remote's main lacks is kept in the same way, as that commit can hold work.
+    No local branch, or one that a start left with at most its start commit and
+    no merge commit, is put at the remote's commit.
     """
     branch = branch_of(id)
     stopped = _cannot_finish(found)
@@ -424,7 +427,7 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
         reason = _not_started(id)
     if reason is not None or task is None:
         return Refused(f"cannot resume {id}: {reason}")
-    replace = found.left is None or leftover(found.left, id)
+    replace = found.left is None or (leftover(found.left, id) and not found.left_merge)
     return Resume(
         task,
         reuse=found.left is not None,

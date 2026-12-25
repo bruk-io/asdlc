@@ -409,6 +409,7 @@ def read_start(root: Path, id: str) -> build.Found:
         held=git.held_elsewhere(root),
         left=None if left is None else tuple(build.Commit(*row) for row in left),
         behind=left is not None and git.lacks(root, branch, theirs),
+        left_merge=left is not None and git.holds_merge(root, f"{main}..{branch}"),
         merging=merging,
         conflicts=git.conflicts(root) if merging else (),
     )

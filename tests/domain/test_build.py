@@ -309,6 +309,7 @@ CLEAR = Found(
     held={},
     left=None,
     behind=False,
+    left_merge=False,
     merging=False,
     conflicts=(),
 )
@@ -507,6 +508,14 @@ def test_a_branch_a_start_left_is_replaced_by_the_remotes_and_nothing_is_merged(
     decided = pick_up(left=left, behind=True)
     assert isinstance(decided, Resume)
     assert (decided.reuse, decided.replace, decided.merge) == (True, True, False)
+
+
+@pytest.mark.parametrize("behind", [True, False])
+@pytest.mark.parametrize("left", [(), (START,)])
+def test_a_local_branch_with_a_merge_commit_is_kept(left, behind):
+    decided = pick_up(left=left, left_merge=True, behind=behind)
+    assert isinstance(decided, Resume)
+    assert (decided.reuse, decided.replace, decided.merge) == (True, False, behind)
 
 
 @pytest.mark.parametrize("behind", [True, False])

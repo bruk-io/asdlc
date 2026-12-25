@@ -492,6 +492,15 @@ def delete_remote(root: Path, branch: str, commit: str) -> bool:
     return done.returncode == 0
 
 
+def holds_merge(root: Path, span: str) -> bool:
+    """Say whether a range has a merge commit.
+
+    False when git gives no answer.
+    """
+    counted = _git(root, "rev-list", "--count", "--merges", span)
+    return bool(counted) and int(counted) > 0
+
+
 def commits(root: Path, span: str) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     """Give the commits of a range, oldest first, without merge commits.
 

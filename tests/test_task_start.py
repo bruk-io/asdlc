@@ -177,6 +177,7 @@ def test_with_no_remote_a_start_reads_that_there_is_nothing_there(repository):
         held={},
         left=None,
         behind=False,
+        left_merge=False,
         merging=False,
         conflicts=(),
     )
@@ -566,6 +567,57 @@ def test_a_branch_left_by_a_start_that_was_cut_short_is_replaced_by_the_remotes(
     assert done.exit_code == 0, done.output
     assert (on(remote), commit(remote)) == (BRANCH, commit(other))
     assert subjects(remote) == [SUBJECT, "the endpoint"]
+    assert left not in git(remote, "rev-list", "HEAD").split()
+
+
+def test_work_in_an_unpushed_merge_commit_is_kept_by_a_resume(remote, gh):
+    other = started(remote, gh)
+    git(remote, "fetch", "-q", "origin")
+    git(remote, "switch", "-q", "-c", BRANCH, f"origin/{BRANCH}")
+    git(other, "switch", "-q", "main")
+    commit_files(other, {"api/status.py": "status = 'ok'\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    git(remote, "fetch", "-q", "origin")
+    git(remote, "merge", "-q", "--no-ff", "--no-commit", "origin/main")
+    (remote / "work.py").write_text("x = 1\n")
+    git(remote, "add", "work.py")
+    git(remote, "commit", "-q", "-m", "merge main, with work")
+    merged = commit(remote)
+    git(remote, "switch", "-q", "main")
+
+    done = resume(remote)
+
+    assert done.exit_code == 0, done.output
+    assert on(remote) == BRANCH
+    assert (remote / "work.py").read_text() == "x = 1\n"
+    assert merged in git(remote, "rev-list", "HEAD").split()
+
+
+def test_a_cut_short_start_is_replaced_when_the_remotes_main_holds_a_merge(remote, gh):
+    git(remote, "switch", "-q", "-c", "side")
+    commit_files(remote, {"side.py": "x = 1\n"}, "the side")
+    git(remote, "switch", "-q", "main")
+    git(remote, "merge", "-q", "--no-ff", "-m", "merge the side", "side")
+    git(remote, "push", "-q", "origin", "main")
+    git(remote, "switch", "-q", "--no-track", "-c", BRANCH, "origin/main")
+    git(
+        remote,
+        "-c",
+        "user.name=cut short",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        SUBJECT,
+    )
+    left = commit(remote)
+    git(remote, "switch", "-q", "main")
+    other = started(remote, gh, WORK)
+
+    done = resume(remote)
+
+    assert done.exit_code == 0, done.output
+    assert (on(remote), commit(remote)) == (BRANCH, commit(other))
     assert left not in git(remote, "rev-list", "HEAD").split()
 
 
