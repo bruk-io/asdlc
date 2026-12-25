@@ -21,7 +21,6 @@ As read on one machine on 2026-12-24:
 ## Proposed outcome
 
 - A change meant for installed copies reaches an installed copy.
-- No such change is held back only because a version string was not edited.
 - The skills, the hooks and the command of an installed copy come from one commit.
 - A person can tell which commit an installed copy came from.
 - A person with an installed copy can find out what they have to do to get changes.
@@ -34,8 +33,8 @@ As read on one machine on 2026-12-24:
 
 ## Constraints
 
-- The `asdlc` a session runs is the one its plugin shipped.
-- When the install failed, a push in a repository that uses asdlc is refused.
+- An older `asdlc` elsewhere on `PATH` does not win over the plugin's (`capture-intent.R12`). That holds today. R12's title, that a session runs the one its plugin shipped, did not hold on the machine read: the command came from another commit.
+- When `asdlc` is missing or fails, a push in a repository that uses asdlc is refused (`unaccepted-work-on-main.R11`).
 - A session that cannot reach the repository keeps an `asdlc` that is already installed.
 - Each eval run is recorded with the plugin version it ran.
 
