@@ -13,9 +13,9 @@ This holds for every test in `tests/test_eval_start.py` that fails after running
 
 The 1-minute load average is read just before each run starts and kept with that run's result. What the load does during the run is not judged. 90 is the figure the intent reports. The intent does not say which of the three averages it was or when it was read, so both are this spec's choice. C2 is about the count of 20.
 
-### R3: Every assertion in `tests/test_eval_start.py` today is still made, on every run of the suite
+### R3: No check or test is weakened to meet R2
 
-No test is skipped, marked as expected to fail or run again after a failure, and no assertion accepts a result it rejects today.
+No assertion in `tests/test_eval_start.py` is removed, and none accepts a result it rejected before, to meet R1 or R2. No test in any file is skipped, marked as expected to fail or run again after a failure to meet them. An assertion still changes when a later requirement changes the behaviour it checks.
 
 ## Design
 
@@ -23,7 +23,7 @@ No test is skipped, marked as expected to fail or run again after a failure, and
 
 A crash shows less. `CliRunner().invoke` catches an unhandled exception and keeps it in `result.exception`, where a shell would have printed its traceback. For a command that raised before printing anything, stdout and stderr are both empty, and `verdict(done)[1]` then fails with an `IndexError` that does not name the exception.
 
-**Showing it (R1, R3).** `start_eval`, in the `replay` fixture of the same file, prints the result's stdout and stderr before it returns it. When `result.exception` is set, it also prints the exception and its traceback, from `result.exc_info`. pytest shows what a test printed only when the test fails, so this covers each test that runs the command through `start_eval` and changes no assertion.
+**Showing it (R1, R3).** `start_eval`, in the `replay` fixture of the same file, prints the result's stdout and stderr before it returns it. When `result.exception` is set and is not a `SystemExit`, it also prints the exception and its traceback, from `result.exc_info`. `CliRunner` sets it to a `SystemExit` for every exit status but 0, which is no crash, and a traceback there would read as one. pytest shows what a test printed only when the test fails, so this covers each test that runs the command through `start_eval` and changes no assertion.
 
 The plan of `interrupted-eval-run-recorded`, in its tasks 03 and 04, adds tests to this file that run the command as a process of its own. Those do not go through `start_eval`, and R1 does not cover them: a failure in one shows what that test's own assertions show.
 
@@ -54,7 +54,11 @@ Neither the intent nor the code says. The intent has two failures at a load aver
 
 The failures were seen once, and the reason each run gave was not kept. A change built on the guess that load is the cause could leave the real fault in place. The proposal is to build R1 first and to decide the fix from a failure that shows its reason.
 
+**Decided 2026-12-25 by an agent in the owner's place:** build R1 first and design no fix until a failure shows its reason. Option not taken: fix for load now, by guess, such as by running this file's tests one at a time.
+
 ### C2: R2 can be met without the fault being found
 - owner: Bruk Habtu
 
 If the failure does not come back, 20 clean runs satisfy R2 with nothing fixed, and they do not prove the suite is steady. 20 is a figure this spec proposes, and neither the intent nor the code gives it. Each run is also made on a machine that has to be loaded on purpose or caught while busy, and is slow there: the one file took 152 seconds in the run under Q1. The proposal is to accept R1 and a record of the runs as the result if nothing fails, and to reopen on the next failure, which will then show its reason.
+
+**Decided 2026-12-25 by an agent in the owner's place:** keep R2 at 20 runs, and if none fails, accept R1 and the record of the runs as the result, knowing they do not prove the suite is steady. Option not taken: hold the intent open until a failure is reproduced and its fault fixed, which may never happen.
