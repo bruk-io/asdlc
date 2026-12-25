@@ -5,7 +5,9 @@ Task state and requirement progress are then read back from git alone.
 """
 
 import json
+from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
@@ -14,7 +16,9 @@ from tests.conftest import git
 
 
 def run(repository, *args: str):
-    done = CliRunner().invoke(cli, [*args, "--root", str(repository)])
+    """Name the repository with `--root`, unless the command is run from it."""
+    named = [] if Path.cwd() == repository else ["--root", str(repository)]
+    done = CliRunner().invoke(cli, [*args, *named])
     assert done.exit_code == 0, done.output
     return done.stdout.strip()
 
@@ -46,7 +50,12 @@ def progress(repository) -> dict[str, str]:
     return {row["id"]: row["state"] for row in rows}
 
 
-def test_an_intent_goes_from_a_spec_to_built(repository, tmp_path_factory, monkeypatch):
+@pytest.mark.parametrize("named", [True, False], ids=["named", "bare"])
+def test_an_intent_goes_from_a_spec_to_built(
+    repository, tmp_path_factory, monkeypatch, named
+):
+    if not named:
+        monkeypatch.chdir(repository)
     assert run(repository, "spec", "new", "claims") == "intent/claims/spec.md"
     assert git(repository, "branch", "--show-current").strip() == "spec/claims"
     fill(

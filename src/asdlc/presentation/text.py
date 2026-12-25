@@ -120,6 +120,14 @@ def below_top(top: Path) -> str:
     )
 
 
+def root_below_top(top: Path) -> str:
+    """Say that a new command was given a `--root` below the repository's top."""
+    return (
+        f"--root is below the repository's top, {top}: "
+        "the new commands write only there"
+    )
+
+
 def in_git_folder() -> str:
     """Say that a command with no `--root` was run inside git's own folder."""
     return (
