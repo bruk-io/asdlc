@@ -17,9 +17,9 @@ The brief holds the id, and `--resume` when the person asked for a started task 
 
 ### R3: A worker has the `building-a-task` skill loaded from its start
 
-### R4: Asked for two or more tasks by id, up to a stated limit, the session starts one worker for each, all at once, and builds none itself
+### R4: Asked for two or three tasks by id, the session starts one worker for each, all at once, and builds none itself
 
-Asked for more than the limit, it starts none and says the limit. The number is open (C5).
+Asked for more than three, it starts none and says that three is the limit. Written to what C5 proposes for Q2: merging this spec accepts the number.
 
 ### R5: When one task is refused or ends as a draft, each of the other tasks asked for is still started and reaches its own result
 
@@ -27,9 +27,9 @@ Asked for more than the limit, it starts none and says the limit. The number is 
 
 Each line gives the pull request's link and `ready`, `draft` or `plan`, or why nothing was built, including a worker that ended without a result. When a task's branch is left checked out in a worktree, the line gives the folder if the worker or `asdlc` reported it. The answer says that worktrees stay under `.claude/worktrees/` and how to remove one.
 
-### R7: A worker stops after a stated bound and leaves its pull request a draft
+### R7: A worker runs `asdlc task stop` for failing checks at most three times, has at most 80 turns, and leaves its pull request a draft
 
-It runs `asdlc task stop` for checks that fail no more than a stated number of times, the last with `--message`, and it has a limit on its turns. A check that fails for something outside its change, such as a port or a database another run holds, is reported with `--message` and no code is changed for it.
+The third run is with `--message`. Both numbers are what C7 proposes, and merging this spec accepts them. A check that fails for something outside its change, such as a port or a database another run holds, is reported with `--message` and no code is changed for it.
 
 ### R8: A builder works in the checkout it was started in, changes files only there, and gives `asdlc` no `--root`
 
@@ -47,15 +47,20 @@ When nothing is uncommitted, the worker's last act is `git switch --detach` in i
 
 ### R11: One eval case asks for two ready tasks and requires a worker and a pull request for each, and one where no worker may be started requires that none is
 
+### R12: `asdlc task start` and `task stop` do not fail because another worktree of the clone is fetching
+
+When `main` has moved, fetches run at once in one clone can each try to update `origin/main`, and one that loses exits with `cannot lock ref`. A fetch that still fails when tried again is a failed fetch, and `building-a-task.R10` holds for it, its 20 seconds included.
+
 ## Design
 
-This rests on two things the intent states as decided: a skill now and a thin worker agent with this work, and no worktree made by asdlc. Everything said here about how Claude Code treats subagents and worktrees comes from its documentation, read on 2026-12-24, and none of it has been tried. Numbers and choices marked "proposed" are open, and each is named under Areas of concern.
+This rests on two things the intent states as decided: a skill now and a thin worker agent with this work, and no worktree made by asdlc. Everything said here about how Claude Code treats subagents and worktrees comes from its documentation, read on 2026-12-24, and none of it has been tried. Choices marked "proposed" are open, and each is named under Areas of concern. The fetch failure behind R12 was reproduced with `io.git.fetch`: three worktrees of one clone, `main` moved before each of 20 rounds, and 40 of 60 fetches failed.
 
-- **The agent**, `plugins/asdlc/agents/task-builder.md` (new): `name`, `description` (for one of several tasks, so a single task is not handed to it), `skills` naming `building-a-task`, `isolation: worktree`, `disallowedTools: Agent`, and `maxTurns` (proposed: 80, twice the `max_turns` of the one-task case). Claude Code ignores `hooks`, `mcpServers` and `permissionMode` on a plugin's agent.
-- **The agent's body** holds what only a worker does: build the one task in the brief; the worktree is a fresh checkout, so set it up as the repository's instructions say; give `asdlc task stop` the longest timeout the Bash tool allows; R7's bounds (proposed: three runs of `task stop`); R9's detach; end the answer with the folder when the branch is still held.
-- **The skill**, `plugins/asdlc/skills/building-a-task/SKILL.md`, gains a short part before step 1 for two or more tasks (R2, R4, R6). "Work in the checkout the session is in" becomes the checkout the builder was started in, and the `description` covers several tasks. It keeps "Run no `git worktree` command". The worker preloads the same file, so the new part has to read correctly to a builder given one id. `building-a-task.R21` stays true: the skill still loads inline in the session asked. `building-a-task.R22` holds as titled; its detail says a worktree is Claude Code's to make "when the person asks for one", and this design takes asking for several tasks as enough (C5).
-- **One task** is built in the person's session, as today (proposed). **The person names the tasks** (proposed): with none named, `building-a-task.R23` holds and none is started. **The limit** is proposed as three.
-- **The claim and the code.** Nothing new. `task start` pushes the branch, so one task cannot be claimed twice. `src/asdlc` does not change.
+- **The agent**, `plugins/asdlc/agents/task-builder.md` (new): `name`, `description` (for one of several tasks, so a single task is not handed to it), `skills` naming `building-a-task`, `isolation: worktree`, `disallowedTools: Agent`, and `maxTurns: 80` (R7), twice the `max_turns` of the one-task case. Claude Code ignores `hooks`, `mcpServers` and `permissionMode` on a plugin's agent.
+- **The agent's body** holds what only a worker does: build the one task in the brief; the worktree is a fresh checkout, so set it up as the repository's instructions say; give `asdlc task stop` the longest timeout the Bash tool allows; R7's three runs of `task stop`; R9's detach; end the answer with the folder when the branch is still held.
+- **The skill**, `plugins/asdlc/skills/building-a-task/SKILL.md`, gains a short part before step 1 for two or more tasks (R2, R4, R6). It has each worker's Agent call pass `isolation: "worktree"` and give no `name`. By Claude Code's documentation, in an interactive session with agent teams enabled, a subagent spawned with a `name`, and no `isolation` on the call, launches as a teammate: the `isolation` in the agent's frontmatter does not prevent it, so the worker would run in the person's checkout, and a teammate does not get the definition's `skills` (R3). "Work in the checkout the session is in" becomes the checkout the builder was started in, and the `description` covers several tasks. It keeps "Run no `git worktree` command". The worker preloads the same file, so the new part has to read correctly to a builder given one id. `building-a-task.R21` stays true: the skill still loads inline in the session asked. `building-a-task.R22` holds as titled; its detail says a worktree is Claude Code's to make "when the person asks for one", and this design takes asking for several tasks as enough (C5).
+- **One task** is built in the person's session, as today (proposed). **The person names the tasks** (proposed): with none named, `building-a-task.R23` holds and none is started. **The limit** is three (R4).
+- **The claim.** Nothing new: `task start` pushes the branch, so one task cannot be claimed twice.
+- **The code** (R12). `fetch` in `src/asdlc/io/git.py` tries again when git exits non-zero, three tries in all, which share the one time limit; a fetch that reaches the limit is not tried again. With three tries the reproduction above had no failure in 60. `tests/io/test_git.py` gains two tests on a real clone whose `main` has moved, with a `reference-transaction` hook that refuses the update: refusing once, `fetch` returns true; refusing every time, it returns false. Nothing else in `src/asdlc` changes.
 - **A branch the session holds.** A task built singly leaves the person's checkout on its branch. A worker asked to resume it is refused, and the reason names that folder. The line repeats it; the session does not move the person's checkout. The person switches away, or asks for that task alone.
 - **Merging.** A grant covers no subagent (`unaccepted-work-on-main.R6`).
 - **Eval.** `plugins/asdlc/evals/build-two-ready-tasks/case.yaml` (new), with its `scaffold.sh` (new) and `Agent` in its `allowed_tools`, so `just eval` does not change. The case where no worker may be started is `plugins/asdlc/evals/build-a-ready-task/case.yaml`, which gains a grader (proposed, as it rests on one task staying in the session).
@@ -68,7 +73,7 @@ This rests on two things the intent states as decided: a skill now and a thin wo
 | asdlc makes no worktree (decided by the requester on 2026-11-19). | R2 |
 | "A skill now and an agent later" (chosen by the requester, building-a-task spec Q4): "A thin worker agent that preloads the skill, and gives each task a fresh context, comes with the later work on starting several tasks at once." | R1, R3 |
 | Building one task, as it works today, does not break. | R8, R9, and the other `building-a-task` requirements stay in force |
-| `asdlc task start`, with and without `--resume`, `asdlc task stop` and the task states do not break. | No change in `src/asdlc`; R9 keeps `--resume` usable |
+| `asdlc task start`, with and without `--resume`, `asdlc task stop` and the task states do not break. | R12, the one change in `src/asdlc`: `fetch` tries again. R9 keeps `--resume` usable |
 | Nothing that builds a task merges a pull request. | R3 (`building-a-task.R31`) and `unaccepted-work-on-main.R6`. `gh pr ready` is held only by wording (C8) |
 | Two tasks may change the same file, and a conflict is resolved on the branch that merges second (decided in the generate-tasks spec). | Workers are not held back for sharing files; `building-a-task.R29` and R9. See C1 |
 | Anything Claude loads lands with an eval case where it acts and one where it stays out. | R11, subject to C4 |
@@ -152,22 +157,22 @@ A worker cut off by its turn limit, a crash or a closed session does not detach.
 ### C4: A trial may show the design cannot be built or cannot be judged
 - owner: Bruk Habtu
 
-Not known: whether a worker's worktree can be made inside an eval run, whether a subagent there can run `task start` and `task stop`, whether the skill preloads, and whether graders see a worker's calls. `git worktree add` is refused inside an eval run (building-a-task spec C8). Proposed: try these before building, and bring a failure back to the owner. R11 is not met by a case that starts no worker.
+Not known: whether a worker's worktree can be made inside an eval run, whether a subagent there can run `task start` and `task stop`, whether the skill preloads, and whether graders see a worker's calls. An eval run is not interactive, so no case can show that a worker is kept from launching as a teammate. `git worktree add` is refused inside an eval run (building-a-task spec C8). Proposed: try these before building, and bring a failure back to the owner. R11 is not met by a case that starts no worker.
 
 ### C5: Who chooses, how many, one task, and worktrees
 - owner: Bruk Habtu
 
-Four decisions of the owner's, with what is proposed for each. Q1: the person names the tasks, which keeps `building-a-task.R23`. Q2: at most three, a number nobody has measured. Q3: one task is built in the session, so it gets a fresh context only when the person opens a session for it. Q10: each worker has a worktree of its own, as R2 says, which follows the course's line and the building-a-task intent. Merging this spec with R2 unchanged accepts that last one.
+Four decisions of the owner's, with what is proposed for each. Q1: the person names the tasks, which keeps `building-a-task.R23`. Q2: at most three, as R4 says, a number nobody has measured. Q3: one task is built in the session, so it gets a fresh context only when the person opens a session for it. Q10: each worker has a worktree of its own, as R2 says, which follows the course's line and the building-a-task intent. Merging this spec with R2 and R4 unchanged accepts Q10 and Q2.
 
 ### C6: Builders share a clone, a machine and whatever the checks use
 - owner: Bruk Habtu
 
-Workers fetch and push in one clone at once, and every worker runs the checks at once. What happens to a check's processes when the Bash call that runs `task stop` times out, or the worker is stopped, is not known. A repository whose checks share a port or a database can fail for no fault of the change (R7). A worktree lacks untracked and ignored files, so a repository that needs an ignored file has to list it in `.worktreeinclude`. What else must not break is the owner's to say.
+Workers fetch and push in one clone at once, and every worker runs the checks at once. R12 covers the fetches. What happens to a check's processes when the Bash call that runs `task stop` times out, or the worker is stopped, is not known. A repository whose checks share a port or a database can fail for no fault of the change (R7). A worktree lacks untracked and ignored files, so a repository that needs an ignored file has to list it in `.worktreeinclude`. What else must not break is the owner's to say.
 
 ### C7: What one request spends is bounded only roughly
 - owner: Bruk Habtu
 
-Each worker has a limit on its turns and on its tries, and there is no limit in money or tokens. Proposed: three workers, 80 turns and three tries, none of them measured.
+Each worker has a limit on its turns and on its tries, and there is no limit in money or tokens. Three workers (R4), 80 turns and three tries (R7) are written as requirements, none of them measured, and merging accepts them.
 
 ### C8: Workers publish with less of the person's attention
 - owner: Bruk Habtu
