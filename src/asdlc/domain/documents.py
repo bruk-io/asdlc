@@ -132,6 +132,11 @@ _TITLE = re.compile(r"# (?:(?:Intent|Spec|Plan|Task|Closed): )?(\S.*)")
 _SECTION = re.compile(r"## (\S.*)")
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r":?-+:?")
+# A list item that names a requirement to replace, however it is spelt.
+_REPLACES = re.compile(
+    r"\s*[-*+]\s+replaces\s*:\s*`?(?:[\w-]+\.)?r\d+\b", re.IGNORECASE
+)
+_FENCE = re.compile(r"\s*(```|~~~)")
 
 
 def label(item: Item) -> str:
@@ -195,11 +200,15 @@ def frontmatter(
     return meta, "\n".join(lines[end + 1 :]), tuple(problems)
 
 
-def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...]]:
-    """Find the cited headings in a body, and the headings that nearly were one."""
+def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...], frozenset[int]]:
+    """Find the cited headings in a body, and the headings that nearly were one.
+
+    Give too the indices, in `body.split("\\n")`, of the lines read as properties.
+    """
     lines = body.split("\n")
     found = []
     problems = []
+    read = set()
     fenced = False
     for index, line in enumerate(lines):
         if line.startswith("```"):
@@ -223,6 +232,7 @@ def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...]]:
             if prop[1] in props and prop[1] not in repeated:
                 repeated.append(prop[1])
             props[prop[1]] = prop[2].strip()
+            read.add(at)
             at += 1
         mark = Mark(heading[1].strip())
         found.append(
@@ -234,7 +244,26 @@ def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...]]:
                 tuple(repeated),
             )
         )
-    return tuple(found), tuple(problems)
+    return tuple(found), tuple(problems), frozenset(read)
+
+
+def unread_replaces(body: str, read: frozenset[int]) -> tuple[str, ...]:
+    """Give the `replaces` lines that were not read as a property.
+
+    `read` holds the indices of the lines that were. A line inside a code fence is
+    an example: a fence is closed only by the marker that opened it.
+    """
+    found = []
+    fence: str | None = None
+    for index, line in enumerate(body.split("\n")):
+        if marker := _FENCE.match(line):
+            if fence is None:
+                fence = marker[1]
+            elif fence == marker[1]:
+                fence = None
+        elif fence is None and index not in read and _REPLACES.match(line):
+            found.append(line)
+    return tuple(found)
 
 
 def sections(body: str) -> frozendict[str, tuple[str, ...]]:
@@ -337,7 +366,7 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
             meta[key] = (value,)
         elif key not in _LISTS and not isinstance(value, str):
             wrong("frontmatter", f"'{key}' takes one value, not a list")
-    found, problems = items(body)
+    found, problems, read = items(body)
     findings += [Finding(path, "heading", problem) for problem in problems]
     for mark in Mark:
         numbers = [item.number for item in found if item.mark is mark]
@@ -369,6 +398,13 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
                 "property",
                 f"{label(item)} has '- {key}:' more than once, and only the last "
                 f"would count. A heading takes a property once{_ONCE.get(key, '')}",
+            )
+    if kind is Kind.SPEC:
+        for line in unread_replaces(body, read):
+            wrong(
+                "property",
+                f"'{line}' was not read, so it replaces nothing: write "
+                "'- replaces: <intent>.R<n>' directly under the requirement's heading",
             )
     parts = sections(body)
     if kind is Kind.PLAN and not filled(bullets(parts.get(FILES, ()))):
