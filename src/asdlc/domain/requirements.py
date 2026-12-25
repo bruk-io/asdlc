@@ -52,7 +52,11 @@ def _standing(
     return Standing.IN_FORCE
 
 
-def _progress(tasks: Sequence[str], planned: bool, done: frozenset[str]) -> Progress:
+def _progress(
+    tasks: Sequence[str], planned: bool, done: frozenset[str], merged_small: bool
+) -> Progress:
+    if merged_small:
+        return Progress.BUILT
     if tasks and all(task in done for task in tasks):
         return Progress.BUILT
     if tasks:
@@ -61,12 +65,16 @@ def _progress(tasks: Sequence[str], planned: bool, done: frozenset[str]) -> Prog
 
 
 def requirements(
-    documents: Sequence[Document], done: frozenset[str] = frozenset()
+    documents: Sequence[Document],
+    done: frozenset[str] = frozenset(),
+    changed: frozenset[str] = frozenset(),
 ) -> tuple[Requirement, ...]:
     """List every requirement in every spec, with what replaced it and how far it got.
 
     `done` is the tasks already merged, as `<slug>/<task>`. Git knows that, so the
-    caller supplies it.
+    caller supplies it. `changed` is the slugs of the intents whose change is
+    merged, supplied the same way. Every requirement of such an intent is built when
+    the intent has no task at all.
 
     A closed intent's requirements are retired, unless replaced. What its spec
     replaces and retires is left as it is.
@@ -94,6 +102,7 @@ def requirements(
         for ref in listed(task, "delivers"):
             name = f"{task.slug}/{task.task}"
             tasks.setdefault(qualify(task.slug, ref), []).append(name)
+    tasked = {task.slug for task in of_kind(documents, Kind.TASK)}
     found = []
     for spec in specs:
         for item in spec.items:
@@ -112,7 +121,12 @@ def requirements(
                     steps=tuple(steps.get(id, ())),
                     tasks=mine,
                     standing=_standing(id, replaced, retired, spec.slug in closed),
-                    progress=_progress(mine, id in steps, done),
+                    progress=_progress(
+                        mine,
+                        id in steps,
+                        done,
+                        spec.slug in changed and spec.slug not in tasked,
+                    ),
                 )
             )
     return tuple(found)
