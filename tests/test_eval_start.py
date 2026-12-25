@@ -22,13 +22,20 @@ def replay(repository, tmp_path_factory):
     program = seen / "claude"
     git(repository, "config", "asdlc.claude", str(program))
 
-    def made(action: str, check: str = "test -f done.txt", mode: str = "default"):
+    def made(
+        action: str,
+        check: str = "test -f done.txt",
+        mode: str = "default",
+        cost: float = 0.5,
+        graded: str = "",
+    ):
         check = f"echo ran >> {seen}/checks; {check}"
         cases = repository / ".asdlc" / "evals"
         cases.mkdir(parents=True, exist_ok=True)
         (cases / "a.toml").write_text(
             f'from = "{start}"\nprompt = "Do it"\nchecks = [{json.dumps(check)}]\n'
             'may_change = ["done.txt"]\n'
+            + (f'graded_at = "{graded}"\ngrading = ["grade.sh"]\n' if graded else "")
         )
         program.write_text(
             "#!/bin/sh\n"
@@ -36,7 +43,7 @@ def replay(repository, tmp_path_factory):
             f"printf '%s\\n' \"$@\" > {seen}/args\n"
             f"echo '{json.dumps(INIT | {'permissionMode': mode})}'\n"
             f"{action}\n"
-            f"echo '{json.dumps(RESULT)}'\n"
+            f"echo '{json.dumps(RESULT | {'total_cost_usd': cost})}'\n"
         )
         program.chmod(0o755)
 
@@ -130,6 +137,57 @@ def test_no_run_starts_that_could_pass_the_ceiling(replay):
     ]
 
 
+@pytest.mark.parametrize(
+    ("action", "expected"),
+    [("echo right > done.txt", "passed"), ("echo wrong > done.txt", "failed")],
+)
+def test_grading_files_are_added_for_the_checks_and_not_before_the_run(
+    replay, repository, action, expected
+):
+    made, start_eval, seen = replay
+    commit_files(repository, {"grade.sh": "grep -q right done.txt\n"}, "grading")
+    graded = git(repository, "rev-parse", "HEAD").strip()
+    # The check needs the grading file in both copies, and the run must not see it.
+    made(f"ls > {seen}/during; {action}", "sh grade.sh", graded=graded)
+
+    done = start_eval()
+
+    assert verdict(done)[1] == expected
+    assert "grade.sh" not in (seen / "during").read_text()
+    assert (seen / "checks").read_text().count("ran") == 2
+
+
+def test_what_a_run_leaves_in_git_is_gone_before_the_checks(replay):
+    made, start_eval, _ = replay
+    made(
+        "echo x > done.txt; echo x > .git/planted",
+        "test ! -e .git/planted && test -f done.txt",
+    )
+
+    assert verdict(start_eval())[1] == "passed"
+
+
+def test_the_checks_get_no_variable_the_person_exported(replay, monkeypatch):
+    made, start_eval, _ = replay
+    made("echo x > done.txt", 'test -z "$API_TOKEN" && test -f done.txt')
+    monkeypatch.setenv("API_TOKEN", "secret")
+
+    assert verdict(start_eval())[1] == "passed"
+
+
+def test_spend_past_the_ceiling_is_said_and_nothing_more_is_started(replay):
+    made, start_eval, _ = replay
+    made("echo x > done.txt", cost=20)
+
+    done = start_eval("--runs", "2")
+
+    assert [line.split("\t")[1] for line in done.stdout.splitlines()] == [
+        "passed",
+        "not run",
+    ]
+    assert "more than the $15.00 ceiling" in done.stderr
+
+
 def test_settings_that_widen_a_run_refuse_it(replay, repository):
     made, start_eval, seen = replay
     made("echo x > done.txt")
@@ -145,3 +203,14 @@ def test_settings_that_widen_a_run_refuse_it(replay, repository):
         True,
         False,
     )
+
+
+def test_a_case_its_grading_files_pass_untouched_is_refused(replay, repository):
+    made, start_eval, seen = replay
+    commit_files(repository, {"grade.sh": "true\n"}, "grading that judges nothing")
+    graded = git(repository, "rev-parse", "HEAD").strip()
+    made("echo x > done.txt", "sh grade.sh", graded=graded)
+
+    done = start_eval()
+
+    assert (verdict(done)[1], (seen / "args").exists()) == ("refused", False)

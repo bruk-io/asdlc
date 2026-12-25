@@ -14,6 +14,7 @@ from asdlc.io import git
 
 _TODAYS = ("CLAUDE.md", ".claude")
 _WAIT = 0.2
+_CHUNK = 1 << 20
 
 
 def _git(folder: Path, *args: str, stdin: str | None = None) -> str | None:
@@ -206,9 +207,11 @@ def run(
         try:
             while not why:
                 done = started.poll() is not None
-                out.seek(read)
-                pending += (more := out.read())
-                read += len(more)
+                # Read at a position: the program writes to this file at its own,
+                # which a seek here would move under it.
+                while more := os.pread(out.fileno(), _CHUNK, read):
+                    pending += more
+                    read += len(more)
                 *whole, pending = pending.split(b"\n")
                 if done and pending:
                     whole, pending = [*whole, pending], b""

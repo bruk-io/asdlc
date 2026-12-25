@@ -779,7 +779,11 @@ def _replay(
         return evals.Outcome(case.name, "passed", cost)
     finally:
         if keep:
-            click.echo(text.warning(f"{case.name}: the run's copy is {ran}"), err=True)
+            kept = (
+                f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
+                f"the clean copy {clean} and the untouched one {untouched}"
+            )
+            click.echo(text.warning(kept), err=True)
         else:
             for folder in (clean, untouched, ran):
                 copies.remove_folder(folder)
@@ -862,7 +866,7 @@ def eval_start(
         if any(o.case == case.name and o.verdict == "refused" for o in outcomes):
             continue
         limit = evals.run_limit(spent, ceiling)
-        if limit is None or spent > ceiling:
+        if limit is None:
             told(evals.Outcome(case.name, "not run", 0.0, "the ceiling is reached"))
             continue
         outcome = _replay(root, case, limit, plugin, model, keep)

@@ -88,3 +88,12 @@ def test_a_program_is_stopped_at_its_limit_or_on_a_line_refused(
 
     assert why in said
     assert time.monotonic() - began < 10
+
+
+def test_no_line_is_lost_while_a_program_writes_as_it_is_read(copy, monkeypatch):
+    monkeypatch.setattr(evals, "_WAIT", 0.001)
+    script = "i=0; while [ $i -lt 60000 ]; do echo $i; i=$((i+1)); done"
+
+    _, lines, _ = evals.run(["sh", "-c", script], copy, ENV, 60)
+
+    assert lines == tuple(map(str, range(60000)))
