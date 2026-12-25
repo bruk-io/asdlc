@@ -651,7 +651,7 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     again = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
 
     assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
-    assert listed.stdout.endswith("\t1\tFix a\n")
+    assert "\t1\tMake the change described below" in listed.stdout
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
 
 

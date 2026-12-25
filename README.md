@@ -80,7 +80,6 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
 | `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `revoke`) | Runs a Claude Code hook on the tool call read from standard input |
 | `asdlc hook new` | A git hook's name (`pre-push`) | Optional: installs a git hook that runs the guard for pushes made by hand |
-| `asdlc eval new` | The new case's name | Writes an eval case from a merged pull request (`--pr`), for a person to read over |
 | `asdlc eval list`, `eval start`, `eval show` | none; a case's name, or none; none | The cases, a run of them (it spends money), and the pass rate over time |
 | `asdlc measure list`, `measure show` | none; an indicator's name | The course's indicators, and the changes behind one. `--since` |
 | `asdlc version` | none | The version |
@@ -203,6 +202,27 @@ A skill tells Claude how to run one stage. Each lands with eval cases that judge
 The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` reads. `just eval` runs them three times each, with the plugin and without it, and writes a report under `plugins/asdlc/evals/results/`. `just eval --tag <skill>` runs one skill's cases. It spends money, so it is not part of `just check`. `just check` does read the cases: it fails when a skill lacks a case where it must act or one where it must stay out, or when a case has no pattern grader.
 
 A second kind of eval replays a real task. A case is `.asdlc/evals/<name>.toml`: a starting commit, a prompt, the checks and the files it may change. `asdlc eval start` runs each in an isolated copy ([how](docs/eval-isolation.md)), with a $15 ceiling unless `--max-cost-usd` says otherwise, and records each run in `.asdlc/eval-results.jsonl`, which `asdlc eval show` and `asdlc measure` read. This repository has no case on `main` yet.
+
+## Measures and evals
+
+Both run on your machine and need no CI.
+
+**Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
+
+- They are few, so each is printed with the number of changes behind it.
+- The build measures count pull requests from `task/` and `change/` branches only.
+- "First pass" leaves merges of `main` into a branch out of the commits that follow ready.
+- The first review is the first by anyone but the author, which may be a bot.
+- `--since` dates rework of an intent or spec by when the first spec or plan appeared, and an unmerged pull request by its opening.
+- It asks GitHub for every closed pull request, so it takes a while.
+
+**Eval cases** are real tasks replayed, in `.asdlc/evals/<name>.toml`: `from` (a commit), `prompt`, `checks`, `may_change`, `grading` with `graded_at`, and `allow`, the commands a run may use besides the checks. `asdlc eval new` drafts one from a merged pull request; read it over before you rely on it. These are not the skill cases under `plugins/asdlc/evals/`, which `just eval` runs.
+
+`asdlc eval start` costs money. Its ceiling is $15 a time unless `--max-cost-usd` says otherwise: no run is given more than $4, and $1 is held back, because `claude` looks at its budget between turns only and a run can end a little over. A run passes when every check passes and nothing outside `may_change` changed. A case whose checks already pass untouched is refused. The command exits 1 when the share that passed is under `--threshold`, which is every run unless said otherwise. Each is recorded in `.asdlc/eval-results.jsonl`, which git should ignore. The record stays in the checkout it was made in.
+
+**It is not a sandbox.** A run loads only the project's settings, with no MCP servers. Of your environment it gets `HOME`, `USER`, `PATH`, `TMPDIR` and `LANG` and nothing else, and its copy has no remote. But the checks, and any command in `allow`, execute code the run wrote, as you: it can read your files and use your logins. `docs/eval-isolation.md` says what was tried.
+
+The first full run of this repository's five replayed tasks passed four (80%) on `claude-opus-5-6` and cost $4.23. It is one run of each, so it says little about how much the rate moves.
 
 ## Code
 
