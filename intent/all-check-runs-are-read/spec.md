@@ -5,7 +5,7 @@ kind: spec
 
 ## Requirements
 
-### R1: `first-pass-ci` is worked out from every check run of the commit it judges, however many pages GitHub gives them in
+### R1: `first-pass-ci` is worked out from every check run GitHub lists for the commit it judges, however many pages it gives them in
 
 A build whose judged commit has 120 check runs, all passed but one that comes after the first 100 and failed, counts as not passed.
 
@@ -39,3 +39,5 @@ Tests: `tests/io/test_github.py` stands in for `gh` with a file for each route. 
 GitHub's documentation for listing a commit's check runs says that when there are more than 1,000 check suites, it limits the runs to those of the 1,000 most recent. It does not say whether `total_count` counts the ones left out. If it does not, R2's comparison matches and a number is printed from part of the runs, which is not what the intent's outcome or R1 allows. This was not tried against GitHub.
 
 Meeting it for certain means listing the commit's check suites and then the runs of each, which is many more requests for every judged commit. The proposal is to accept the limit and not build that.
+
+Decided 2026-12-25 by an agent in the owner's place: accept the limit and do not build that. R1 asks for every run GitHub lists, so it promises nothing about runs GitHub leaves out. This falls short of the intent's outcome only for a commit with more than 1,000 check suites. Not taken: listing each check suite and then its runs, at many more requests for every judged commit.
