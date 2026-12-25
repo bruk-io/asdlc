@@ -1,7 +1,12 @@
 """`asdlc eval start`, on a real repository with a stand-in for `claude`."""
 
+import contextlib
 import json
+import os
+import signal
+import subprocess
 import sys
+import time
 import traceback
 
 import pytest
@@ -333,3 +338,93 @@ def test_a_crash_is_printed_with_its_traceback(replay, monkeypatch, capsys):
     assert done.stderr in printed
     for part in ("Traceback", "RuntimeError", "the replay broke"):
         assert part in printed
+
+
+# `CliRunner` does not go through `main`, so these run the command as a process.
+# A test runner can be started with a signal ignored, which the child would keep.
+AS_A_PROCESS = """
+import signal
+from asdlc.cli import main
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+main()
+"""
+SIGNALS = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+
+
+def running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def waited(done, seconds: float = 120) -> bool:
+    until = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+@pytest.fixture
+def sleeping(replay, repository):
+    """Start `eval start --runs 2`, and wait for its `claude` to be asleep."""
+    made, _, seen = replay
+    pids, commands = seen / "pids", []
+    made(
+        f"sleep 600 &\necho $$ $! > {pids}.part; echo ran >> {seen}/started; "
+        f"mv {pids}.part {pids}; wait"
+    )
+
+    def stood_in() -> list[int]:
+        return [int(pid) for pid in pids.read_text().split()] if pids.exists() else []
+
+    def begin() -> subprocess.Popen:
+        given = ["eval", "start", "--root", str(repository), "--runs", "2"]
+        command = subprocess.Popen(
+            [sys.executable, "-c", AS_A_PROCESS, *given, "--plugin-dir", str(seen)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        commands.append(command)
+        assert waited(lambda: pids.exists() or command.poll() is not None)
+        assert pids.exists(), command.communicate()
+        return command
+
+    yield begin, stood_in, seen
+    for command in commands:
+        command.kill()
+        command.wait()
+    for pid in stood_in():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("number", SIGNALS)
+def test_a_signal_ends_eval_start_with_130_and_nothing_left_running(sleeping, number):
+    begin, stood_in, seen = sleeping
+    command = begin()
+
+    command.send_signal(number)
+    printed = command.communicate(timeout=120)
+
+    assert command.returncode == 130, printed
+    assert waited(lambda: not any(map(running, stood_in())))
+    assert (seen / "started").read_text() == "ran\n"
+
+
+def test_a_signal_ends_eval_start_with_130_when_stderr_has_no_reader(sleeping):
+    begin, _, _ = sleeping
+    command = begin()
+    command.stderr.close()
+
+    command.send_signal(signal.SIGHUP)
+    command.stdout.read()
+
+    assert command.wait(timeout=120) == 130
