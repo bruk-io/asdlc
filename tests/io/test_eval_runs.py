@@ -1,5 +1,6 @@
 """The copy an eval runs in, and how a program is run in it."""
 
+import json
 import os
 import signal
 import subprocess
@@ -45,6 +46,22 @@ def test_a_copy_holds_the_start_and_todays_configuration_and_nothing_later(
     assert run_git(copy, "remote").strip() == ""
     assert run_git(copy, "rev-parse", "HEAD~1").strip() == start
     assert run_git(copy, "status", "--porcelain").strip() == ""
+
+
+def test_making_a_copy_starts_no_maintenance(repository, copy, tmp_path, monkeypatch):
+    commit_files(repository, {"answer.py": "x"}, "start")
+    start = git.commit_at(repository, "main")
+    settings, trace = tmp_path / "gitconfig", tmp_path / "trace"
+    settings.write_text("[maintenance]\n\tauto = true\n[gc]\n\tauto = 1\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+
+    assert evals.make_copy(repository, start, copy)
+
+    events = [json.loads(line) for line in trace.read_text().splitlines()]
+    started = [e["argv"] for e in events if e["event"] == "child_start"]
+    assert started, "the trace holds no child process, so it shows nothing"
+    assert not [a for a in started if {"maintenance", "gc"} & set(a)]
 
 
 def _persons(repository):
