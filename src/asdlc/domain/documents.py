@@ -41,6 +41,8 @@ class Finding:
     path: str
     rule: str
     message: str
+    # The other intents this concerns: those a finding was left out for because of it.
+    concerns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
