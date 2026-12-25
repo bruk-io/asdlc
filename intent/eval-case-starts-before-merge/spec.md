@@ -5,7 +5,7 @@ kind: spec
 
 ## Requirements
 
-R1 and R2 are written on the answer proposed in C1, and R5 on the one proposed in C2. Merging this spec accepts both; another answer is a change to make before the merge.
+R1 and R2 are written on the answer decided in C1, and R5 on the one decided in C2.
 
 Here a branch had main merged into it when one of its own merge commits (those in `<merge>^1..<merge>^2`) has a parent that is on the first-parent line of `<merge>^1` and is neither the commit `left_at` gives nor one before it. A branch that only merged another branch, such as the one it is stacked on, has no such parent.
 
@@ -64,26 +64,44 @@ No requirement in force is replaced. `measuring-asdlc.R10` says that `eval new` 
 ### Q1: Where should a case start when the branch's own diff does not apply to main without what was merged in, as with stacked pull requests?
 - answer: carried
 
-Where it should start is the owner's to decide. Carried to C1.
+Carried to C1, where it is decided: the newest commit of main the branch holds.
 
 ### Q2: Should a case that cannot be passed be refused, or drafted with a warning that names the files?
 - answer: carried
 
-Carried to C2.
+Carried to C2, where it is decided: refused.
 
 ## Areas of concern
 
-### C1: Where a case starts after main was merged in is not decided
+### C1: Where a case starts after main was merged in
 - owner: Bruk Habtu
 
-Proposed: the newest commit of main that the branch holds (R1), with grading from the branch's last commit (R2). It holds whatever was merged in, a base branch's work included once that is on main. The cost is that the run starts from a repository newer than the one the work was begun on, which may already hold help the author did not have. Another answer changes R1 to R3. A branch that merged only the branch it is stacked on is drafted as now (R4), as the intent's first constraint asks; whether such a case can be passed was not tried.
+
+
+**Decided 2026-12-25 by an agent in the owner's place:** the newest commit of main that the branch holds (R1), with grading from the branch's last commit (R2).
+
+Reason: it holds whatever was merged in, a base branch's work included once that is on main, and it leaves every other case as it is drafted now. The cost is that the run starts from a repository newer than the one the work was begun on, which may hold help the author did not have.
+
+Not taken: keeping `from` where the branch began and replaying the merged work onto it, which is a larger change and can fail to apply. Whether a case from a branch that merged only the branch it is stacked on can be passed was not tried.
 
 ### C2: Refuse, or warn and draft
 - owner: Bruk Habtu
 
-Proposed, and what R5 and the design are written on: refuse, write no file, and name the common commits. `eval new` already refuses when it cannot tell where a pull request started, and a warning can be missed before `eval start` spends money. A warning would leave the person a draft to correct by hand. The intent's question speaks of naming the files; with more than one common commit there is no start to work files out from. Warning and drafting instead changes R5 and the design, and has to say which commit the case starts at.
+
+
+**Decided 2026-12-25 by an agent in the owner's place:** refuse, write no file and name the common commits.
+
+Reason: `eval new` already refuses when it cannot tell where a pull request started, and a warning can be missed before `eval start` spends money.
+
+Not taken: warning and drafting, which leaves a draft to correct by hand and has no start to work out files from.
 
 ### C3: A case can still be impossible to pass for a reason git does not show
 - owner: Bruk Habtu
 
-R1 to R3 make the accepted answer reachable from `from`. They do not show that it passes: nothing runs the checks against it, and a case's checks come from today's `.asdlc/checks`, which the branch may never have met. Proposed: leave that out of this work. Running the accepted answer through the checks before a paid run would be a further requirement, and the owner may want it under the intent's second outcome.
+R1 to R3 make the accepted answer reachable from `from`. They do not show that it passes: nothing runs the checks against it, and a case's checks come from today's `.asdlc/checks`, which the branch may never have met.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave it out of this work.
+
+Reason: it is not what the intent reports, and the smallest change that meets it does not need it.
+
+Not taken: running the accepted answer through the checks before a paid run, which would be a further requirement.
