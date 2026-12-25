@@ -21,7 +21,8 @@ In `src/asdlc/cli.py`:
 In `tests/test_cli.py`, use the `repository` fixture, whose `main` holds `intent/claims/intent.md`. Each refusal test notes the checkout and the local branches with their commits (`git for-each-ref refs/heads`) before the command and compares them after it, and asserts the exit status and the message on stderr. Documents a case needs on `main` are put there with `commit_files` from `tests/conftest.py`. The cases are:
 
 - From `main`, with the document's branch not there: `intent new claims` on the existing intent; `task new` with a `--step` the plan has not got; `intent new` when git cannot tell who commits (extend `test_intent_new_writes_nothing_when_git_cannot_tell_who_commits`); `spec new` and `plan new` on documents that exist.
-- The same refusals with the document's branch there already, holding a commit of its own.
+- The same refusals with the document's branch there already, holding a commit of its own, except `intent new` when git cannot tell who commits. On a branch with a commit of its own `_record_start` returns without committing, so that command is not refused: it writes the document.
+- `intent new` when git cannot tell who commits, with the `intent/<slug>` branch there already and no commit ahead of `main`, where `_record_start` still tries to commit. The branch stays at the same commit.
 - One of these refusals on a checkout that is on no branch.
 - A success from `main` for each of `spec new`, `plan new` and `task new`. The existing success test for `intent new` covers that command.
 
