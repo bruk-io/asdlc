@@ -501,6 +501,15 @@ def test_a_local_branch_with_work_on_it_is_not_used_and_is_named(left, count):
     )
 
 
+@pytest.mark.parametrize("left", [(), (START,)])
+def test_a_local_branch_with_a_merge_commit_is_not_used_and_is_named(left):
+    refused(
+        decide(left=left, left_merge=True),
+        f"a local branch '{BRANCH}' holds a merge commit that the remote's main lacks",
+        "Rename it or delete it first",
+    )
+
+
 def test_a_local_branch_does_not_make_its_task_read_as_claimed():
     assert isinstance(decide(left=(), on=BRANCH), Start)
 

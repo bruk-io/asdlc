@@ -54,9 +54,9 @@ class Found:
     # A local branch of the task's name: the commits it has and the remote's
     # main lacks. None when there is no such branch.
     left: tuple[Commit, ...] | None
+    left_merge: bool  # the local branch holds a merge commit the remote's main lacks
     # What a resume decides from, and a start does not.
     behind: bool  # the remote's branch for the task has a commit the local one lacks
-    left_merge: bool  # the local branch holds a merge commit the remote's main lacks
     merging: bool  # a merge is in progress in the checkout
     conflicts: tuple[str, ...]  # the files that merge has left in conflict
 
@@ -395,6 +395,12 @@ def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refus
         reason = (
             f"a local branch '{branch_of(id)}' holds {len(found.left)} commit(s) "
             "that no start made. Rename it or delete it first"
+        )
+    if reason is None and found.left_merge:
+        # `left` lists no merge commit, and one can hold work.
+        reason = (
+            f"a local branch '{branch_of(id)}' holds a merge commit that the "
+            "remote's main lacks. Rename it or delete it first"
         )
     if reason is not None or task is None:
         return Refused(f"cannot start {id}: {reason}")

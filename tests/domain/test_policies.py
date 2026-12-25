@@ -111,3 +111,17 @@ def test_spec_set_refuses_a_slug_with_no_spec_as_matching_nothing():
     assert spec_set("claims", None, False, LISTED, []) == Refusal(
         "'claims' has no spec: there is no intent/claims/spec.md", no_spec=True
     )
+
+
+def test_a_list_that_is_not_utf8_is_found_and_gives_no_policy():
+    declared, found = policies(None, undecodable=True)
+    assert declared == ()
+    assert [(f.path, f.rule, f.message) for f in found] == [
+        (PATH, "policy-list", "the file is not UTF-8")
+    ]
+
+
+def test_spec_set_refuses_a_list_that_is_not_utf8_with_its_path():
+    spec = "---\nkind: spec\n---\n"
+    refused = spec_set("claims", spec, False, None, [], list_undecodable=True)
+    assert refused == Refusal(f"{PATH} cannot be read: the file is not UTF-8")
