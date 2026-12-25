@@ -5,13 +5,13 @@ kind: spec
 
 ## Requirements
 
-### R1: A failing test of `asdlc eval start` shows everything the command printed
+### R1: A failing test of `asdlc eval start` shows everything the command printed, and its traceback if it crashed
 
-This holds for every test in `tests/test_eval_start.py` that fails after running `asdlc eval start`: the failure output holds the command's stdout, with the reason for each run's verdict, and its stderr.
+This holds for every test in `tests/test_eval_start.py` that fails after running `asdlc eval start` through `start_eval`, the helper the `replay` fixture hands out: the failure output holds the command's stdout, with the reason for each run's verdict, and its stderr. When an exception ended the command, it also holds that exception and its traceback. A test that runs the command as a process of its own is not covered.
 
-### R2: In 20 runs in a row of `just check` at a load average of 90 or more, no test fails that passes on the same commit on an idle machine
+### R2: In 20 runs in a row of `just check`, each started with a 1-minute load average of 90 or more, no test fails that passes on the same commit on an idle machine
 
-The load figure is the one the intent reports. C2 is about the count of 20.
+The 1-minute load average is read just before each run starts and kept with that run's result. What the load does during the run is not judged. 90 is the figure the intent reports. The intent does not say which of the three averages it was or when it was read, so both are this spec's choice. C2 is about the count of 20.
 
 ### R3: Every assertion in `tests/test_eval_start.py` today is still made, on every run of the suite
 
@@ -19,9 +19,13 @@ No test is skipped, marked as expected to fail or run again after a failure, and
 
 ## Design
 
-**What a failure shows today.** `verdict` in `tests/test_eval_start.py` keeps the first three fields of the line `eval start` prints (case, verdict, cost) and drops the fourth, which says why. The two tests the intent names assert on the verdict, so their failure shows that a run was not judged as expected and not the reason.
+**What a failure shows today.** `verdict` in `tests/test_eval_start.py` keeps the first three fields of the line `eval start` prints (case, verdict, cost) and drops the fourth, which says why. So the reason is not shown when the assertion that fails is one on `verdict`: the first one in `test_a_run_that_does_not_fails`, or the only one in `test_the_checks_get_no_variable_the_person_exported`. The second assertion in `test_a_run_that_does_not_fails`, `assert why in done.stdout`, does show the whole line, reason included, when it fails. The intent does not record which assertion failed.
 
-**Showing it (R1, R3).** `start_eval`, in the `replay` fixture of the same file, prints the result's stdout and stderr before it returns it. pytest shows what a test printed only when the test fails, so this covers each test that uses it and changes no assertion.
+A crash shows less. `CliRunner().invoke` catches an unhandled exception and keeps it in `result.exception`, where a shell would have printed its traceback. For a command that raised before printing anything, stdout and stderr are both empty, and `verdict(done)[1]` then fails with an `IndexError` that does not name the exception.
+
+**Showing it (R1, R3).** `start_eval`, in the `replay` fixture of the same file, prints the result's stdout and stderr before it returns it. When `result.exception` is set, it also prints the exception and its traceback, from `result.exc_info`. pytest shows what a test printed only when the test fails, so this covers each test that runs the command through `start_eval` and changes no assertion.
+
+The plan of `interrupted-eval-run-recorded`, in its tasks 03 and 04, adds tests to this file that run the command as a process of its own. Those do not go through `start_eval`, and R1 does not cover them: a failure in one shows what that test's own assertions show.
 
 **Finding the cause, then fixing it (R2).** With R1 in place, run `just check` repeatedly on a loaded machine and read the reason from a failure. The fix goes where that reason points, in the code `eval start` runs or in how the tests are run. No fix is designed here, because no cause is known (C1).
 
