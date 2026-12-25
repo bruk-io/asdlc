@@ -75,12 +75,18 @@ R3 and R4 hold either way. Proposed, and what the design says: refuse. The perso
 
 The other choice is to read the top. A bare run then works from anywhere in the checkout, but from inside `examples/claims` it would judge the repository's documents and not the example's, and say nothing of it. Choosing it changes the refusal for a folder below the top in the design. The refusal inside git's own folder stays, since git gives no top there, and R6 stays.
 
+Decided 2026-12-25 by an agent in the owner's place: refuse, as proposed and as the design says. Not taken: reading the top's documents, which from a folder such as `examples/claims` would pass or fail on documents other than the ones the person stood in, and say nothing of it. A refused run says where to run it, or to give `--root`.
+
 ### C2: Other commands that take `--root` would still report an empty result for a missing or wrong folder
 - owner: Bruk Habtu
 
 Every command takes `--root`. On main, `asdlc intent list` with a `--root` that does not exist exits 0 with no output, as the two commands in this intent do. `intent show`, `requirement show`, `task list`, `task show` and `policy list` also read from that folder. Proposed: this spec changes the two commands the intent's outcomes name, and the owner says whether the reading commands follow, here or in an intent of their own.
 
+Decided 2026-12-25 by an agent in the owner's place: change `document check` and `requirement list` alone, the two commands the intent's outcomes name, and capture the other reading commands as an intent of their own. Not taken: changing them here, which needs requirements the intent does not ask for.
+
 ### C3: A `--root` that names an existing folder with no `intent/` still passes
 - owner: Bruk Habtu
 
 `asdlc document check --root src` reads nothing and exits 0. The intent's problem covers being pointed at the wrong place, but its outcomes name only a `--root` that does not exist and a run from below the top. No requirement here covers it. Proposed, if it should be covered: refuse a `--root` below the top that holds no `intent/`. That leaves a repository with no `intent/` passing at its top.
+
+Decided 2026-12-25 by an agent in the owner's place: leave a `--root` that names an existing folder with no `intent/` passing, as it does today. Not taken: refusing one below the top, which the intent's outcomes do not ask for and which would refuse a new project in a subfolder that has no documents yet.
