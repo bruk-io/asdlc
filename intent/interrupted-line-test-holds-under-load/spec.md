@@ -5,9 +5,9 @@ kind: spec
 
 ## Requirements
 
-### R1: The test of lines handed over after an interrupt passes however long its program waits between writes
+### R1: The test of lines handed over after an interrupt passes when its program is slow between writes
 
-With a wait of a second or more added between any two of the program's writes, `test_an_interrupted_run_hands_over_each_line_not_yet_handed_over` still passes.
+With a wait of one to five seconds added between any two of the program's writes, `test_an_interrupted_run_hands_over_each_line_not_yet_handed_over` still passes.
 
 ### R2: Every line a program wrote before it was interrupted is handed over
 
@@ -26,7 +26,7 @@ The fault is in the test. It runs `sh -c "printf 'a\nb\nc'; sleep 60"` and its c
 `tests/io/test_eval_runs.py` changes, in that one test:
 
 - The program writes all its lines, then makes a marker file, then sleeps.
-- `refused`, on the first line, waits for the marker file and only then raises the signal. The wait has a deadline, and the test fails when the marker never appears.
+- `refused`, on the first line, waits for the marker file and only then raises the signal. The wait has a deadline of at least 20 seconds, within the 30 the run is given, and the test fails when the marker never appears.
 - The comment that says "One write" goes.
 - The assertion stays `handed == ["a", "b", "c"]`.
 
