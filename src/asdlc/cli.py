@@ -53,6 +53,7 @@ from asdlc.domain.tasks import (
     State,
     Task,
     branch_of,
+    changed_intents,
     done,
     intents,
     merged_branches,
@@ -274,10 +275,22 @@ def _tasks(options: Options, documents: tuple[Document, ...]) -> tuple[Task, ...
     return stated(documents, git.branches(root), listed or (), merges)
 
 
+def _changed(options: Options) -> frozenset[str]:
+    """Give the intents whose change is merged, by the documents `--root` reads."""
+    found = _main(options)
+    if found is None:
+        return frozenset()
+    root, ref = found
+    below = files.inside(options.root, root)
+    prefix = "" if below in (None, ".") else f"{below}/"
+    return changed_intents(git.merges(root, ref), f"{prefix}intent/")
+
+
 def _requirements(options: Options) -> tuple[Requirement, ...]:
     documents, found = _library(options)
     _warn_of(found)
-    return requirements(documents, done(tasks(documents, merged=_merged(options))))
+    finished = done(tasks(documents, merged=_merged(options)))
+    return requirements(documents, finished, _changed(options))
 
 
 def _split(target: str) -> tuple[str, str | None]:
@@ -1103,7 +1116,7 @@ def intent_list(options: Options) -> None:
     _warn_of(found)
     _emit(
         output.listing(
-            intents(documents, _tasks(options, documents)),
+            intents(documents, _tasks(options, documents), _changed(options)),
             line=text.intent_line,
             identifier=lambda i: i.slug,
             document=data.intent,
@@ -1120,7 +1133,7 @@ def intent_show(options: Options, slug: str) -> None:
     """Show one intent in full, with the tasks under it and their states."""
     documents, found = _library(options)
     _warn_of(found)
-    known = intents(documents, _tasks(options, documents))
+    known = intents(documents, _tasks(options, documents), _changed(options))
     match = next((i for i in known if i.slug == slug), None)
     if match is None:
         slugs = ", ".join(i.slug for i in known)
