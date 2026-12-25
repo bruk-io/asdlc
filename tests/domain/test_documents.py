@@ -419,3 +419,89 @@ def test_a_line_that_is_not_a_replaces_item_is_prose(line):
 def test_only_a_spec_is_read_for_an_unread_replaces_line():
     text = "---\nkind: intent\nauthor: a\n---\n# Intent: a\n\n* replaces: a.R1\n"
     assert documents.parse("intent/a/intent.md", text)[1] == ()
+
+
+@pytest.mark.parametrize(
+    "opening,closing",
+    [
+        ("```", "```"),
+        ("```md", "``` and text after it"),
+        ("~~~", "~~~"),
+        ("~~~ text", "~~~ more"),
+        ("````", "````"),
+        ("~~~~", "~~~~"),
+        ("```", "`````"),
+        ("~~~", "~~~~~"),
+    ],
+)
+def test_the_lines_of_a_fence_include_its_opening_and_closing(opening, closing):
+    lines = ["before", opening, "inside", closing, "after"]
+    assert documents.fences(lines) == (frozenset({1, 2, 3}), None)
+
+
+@pytest.mark.parametrize(
+    "opening,inside",
+    [
+        ("````", "```"),
+        ("~~~~", "~~~"),
+        ("```", "~~~"),
+        ("~~~", "```"),
+        ("````", "~~~~"),
+        ("~~~~", "````"),
+    ],
+)
+def test_a_shorter_run_or_the_other_character_does_not_close_a_fence(opening, inside):
+    lines = [opening, inside, "text", opening, "after"]
+    assert documents.fences(lines) == (frozenset({0, 1, 2, 3}), None)
+
+
+@pytest.mark.parametrize("run", ["```", "~~~", "````", "~~~~~"])
+def test_a_fence_left_open_runs_to_the_end_and_gives_its_opening_run(run):
+    lines = ["before", f"{run}md", "inside", ""]
+    assert documents.fences(lines) == (frozenset({1, 2, 3}), run)
+
+
+def test_only_the_last_fence_can_be_left_open():
+    lines = ["```", "```", "between", "~~~~", "inside"]
+    assert documents.fences(lines) == (frozenset({0, 1, 3, 4}), "~~~~")
+
+
+@pytest.mark.parametrize("line", ["``", "~~", "text ```", "text ~~~", "`~~"])
+def test_a_line_that_starts_with_no_run_opens_no_fence(line):
+    assert documents.fences([line, "text"]) == (frozenset(), None)
+
+
+def test_an_indented_run_is_read_only_when_asked_for():
+    lines = ["  ~~~", "inside", "    ~~~", "after"]
+    assert documents.fences(lines) == (frozenset(), None)
+    assert documents.fences(lines, indented=True) == (frozenset({0, 1, 2}), None)
+
+
+def test_an_indented_run_does_not_close_a_fence_read_from_the_start_of_a_line():
+    assert documents.fences(["~~~", "  ~~~"]) == (frozenset({0, 1}), "~~~")
+
+
+@pytest.mark.parametrize("run", ["~~~", "~~~~", "````", "`````"])
+@pytest.mark.parametrize("kind", ["intent", "spec"])
+def test_a_long_or_tilde_fence_never_closed_is_a_finding(kind, run):
+    path = f"intent/a/{kind}.md"
+    author = "author: x\n" if kind == "intent" else ""
+    text = f"---\nkind: {kind}\n{author}---\n# A\n{run}md\nan example\n"
+    _, findings = documents.parse(path, text)
+    assert rules(findings) == ["fence"]
+    assert f"'{run}' is never closed" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "~~~\nan example\n~~~",
+        "````\n```\n````",
+        "```\nan example\n```",
+        "```\nan unclosed three-backtick fence",
+        "  ~~~\nan unclosed indented fence",
+    ],
+)
+def test_a_closed_fence_or_an_unclosed_three_backtick_one_is_no_fence_finding(block):
+    _, findings = spec_with(block)
+    assert "fence" not in rules(findings)
