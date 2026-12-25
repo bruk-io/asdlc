@@ -308,12 +308,16 @@ def ended(lines: Sequence[str]) -> Ended:
 
 
 def outside(changed: Sequence[str], may_change: Sequence[str]) -> tuple[str, ...]:
-    """Give the changed files no pattern of `may_change` covers."""
+    """Give the changed files no entry of `may_change` covers.
+
+    An entry covers a file by spelling it, matching it or being a folder above it.
+    """
     return tuple(
         path
         for path in sorted(changed)
         if not any(
-            fnmatchcase(path, pattern)
+            path == pattern
+            or fnmatchcase(path, pattern)
             or (pattern.endswith("/") and path.startswith(pattern))
             for pattern in may_change
         )
