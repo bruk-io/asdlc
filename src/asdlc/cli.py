@@ -2005,8 +2005,11 @@ def _flush_or_discard() -> None:
     """Flush stdout and stderr, and point one that cannot be written at `/dev/null`.
 
     Python flushes them again as it exits, and a failure there makes the status 120.
+    A stream that was closed when Python started is `None`, and is left alone.
     """
     for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
         try:
             stream.flush()
         except OSError:

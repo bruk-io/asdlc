@@ -1,6 +1,7 @@
 """`asdlc eval start`, on a real repository with a stand-in for `claude`."""
 
 import contextlib
+import functools
 import json
 import os
 import signal
@@ -384,13 +385,14 @@ def sleeping(replay, repository):
     def stood_in() -> list[int]:
         return [int(pid) for pid in pids.read_text().split()] if pids.exists() else []
 
-    def begin() -> subprocess.Popen:
+    def begin(**how) -> subprocess.Popen:
         given = ["eval", "start", "--root", str(repository), "--runs", "2"]
         command = subprocess.Popen(
             [sys.executable, "-c", AS_A_PROCESS, *given, "--plugin-dir", str(seen)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            **how,
         )
         commands.append(command)
         assert waited(lambda: pids.exists() or command.poll() is not None)
@@ -428,3 +430,17 @@ def test_a_signal_ends_eval_start_with_130_when_stderr_has_no_reader(sleeping):
     command.stdout.read()
 
     assert command.wait(timeout=120) == 130
+
+
+@pytest.mark.parametrize("descriptor", [1, 2], ids=["stdout", "stderr"])
+def test_a_signal_ends_eval_start_with_130_when_a_stream_is_closed(
+    sleeping, descriptor
+):
+    begin, _, _ = sleeping
+    # Closed in the child before Python starts, as `>&-` does, so the stream is None.
+    command = begin(preexec_fn=functools.partial(os.close, descriptor))
+
+    command.send_signal(signal.SIGINT)
+    printed = command.communicate(timeout=120)
+
+    assert command.returncode == 130, printed
