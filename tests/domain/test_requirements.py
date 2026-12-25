@@ -142,3 +142,21 @@ def test_a_merged_change_leaves_an_intent_with_a_task_as_it_was(done: frozenset[
     # R1 is what the task delivers, and no task delivers R3.
     assert before["claims.R1"] is (Progress.BUILT if done else Progress.IN_TASKS)
     assert before["claims.R3"] is Progress.PLANNED
+
+
+@pytest.mark.parametrize(
+    "fenced",
+    [
+        "~~~\n### R9: example\n~~~\n",
+        "````\n```\n### R9: example\n```\n### R9: example\n````\n",
+    ],
+    ids=["tildes", "four backticks around a block"],
+)
+def test_a_requirement_inside_a_fence_is_not_listed(fenced):
+    text = f"---\nkind: spec\n---\n# Spec: x\n### R1: a\n{fenced}### R2: b\n"
+    intent = "---\nkind: intent\nauthor: a\n---\n# Intent: x\n"
+    read, findings = library(
+        [("intent/x/intent.md", intent), ("intent/x/spec.md", text)]
+    )
+    assert findings == ()
+    assert [r.id for r in requirements(read, frozenset())] == ["x.R1", "x.R2"]
