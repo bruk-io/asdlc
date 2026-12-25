@@ -1009,7 +1009,7 @@ def eval_new(options: Options, name: str, number: int) -> None:
     if branch.startswith("task/"):
         slug, _, folder = branch.removeprefix("task/").partition("/")
         task = git.file_at(root, start, scaffold.path(Kind.TASK, slug, folder))
-    changed = git.merge_changes(root, merge)
+    changed = git.changes_between(root, f"{merge}^1", merge)
     pull = evals.Merged(number, branch, title, body, start, merge, changed, task)
     path = f"{evals.FOLDER}/{name}.toml"
     written = evals.written(evals.drafted(name, pull, checks))
