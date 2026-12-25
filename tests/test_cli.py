@@ -1271,6 +1271,44 @@ def test_measure_list_since_a_date_runs_the_period_until_now(remote):
     assert 0 < row["value"] < 1
 
 
+def test_measure_counts_a_merge_into_another_branch_only_when_main_holds_it(remote):
+    program = remote.parent / "gh-stacked"
+    pulls = [
+        {
+            "number": number,
+            "head": {"ref": f"task/claims/{number:02}-x", "sha": sha},
+            "base": {"ref": "stack"},
+            "user": {"login": "ann"},
+            "created_at": "2026-01-01T01:00:00Z",
+            "merged_at": "2026-01-01T02:00:00Z",
+            "merge_commit_sha": "0" * 40,
+            "draft": False,
+        }
+        for number, sha in (
+            (1, git(remote, "rev-parse", "HEAD").strip()),
+            (2, "1" * 40),
+        )
+    ]
+    (remote.parent / "stacked.json").write_text(json.dumps(pulls))
+    program.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "  *timeline*) echo '[]' ;;\n"
+        f'  *state=closed*) cat "{remote.parent}/stacked.json" ;;\n'
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+    shown = run("measure", "show", "merged-per-week", "--root", remote)
+
+    assert shown.exit_code == 0
+    assert [line.split("\t")[0] for line in shown.stdout.splitlines()] == [
+        "#1 task/claims/01-x"
+    ]
+
+
 def test_measure_list_outside_a_repository_is_status_4(tmp_path):
     assert run("measure", "list", "--root", tmp_path).exit_code == 4
 
