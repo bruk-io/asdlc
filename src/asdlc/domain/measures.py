@@ -126,12 +126,15 @@ class Measure:
     unit: Unit = Unit.CHANGES
     basis: tuple[Change, ...] = ()
     missing: str = ""
+    # The period asked about, in Unix seconds; no start when no date was given.
+    start: int | None = None
+    end: int = 0
 
     @property
     def value(self) -> float | None:
         if self.missing:
             return None
-        return _worked(self.how, self.basis)
+        return _worked(self.how, self.basis, self.start, self.end)
 
     @property
     def note(self) -> str:
@@ -147,7 +150,7 @@ class Measure:
             if change.group:
                 groups.setdefault(change.group, []).append(change)
         return tuple(
-            (name, _worked(self.how, changes))
+            (name, _worked(self.how, changes, self.start, self.end))
             for name, changes in sorted(groups.items(), key=lambda g: _order(g[0]))
         )
 
@@ -156,7 +159,7 @@ def _order(group: str) -> int:
     return _GATES.index(group) if group in _GATES else len(_GATES)
 
 
-def _worked(how: How, basis: Sequence[Change]) -> float:
+def _worked(how: How, basis: Sequence[Change], start: int | None, end: int) -> float:
     numbers = [change.number for change in basis]
     match how:
         case How.MEDIAN:
@@ -170,8 +173,12 @@ def _worked(how: How, basis: Sequence[Change]) -> float:
         case How.PER_WEEK:
             if not basis:
                 return 0
-            times = [change.when for change in basis]
-            return len(basis) / max((max(times) - min(times)) / _WEEK, 1)
+            if start is None:
+                times = [change.when for change in basis]
+                taken = max(times) - min(times)
+            else:
+                taken = end - start
+            return len(basis) / max(taken / _WEEK, 1)
 
 
 def _from(
@@ -194,7 +201,7 @@ def since(measure: Measure, when: int) -> Measure:
         return measure
     kept = tuple(change for change in measure.basis if change.when >= when)
     none = "" if kept or measure.how is How.COUNT else "no change since then"
-    return replace(measure, basis=kept, missing=none)
+    return replace(measure, basis=kept, missing=none, start=when)
 
 
 _TELEMETRY = "needs telemetry"
@@ -589,6 +596,7 @@ def measures(
     checks: Mapping[str, Checks | None] | None = None,
     planned: Mapping[str, Sequence[str]] | None = None,
     evaluated: Sequence[Change] = (),
+    end: int = 0,
 ) -> tuple[Measure, ...]:
     """Give one measure for each indicator.
 
@@ -597,7 +605,8 @@ def measures(
     them is missing, not zero. `checks` holds the check runs of the commits
     `first_ready_commit` names. `planned` is, for each intent with every task
     done, the files its plan lists. `evaluated` is one change for each eval run
-    recorded: 1 when it passed and 0 when not.
+    recorded: 1 when it passed and 0 when not. `end` is the time the command is
+    run, in Unix seconds, where the period that `since` starts comes to an end.
     """
     from_commits: dict[str, Callable[[Indicator], Measure]] = {
         "time-to-intent": lambda i: _time_to_intent(i, history),
@@ -634,4 +643,4 @@ def measures(
             return from_pulls[i.name](i)
         return Measure(i, missing=_LATER)
 
-    return tuple(one(i) for i in INDICATORS)
+    return tuple(replace(one(i), end=end) for i in INDICATORS)

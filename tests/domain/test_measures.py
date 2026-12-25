@@ -289,6 +289,44 @@ def test_merged_per_week_and_a_new_authors_first_merge():
     assert [c.what for c in of["time-to-first-merge"].basis] == ["ann", "bo"]
 
 
+_DAY = 86400
+
+
+def merged_per_week(*merged: int, date: int | None = None, end: int = 0):
+    """Give changes merged per week for merges at these times."""
+    pulls = [pull(n, f"task/a/0{n}-x", merged=when) for n, when in enumerate(merged)]
+    of = {m.indicator.name: m for m in measures((), pulls, end=end)}
+    measure = of["merged-per-week"]
+    return measure if date is None else since(measure, date)
+
+
+def test_with_a_date_merges_are_divided_by_the_weeks_from_it_to_the_end():
+    measure = merged_per_week(8 * _DAY, 9 * _DAY, date=7 * _DAY, end=35 * _DAY)
+
+    assert measure.value == 0.5
+
+
+def test_a_date_less_than_a_week_before_the_end_gives_the_number_of_merges():
+    merged = (8 * _DAY, 9 * _DAY, 9 * _DAY)
+
+    assert merged_per_week(*merged, date=7 * _DAY, end=10 * _DAY).value == 3
+
+
+def test_an_earlier_date_with_the_same_merges_gives_a_lower_value():
+    merged = (30 * _DAY, 31 * _DAY)
+
+    later = merged_per_week(*merged, date=21 * _DAY, end=35 * _DAY)
+    earlier = merged_per_week(*merged, date=7 * _DAY, end=35 * _DAY)
+
+    assert earlier.basis == later.basis
+    assert earlier.value < later.value
+
+
+@pytest.mark.parametrize("end", [0, 15 * _DAY, 700 * _DAY])
+def test_without_a_date_the_value_is_the_same_whatever_the_end(end):
+    assert merged_per_week(_DAY, 15 * _DAY, end=end).value == 1
+
+
 @pytest.mark.parametrize("entry", ["a.py", "a.py (new)", "a.py (removed)"])
 def test_a_note_after_a_path_in_a_plan_is_not_part_of_it(entry):
     assert planned_path(entry) == "a.py"
