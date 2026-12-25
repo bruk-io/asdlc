@@ -475,3 +475,168 @@ def test_a_very_long_cycle_is_reported():
     [(path, message)] = cycles(replacing(a=targets))
     assert path == "intent/a/spec.md"
     assert message.count("a.R") == length
+
+
+def with_unreadable(
+    files: dict[str, str], *unreadable: tuple[str, str]
+) -> tuple[Finding, ...]:
+    """Lint the base plus `files`, told of the entries that could not be read."""
+    texts = BASE | {
+        f"intent/{key.replace('__', '/')}.md": text for key, text in files.items()
+    }
+    for path, _ in unreadable:
+        texts.pop(path, None)
+    return library(texts.items(), unreadable=unreadable)[1]
+
+
+@pytest.mark.parametrize(
+    ("reason", "why"),
+    [
+        ("dangling-symlink", "it is a symlink to a file that is not there"),
+        ("directory", "it is a directory"),
+        ("not-utf-8", "it is not UTF-8 text"),
+        ("permission", "you do not have permission to open it"),
+        ("Too many levels of symbolic links", "Too many levels of symbolic links"),
+    ],
+)
+@pytest.mark.parametrize("path", ["intent/old/tasks/a/plan.md", "intent/old/notes.md"])
+def test_an_unreadable_entry_is_one_finding_that_says_why(path, reason, why):
+    assert with_unreadable({}, (path, reason)) == (
+        Finding(path, "unreadable", f"cannot be read: {why}"),
+    )
+
+
+@pytest.mark.parametrize(
+    "path", ["intent/old/.#intent.md", "intent/new/tasks/a/.#task.md"]
+)
+def test_a_dangling_lock_file_says_nothing(path):
+    files = {"new__spec": SPEC}
+    assert with_unreadable(files, (path, "dangling-symlink")) == with_unreadable(files)
+
+
+def test_a_lock_file_that_cannot_be_read_for_another_reason_is_reported():
+    findings = with_unreadable({}, ("intent/old/.#intent.md", "not-utf-8"))
+    assert [f.rule for f in findings] == ["unreadable"]
+
+
+TWO_STEPS = PLAN + "### Step 1: x\n- delivers: R1\n### Step 2: y\n- delivers: R2\n"
+CHILD = "---\nkind: intent\nauthor: a\nparent: {}\n---\n"
+
+# Each case is the files, the one of them that cannot be read, the rule a readable
+# document breaks when that one is absent, and the intent that rule is about.
+HIDDEN = {
+    "a spec's intent": ({"new__spec": SPEC}, "new__intent", "chain", "new"),
+    "a plan's spec": (
+        {"new__intent": INTENT, "new__plan": PLAN},
+        "new__spec",
+        "chain",
+        "new",
+    ),
+    "a closing's intent": (
+        {"new__closed": CLOSED + "## Why\n\nNot wanted.\n"},
+        "new__intent",
+        "chain",
+        "new",
+    ),
+    "a task's plan.md": (
+        {"old__tasks__a__task": task(9, "R1")},
+        "old__plan",
+        "chain",
+        "old",
+    ),
+    "a task plan's task": (
+        {"old__plan": TWO_STEPS, "old__tasks__a__plan": PLAN},
+        "old__tasks__a__task",
+        "chain",
+        "old",
+    ),
+    "a parent": ({"new__intent": CHILD.format("up")}, "up__intent", "parent", "new"),
+    "a child": (
+        {"old__plan": TWO_STEPS + "### Step 3: z\n- intent: new\n"},
+        "new__intent",
+        "child",
+        "old",
+    ),
+    "a replaced requirement": (
+        {"new__intent": INTENT, "new__spec": SPEC + "### R1: x\n- replaces: up.R1\n"},
+        "up__spec",
+        "replaces",
+        "new",
+    ),
+    "a retired requirement": (
+        {
+            "new__intent": INTENT,
+            "new__spec": "---\nkind: spec\nretires: [up.R1]\n---\n",
+        },
+        "up__spec",
+        "retires",
+        "new",
+    ),
+    "a plan's delivery": (
+        {"old__plan": TWO_STEPS + "### Step 3: z\n- delivers: up.R1\n"},
+        "up__spec",
+        "delivers",
+        "old",
+    ),
+    "a task's delivery": (
+        {"old__plan": TWO_STEPS, "old__tasks__a__task": task(1, "up.R1")}
+        | {"old__tasks__b__task": task(2, "R2")},
+        "up__spec",
+        "delivers",
+        "old",
+    ),
+    "a task's own intent's delivery": (
+        {"new__intent": INTENT, "new__plan": PLAN + "### Step 1: x\n"}
+        | {"new__tasks__a__task": task(1, "R1")},
+        "new__spec",
+        "delivers",
+        "new",
+    ),
+    "a dependency": (
+        {"old__plan": TWO_STEPS, "old__tasks__a__task": task(1, "R1", "depends: [b]\n")}
+        | {"old__tasks__c__task": task(2, "R2")},
+        "old__tasks__b__task",
+        "depends",
+        "old",
+    ),
+    "the task cut from a step": (
+        {"old__plan": TWO_STEPS, "old__tasks__a__task": task(1, "R1")},
+        "old__tasks__b__task",
+        "coverage",
+        "old",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("files", "unread", "rule", "concerned"), HIDDEN.values(), ids=HIDDEN
+)
+def test_a_readable_document_is_not_told_an_unreadable_one_is_missing(
+    files, unread, rule, concerned
+):
+    path = f"intent/{unread.replace('__', '/')}.md"
+    others = {key: text for key, text in files.items() if key != unread}
+    assert rule in [f.rule for f in with_unreadable(others)]
+    (only,) = with_unreadable(others, (path, "not-utf-8"))
+    assert (only.path, only.rule, only.concerns) == (path, "unreadable", (concerned,))
+
+
+def test_an_unreadable_document_does_not_hide_another_fault():
+    files = {"new__spec": SPEC + "### R1: x\n- replaces: old.R9\n"}
+    findings = with_unreadable(files, ("intent/new/intent.md", "directory"))
+    assert [f.rule for f in findings] == ["unreadable", "replaces"]
+
+
+def test_about_an_intent_takes_the_unreadable_document_a_finding_was_left_out_for():
+    findings = with_unreadable(
+        {"new__intent": CHILD.format("up")},
+        ("intent/up/intent.md", "permission"),
+        ("intent/elsewhere/intent.md", "permission"),
+    )
+    assert [f.path for f in about(findings, "new")] == ["intent/up/intent.md"]
+
+
+def test_the_policy_list_does_not_drop_what_could_not_be_read():
+    unreadable = (("intent/old/notes.md", "directory"),)
+    findings = library_under_policies(BASE.items(), None, (), unreadable)[1]
+    assert [f.path for f in findings] == ["intent/old/notes.md"]
