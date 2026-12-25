@@ -11,7 +11,7 @@ This includes a path with square brackets, such as `app/[id]/page.tsx`.
 
 ### R2: A case drafted from a merged pull request allows every file that pull request changed, whatever characters its path holds
 
-This includes square brackets, double quotes, backslashes and tabs.
+This includes square brackets, double quotes, backslashes and tabs. A path that is not UTF-8 is left out, since a case file cannot hold it.
 
 ### R3: Every file that a `may_change` entry allows today is still allowed by it
 
@@ -46,12 +46,12 @@ No requirement in force is ended. `eval-case-starts-before-merge.R3`, that `may_
 ### Q1: Is a hand-written entry with square brackets ever meant as a set of characters?
 - answer: carried
 
-Carried to C1. The code reads such an entry as a set, but does not show whether anyone has meant it that way. None of the committed cases under `.asdlc/evals/` has a bracket in a `may_change` entry.
+Carried to C1, where it is decided: the set reading stays. The code reads such an entry as a set, but does not show whether anyone has meant it that way. None of the committed cases under `.asdlc/evals/` has a bracket in a `may_change` entry.
 
 ### Q2: Should a case file show the path as it is, or in an escaped form?
 - answer: carried
 
-Carried to C2.
+Carried to C2, where it is decided: the path as it is.
 
 ## Areas of concern
 
@@ -60,7 +60,19 @@ Carried to C2.
 
 The entry `app/[id]/page.tsx` will allow that file, and will go on allowing `app/i/page.tsx` and `app/d/page.tsx`. So a case drafted from a pull request can pass a run that changed a file the pull request did not. The intent's constraint keeps what existing patterns allow, so this spec does not take the set reading away. The proposal is to accept this. Ending the set reading, if nobody means it, would change that constraint and needs the intent revised.
 
+**Decided 2026-12-25 by an agent in the owner's place:** accept it: a bracketed entry goes on being read as a set as well as matching its own path.
+
+Reason: it keeps what existing patterns allow, as the intent's constraint asks, and the other files it allows are ones such an entry allows today. The cost is that a drafted case can pass a run that changed one of them.
+
+Not taken: ending the set reading, which changes the constraint and needs the intent revised.
+
 ### C2: The form of a bracketed path in a case file is a choice for a person
 - owner: asdlc-loop
 
 The proposal is the path as it is: it can be read and typed by hand, and drafting needs no escaping. The other form, such as `app/[[]id]/page.tsx`, matches only the one file, so a drafted case would not allow the extra files in C1, but it is harder to read. If that form is chosen, `drafted` escapes each path and the design changes. R1 to R4 hold either way.
+
+**Decided 2026-12-25 by an agent in the owner's place:** the case file shows the path as it is.
+
+Reason: a person reads and edits these files, and drafting needs no escaping.
+
+Not taken: writing `app/[[]id]/page.tsx`, which allows only the one file but is harder to read and to type.
