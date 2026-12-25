@@ -16,6 +16,7 @@ from asdlc.domain.evals import (
     ended,
     environment,
     installed_plugin,
+    interrupted,
     isolation_problem,
     outside,
     rate,
@@ -332,3 +333,11 @@ def test_a_line_edited_to_hold_the_wrong_thing_is_not_a_run(change):
     line = json.dumps(json.loads(recorded(run_of("a", "passed"))) | change)
 
     assert runs(line) == ((), 1)
+
+
+@pytest.mark.parametrize(("cost", "held"), [(0.25, 0.25), (0.0, 0.0), (None, 5.0)])
+def test_an_interrupted_run_failed_at_the_known_cost_or_the_limit(cost, held):
+    outcome = interrupted("a", cost, 5.0, "m-1")
+
+    assert outcome == Outcome("a", "failed", held, "interrupted", "m-1")
+    assert rate([outcome], 1) == 0

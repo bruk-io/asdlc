@@ -274,7 +274,7 @@ def test_a_fetch_gives_up_at_its_limit(remote, monkeypatch):
 
 def test_documents_are_read_at_a_ref_and_not_from_the_working_tree(remote):
     (remote / "intent" / "claims" / "spec.md").write_text("changed, not committed\n")
-    read = git.document_texts_at(remote, "origin/main")
+    read, _ = git.document_texts_at(remote, "origin/main")
     documents = sorted(path for path in ACCEPTED if path.endswith(".md"))
     assert [path for path, _ in read] == documents
     assert dict(read)["intent/claims/spec.md"] == ACCEPTED["intent/claims/spec.md"]
@@ -290,9 +290,9 @@ def test_each_document_at_a_ref_has_the_text_a_read_of_its_file_gives(remote):
     notes = {"intent/claims/notes.txt": "not a document\n"}
     commit_files(remote, odd | notes, "three odd documents, and one file that is none")
 
-    read = git.document_texts_at(remote, "main")
+    read, unreadable = git.document_texts_at(remote, "main")
 
-    assert (read, ()) == files.document_texts(remote)
+    assert (read, unreadable) == files.document_texts(remote)
     assert len(read) == 8
     assert [dict(read)[path] for path in odd] == [
         "",
@@ -307,7 +307,7 @@ def test_a_submodule_named_like_a_document_is_left_out_and_the_rest_are_whole(re
     run_git(remote, "update-index", "--add", "--cacheinfo", entry)
     run_git(remote, "commit", "-q", "-m", "a submodule named like a document")
 
-    read = git.document_texts_at(remote, "main")
+    read, _ = git.document_texts_at(remote, "main")
 
     documents = {path: ACCEPTED[path] for path in ACCEPTED if path.endswith(".md")}
     assert dict(read) == documents
@@ -318,10 +318,24 @@ def test_documents_below_a_prefix_come_with_paths_from_that_prefix(remote):
     intent = "---\nkind: intent\nauthor: a\n---\n"
     commit_files(remote, {"examples/demo/intent/x/intent.md": intent}, "an example")
     assert git.document_texts_at(remote, "main", "examples/demo/") == (
-        ("intent/x/intent.md", intent),
+        (("intent/x/intent.md", intent),),
+        (),
     )
-    assert git.document_texts_at(remote, "origin/main", "examples/demo/") == ()
-    assert git.document_texts_at(remote, "no-such-ref") == ()
+    assert git.document_texts_at(remote, "origin/main", "examples/demo/") == ((), ())
+    assert git.document_texts_at(remote, "no-such-ref") == ((), ())
+
+
+def test_a_file_at_a_ref_that_is_not_utf8_is_handed_back_beside_the_others(remote):
+    # It sorts between two documents, so it is in mid-batch.
+    (remote / "intent" / "claims" / "notes.md").write_bytes(b"caf\xe9\n")
+    run_git(remote, "add", "-A")
+    run_git(remote, "commit", "-q", "-m", "a file that is not UTF-8")
+
+    read, unreadable = git.document_texts_at(remote, "main")
+
+    assert unreadable == (("intent/claims/notes.md", "not-utf-8"),)
+    documents = {path: ACCEPTED[path] for path in ACCEPTED if path.endswith(".md")}
+    assert dict(read) == documents
 
 
 def test_a_file_is_read_at_a_ref_and_is_none_when_the_ref_has_none(remote):
