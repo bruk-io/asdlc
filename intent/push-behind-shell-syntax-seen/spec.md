@@ -11,7 +11,7 @@ kind: spec
 
 ### R2: A command that pushes nothing is not refused by the new reading
 
-A push that is only text is not judged: quoted words, a comment, the body of a here-document, and a `$(...)` that single quotes or a backslash keep the shell from running.
+A push that is only text is not judged: quoted words, the words after a quoted or escaped `;`, `|`, `&` or parenthesis, a comment, plain text in the body of a here-document, anything in a body whose delimiter is quoted or escaped, and, outside a body, a `$(...)` that single quotes or a backslash keep the shell from running.
 
 ### R3: A line with one plain push and no `cd`, `pushd` or `popd` is judged as now
 - replaces: guard-ignores-cd.R6
@@ -25,10 +25,13 @@ A plain push is `git push` or `git -C <folder> push`, with nothing before it but
 What the code does today, read on `main`: `push_folder` in `src/asdlc/domain/shell.py` splits a line at `&&`, `||`, `;`, `|` and new lines, and returns the first part that begins with `git push`. `parts`, in the same file, also splits at `&` and parentheses and drops `then`, `time`, `env` and the like, and finds the push in all five forms.
 
 - `src/asdlc/domain/shell.py`: a function that gives the folder of every `git push` in a line replaces `push_folder`. It finds the commands as `parts` does, so there is one reading (R1). A push's folder is what its own `git -C` says, or the folder the line is run in (R3). It does not follow `cd`: that is `guard-ignores-cd`'s work.
-- The same function does not read a `$(...)` that is in single quotes or behind a backslash. `parts` reads both today, so without this `echo '$(git push)'` would be judged (R2). The merge gate's reading in `src/asdlc/domain/merge.py` is left as it is.
+- The same function does not read a `$(...)` that is in single quotes or behind a backslash. `parts` reads both today, so without this `echo '$(git push)'` would be judged (R2).
+- In the same function, a `;`, `|`, `&` or parenthesis that is quoted or escaped is a word and does not start a command. `parts` loses the quoting, so it finds a `git push` in `echo ";" git push` and `grep -E "|" git push`, where `push_folder` finds none (R2).
+- Nor does it read as commands a body whose delimiter is quoted or escaped. `parts` drops the body after `<<'EOF'`, but reads the one after `<<\EOF` or `<<'END-1'` (R2).
+- `parts` reads for the merge gate as it does today.
 - `plugins/asdlc/hooks/hooks.json`: the two guard handlers, with their `if` filters, become one handler with none. The guard then starts for every Bash command and returns without judging when the line holds no push, as the merge gate does (R1). This does not depend on what an `if` filter matches.
 - `src/asdlc/cli.py`: `_guard_hook` judges each folder as it judges one now, and denies the line when any of them is denied.
-- `tests/domain/test_shell.py` covers the five forms, the plain pushes and the text that only mentions a push. `tests/test_gate.py` covers that the guard's handler has no filter.
+- `tests/domain/test_shell.py` covers the five forms, the plain pushes and the text that only mentions a push, among it each of `;`, `|`, `&` and both parentheses, quoted and escaped, before `git push`, and a here-document with each kind of quoted or escaped delimiter. `tests/test_gate.py` covers that the guard's handler has no filter.
 
 ## How each constraint in the intent is met
 
@@ -64,9 +67,9 @@ The constraint says a plain push is judged as now. Today only the first push a l
 ### C4: This and `guard-ignores-cd` change the same reading
 - owner: Bruk Habtu
 
-`guard-ignores-cd` is accepted and not built. Its design keeps `push_folder` for a line with no `cd`, `pushd`, `popd` or `git -C`, and keeps the `if` filters. This spec replaces both. Until it is built, `cd x && (git push)` is judged in the session's folder, as `cd x && git push` is today, so such a line can be refused, or let through, for the wrong checkout. Proposed: build this first, and have the plan of `guard-ignores-cd` start from its reading.
+`guard-ignores-cd` is accepted and not built. Its design keeps `push_folder` for a line with no `cd`, `pushd`, `popd` or `git -C`, and keeps the `if` filters. This spec replaces both. Its plan was merged in pull request 221. Step 2 of that plan delivers `guard-ignores-cd.R6`, which this spec ends, builds `push_folders` on an unchanged `push_folder`, and stops if the guard does not start with the `if` filters. Until it is built, `cd x && (git push)` is judged in the session's folder, as `cd x && git push` is today, so such a line can be refused, or let through, for the wrong checkout. Proposed: build this first, and revise that plan, to start from this reading, before its tasks are cut.
 
 ### C5: Other ways of writing a push are still not judged
 - owner: Bruk Habtu
 
-`time -p git push`, `env -i git push`, `bash -c`, backticks, an alias and a script are outside the five forms. `git -c k=v push` and `git --no-pager push` are read as pushes, and with no filter the guard now starts for them. Proposed: leave the rest to intents of their own, among them those in pull requests 232 and 237, which are about the merge gate.
+`time -p git push`, `env -i git push`, `bash -c`, backticks, an alias and a script are outside the five forms. A `$(git push)` in the body of a here-document whose delimiter is not quoted is run by the shell and is not judged, because `parts` drops every body it finds. `git -c k=v push` and `git --no-pager push` are read as pushes, and with no filter the guard now starts for them. Proposed: leave the rest to intents of their own, among them those in pull requests 232 and 237, which are about the merge gate.
