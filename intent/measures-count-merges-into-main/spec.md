@@ -62,7 +62,7 @@ The intent's second outcome asks that work which reached `main` is still counted
 ### C3: What the survival rate makes of an intent's pull request whose work is not on `main`
 - owner: Bruk Habtu
 
-`intent-survival` is a share of closed intent pull requests. Under this design one merged into another branch, whose work `main` does not hold, counts as not survived, even if that branch is merged into `main` later. Proposed: keep that, since a document is accepted when it is on `main`. The other choice is to leave such a pull request out of the share while its work is not there.
+`intent-survival` is a share of closed intent pull requests. Under this design one merged into another branch counts as not survived only while `main` does not hold its work, and counts as survived once it does. Work that reaches `main` only by squash, rebase or cherry-pick is C2. Proposed: keep that, since a document is accepted when it is on `main`. The other choice is to leave such a pull request out of the share until then.
 
 ### C4: In a shallow clone, work that reached `main` can read as not there
 - owner: Bruk Habtu
