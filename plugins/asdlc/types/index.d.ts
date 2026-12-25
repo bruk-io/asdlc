@@ -1,5 +1,5 @@
-export type Stage = 'intent' | 'spec' | 'plan' | 'tasks' | 'built'
-export type TaskState = 'waiting' | 'ready' | 'claimed' | 'in review' | 'done'
+export type Stage = 'intent' | 'spec' | 'plan' | 'tasks' | 'built' | 'closed'
+export type TaskState = 'waiting' | 'ready' | 'claimed' | 'in review' | 'done' | 'closed'
 
 export type Intent = {
   slug: string
