@@ -19,7 +19,9 @@ kind: plan
 
 ### Step 1: Read the names of the programs a check line runs
 
-Groundwork for step 2. Add `programs(line: str) -> tuple[str, ...]` to `src/asdlc/domain/shell.py`: the name of every program the line runs, in order, or an empty tuple when the whole line is left out. Leave `parts`, `push_folder` and their helpers as they are. `parts` cannot serve: it gives options of `command`, `env`, `time` and `exec` as programs, gives words after `$(...)` or a quoted `;` as programs, takes `elif` for a program and drops the assignments this reader has to see. `_as_read` can be reused as it is to drop comments, backslash line breaks and here-document bodies. `_commands` cannot, since what it returns no longer says whether a `;` was quoted.
+Groundwork for step 2. Add `programs(line: str) -> tuple[str, ...]` to `src/asdlc/domain/shell.py`: the name of every program the line runs, in order, or an empty tuple when the whole line is left out. Leave `parts`, `push_folder` and their helpers as they are. `parts` cannot serve: it gives options of `command`, `env`, `time` and `exec` as programs, gives words after `$(...)` or a quoted `;` as programs, takes `elif` for a program and drops the assignments this reader has to see. `_as_read` cannot serve either: it keeps the whole body after a delimiter such as `<<\EOF`, `<<'END-1'` or `<<"END.TXT"`, and it ends a plain `<<EOF` body at an indented `  EOF` line, which `sh` does not, so lines of a body would be read as commands. It stays as it is, because what `parts` answers must not change: the merge gate reads it. `_commands` cannot serve, since what it returns no longer says whether a `;` was quoted.
+
+The new function drops comments and backslash line breaks, and skips here-document bodies, itself. It takes a delimiter as `sh` does, whatever characters it holds and however it is quoted or escaped. A body ends only at a line that is the delimiter and nothing else, after leading tabs alone for `<<-`, and one that is never closed runs to the end. Where the delimiter is neither quoted nor escaped, a backslash line break in the body joins the two lines before they are compared with it. `<<<` is a redirection, not a here-document.
 
 The function reads the whole line before it gives any name. It tracks single quotes, double quotes and backslashes, so that a quoted or escaped character never separates commands. It splits at `&&`, `||`, `;`, `&`, `|`, a newline and the parentheses of a subshell. It passes over redirections (with their descriptor and target), leading assignments and the words `!`, `{`, `}`, `if`, `then`, `elif`, `else`, `fi`, `while`, `until`, `do` and `done`.
 
@@ -37,7 +39,7 @@ The word `install` counts wherever it is a whole word of the line. The other wor
 
 For `command`, `env`, `exec`, `nohup`, `sudo`, `time`, `timeout` and `xargs` it gives that name, and then, when no option follows it, the name of the program it runs: after the duration for `timeout`, and after any assignments for `env`. When an option follows it, nothing after the outer name is given from that command.
 
-Tests in `tests/domain/test_shell.py`: one for each separator and each passed-over word, one for each item of the list above with a command before and after it, and the wrapper cases with and without an option.
+Tests in `tests/domain/test_shell.py`: one for each separator and each passed-over word, one for each item of the list above with a command before and after it, and the wrapper cases with and without an option. For here-documents, a command before and after a body for each of `<<\EOF`, `<<'END-1'`, `<<"END.TXT"`, `<<-EOF` closed by a line indented with a tab, a plain `<<EOF` body that holds an indented `  EOF` line, and one with a backslash line break before an `EOF` line, showing that no line of a body is given as a program.
 
 ### Step 2: Refuse a case whose check names a program that does not exist
 - delivers: R1, R2, R4, R6
