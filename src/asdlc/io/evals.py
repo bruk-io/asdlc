@@ -205,6 +205,9 @@ def make_copy(source: Path, start: str, folder: Path) -> bool:
     """
     steps = (
         ("init", "-q", "-b", "main"),
+        # Maintenance runs detached, and would change the copy as it is copied.
+        ("config", "maintenance.auto", "false"),
+        ("config", "gc.auto", "0"),
         ("fetch", "-q", "--no-tags", str(source), start),
         ("checkout", "-q", "-B", "main", "FETCH_HEAD"),
     )
@@ -278,6 +281,20 @@ def restore_git(folder: Path, clean: Path) -> None:
     """Put a clean copy's `.git` in place of whatever a run left in its own."""
     _remove(folder / ".git")
     shutil.copytree(clean / ".git", folder / ".git", symlinks=True)
+
+
+def history(folder: Path) -> tuple[str | None, str | None]:
+    """Give what `HEAD` and every ref of a repository point at.
+
+    They are what `git rev-parse HEAD` and `git for-each-ref` printed, each None
+    when it failed.
+    """
+    return _git(folder, "rev-parse", "HEAD"), _git(folder, "for-each-ref")
+
+
+def connected(folder: Path) -> bool:
+    """Say whether every object that a repository's history needs is there."""
+    return _git(folder, "fsck", "--connectivity-only") is not None
 
 
 def file_bytes(root: Path, commit: str, path: str) -> bytes | None:

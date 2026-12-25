@@ -416,8 +416,14 @@ def test_a_replaces_line_under_its_heading_is_read_and_not_reported(lines):
 
 @pytest.mark.parametrize(
     ("opening", "closing"),
-    [("```", "```"), ("  ```text", "  ```"), ("~~~", "~~~")],
-    ids=["backticks", "indented", "tildes"],
+    [
+        ("```", "```"),
+        ("  ```text", "  ```"),
+        ("\t```", "\t```"),
+        ("\t~~~", "\t~~~"),
+        ("~~~", "~~~"),
+    ],
+    ids=["backticks", "indented", "tab-backticks", "tab-tildes", "tildes"],
 )
 @pytest.mark.parametrize(("shape", "line"), UNREAD)
 def test_a_replaces_line_inside_a_code_fence_is_an_example(
@@ -611,3 +617,50 @@ def test_a_heading_inside_a_fence_of_three_backticks_is_not_judged():
         "- owner: <who decides>\n```\n"
     )
     assert placeholders_in("intent/a/spec.md", text) == []
+
+
+SPEC_FRONT = "---\nkind: spec\n---\n"
+
+
+def test_a_heading_inside_a_tilde_fence_is_not_read():
+    text = SPEC_FRONT + (
+        "# Spec: x\n### R1: real\n~~~\n### R1: example\n## Design\n~~~\n"
+    )
+    document, findings = documents.parse("intent/x/spec.md", text)
+    assert findings == ()
+    assert [(item.number, item.title) for item in document.items] == [(1, "real")]
+    assert "Design" not in document.sections
+
+
+def test_nothing_in_a_four_backtick_fence_around_a_block_is_read():
+    headings = (
+        "### R7: example\n### Q7: example\n### C7: example\n### R 7\n"
+        "## Design\n# Spec: example\n"
+    )
+    text = SPEC_FRONT + f"````\n```\n{headings}```\n{headings}````\n"
+    document, findings = documents.parse("intent/x/spec.md", text)
+    assert findings == ()
+    assert document.items == ()
+    assert document.sections == {}
+    assert document.title == ""
+
+
+def test_headings_in_a_three_backtick_fence_are_text_the_title_too():
+    text = SPEC_FRONT + (
+        "```\n# Spec: example\n## Design\n### R7: example\n```\n# Spec: real\n"
+    )
+    document, findings = documents.parse("intent/x/spec.md", text)
+    assert findings == ()
+    assert document.items == ()
+    assert document.sections == {}
+    assert document.title == "real"
+
+
+@pytest.mark.parametrize("run", ["```", "~~~", "````"])
+def test_what_follows_a_closed_fence_is_read(run):
+    text = SPEC_FRONT + f"{run}\nx\n{run}\n# Spec: real\n## Design\n### R1: a\n"
+    document, findings = documents.parse("intent/x/spec.md", text)
+    assert findings == ()
+    assert [item.title for item in document.items] == ["a"]
+    assert list(document.sections) == ["Design"]
+    assert document.title == "real"
