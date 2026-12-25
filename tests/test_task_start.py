@@ -429,6 +429,28 @@ def test_a_branch_a_start_left_is_used_again_with_the_start_commit_it_has(remote
     assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
 
 
+def test_a_branch_with_an_unpushed_merge_commit_is_refused_and_left_as_it_was(
+    remote, gh
+):
+    git(remote, "switch", "-q", "--no-track", "-c", BRANCH, "origin/main")
+    git(remote, "commit", "-q", "--allow-empty", "-m", SUBJECT)
+    other = second_clone(remote)
+    commit_files(other, {"api/status.py": "status = 'ok'\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    git(remote, "fetch", "-q", "origin")
+    git(remote, "merge", "-q", "--no-ff", "--no-commit", "origin/main")
+    (remote / "work.py").write_text("x = 1\n")
+    git(remote, "add", "work.py")
+    git(remote, "commit", "-q", "-m", "merge main, with work")
+    git(remote, "switch", "-q", "main")
+    before = everything(remote, gh)
+
+    failed(start(remote), BRANCH, "holds a merge commit", "Rename it or delete it")
+
+    assert everything(remote, gh) == before
+    assert opened(gh) == []
+
+
 def test_a_fetch_that_fails_starts_nothing(remote, gh):
     git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
 
