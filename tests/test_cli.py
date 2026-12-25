@@ -12,6 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
+from asdlc.io.git import fetch_branch
 from tests.conftest import (
     ACCEPTED,
     calls,
@@ -793,6 +794,75 @@ def test_only_the_task_commands_fetch(remote):
 
 ENDPOINT = "task/claims/01-endpoint"
 LINK = "https://example.invalid/pull/7"
+
+
+def single_branch_clone(remote: Path, name: str) -> Path:
+    """Give a `--single-branch` clone of the `remote` fixture's origin.
+
+    Its `asdlc.gh` names a program that is not there, so no real `gh` is run.
+    """
+    folder = remote.parent / name
+    gh = f"asdlc.gh={remote.parent / 'gh' / 'gh'}"
+    origin = remote.parent / "origin.git"
+    git(remote.parent, "clone", "-q", "--single-branch", "-c", gh, origin, folder)
+    return folder
+
+
+def holding_a_deleted_branch(remote: Path) -> Path:
+    """Give a narrow clone that brought a task's branch in, since deleted."""
+    git(remote, "push", "-q", "origin", f"main:{ENDPOINT}")
+    narrow = single_branch_clone(remote, "narrow")
+    assert fetch_branch(narrow, ENDPOINT, 20) is True
+    git(remote, "push", "-q", "origin", "--delete", ENDPOINT)
+    return narrow
+
+
+def held_refs(root: Path) -> list[str]:
+    return git(root, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("task", "list"), ("task", "show", "claims/01-endpoint")],
+    ids=["list", "show"],
+)
+def test_a_narrow_clone_stops_reading_a_deleted_branch_as_a_claim(remote, command):
+    narrow = holding_a_deleted_branch(remote)
+    never = single_branch_clone(remote, "never")
+
+    assert shown_json(narrow, *command) == shown_json(never, *command)
+    assert f"refs/remotes/origin/{ENDPOINT}" not in held_refs(narrow)
+
+
+def answering_once(narrow: Path) -> None:
+    """Have the remote answer the fetch, and nothing that is asked after it."""
+    program = narrow.parent / "once.sh"
+    program.write_text(
+        '#!/bin/sh\nmkdir "$0.asked" 2>/dev/null || exit 1\nexec git-upload-pack "$@"\n'
+    )
+    program.chmod(0o755)
+    git(narrow, "config", "remote.origin.uploadpack", str(program))
+
+
+@pytest.mark.parametrize(
+    ("command", "status"),
+    [
+        (("task", "list"), 0),
+        (("task", "start", "claims/02-panel"), 1),
+    ],
+    ids=["list", "start"],
+)
+def test_no_ref_is_removed_when_the_remote_does_not_say_what_it_has(
+    remote, command, status
+):
+    narrow = holding_a_deleted_branch(remote)
+    answering_once(narrow)
+
+    done = run(*command, "--root", narrow)
+
+    assert done.exit_code == status, done.output
+    assert "could not fetch from the remote" in done.stderr
+    assert f"refs/remotes/origin/{ENDPOINT}" in held_refs(narrow)
 
 
 def shown_json(root, *command: str):
