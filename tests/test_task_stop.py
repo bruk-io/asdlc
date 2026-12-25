@@ -181,15 +181,21 @@ def test_a_conflict_is_left_and_named_and_nothing_is_pushed(started, gh):
     assert (theirs(started), comments(gh)) == (before, [])
 
 
-def test_a_denied_file_is_printed_and_nothing_is_pushed_or_merged(started, gh):
+@pytest.mark.parametrize("flags", [(), ("--json",), ("-q",)])
+def test_a_denied_file_is_printed_and_nothing_is_pushed_or_merged(started, gh, flags):
     checks_on_main(started, "echo again\n")
     commit_files(started, {"intent/claims/spec.md": "changed\n"}, "spec")
     before, mine = theirs(started), head(started)
 
-    done = stop(started)
+    done = stop(started, *flags)
 
     assert done.exit_code == 1, done.output
-    assert done.stdout.startswith("deny\tintent/claims/spec.md\t")
+    assert done.stdout == ""
+    assert (
+        "deny\tintent/claims/spec.md\ta task changes its own plan and, when it must, "
+        "its intent's plan. intent/claims/spec.md is another "
+        "document, and changes on a branch of its own\n" in done.stderr
+    )
     assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
 
 
