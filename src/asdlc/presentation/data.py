@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from asdlc.domain.documents import Finding
 from asdlc.domain.evals import Case
 from asdlc.domain.guard import Ruling
-from asdlc.domain.measures import Measure
+from asdlc.domain.measures import Change, Measure
 from asdlc.domain.requirements import Requirement
 from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
@@ -80,6 +80,10 @@ def measure(found: Measure) -> dict[str, object]:
         "parts": dict(found.parts),
         "stand_in": i.stand_in,
     }
+
+
+def change(found: Change) -> dict[str, object]:
+    return {"what": found.what, "number": found.number, "when": found.when}
 
 
 def case(found: Case) -> dict[str, object]:

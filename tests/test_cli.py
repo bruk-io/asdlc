@@ -666,3 +666,24 @@ def test_measure_list_gives_a_line_for_every_indicator(repository):
 
 def test_measure_list_outside_a_repository_is_status_4(tmp_path):
     assert run("measure", "list", "--root", tmp_path).exit_code == 4
+
+
+def test_measure_show_prints_the_changes_behind_a_value_and_since_limits_them(
+    repository,
+):
+    commit_files(repository, {"CLAUDE.md": "x"}, "note it")
+
+    shown = run("measure", "show", "repeated-mistakes", "--root", repository)
+    none = run(
+        *("measure", "show", "repeated-mistakes", "--root", repository),
+        *("--since", "2999-01-01"),
+    )
+
+    assert (shown.exit_code, len(shown.stdout.splitlines())) == (0, 1)
+    assert (none.exit_code, none.stdout) == (0, "")
+
+
+def test_measure_show_of_an_unknown_name_is_status_3(repository):
+    done = run("measure", "show", "speed", "--root", repository)
+
+    assert done.exit_code == 3
