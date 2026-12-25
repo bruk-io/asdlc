@@ -5,13 +5,24 @@ edit. The standard library reads TOML and does not write it, so the little that 
 case holds is written here.
 """
 
+import json
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
 FOLDER = ".asdlc/evals"
-_LISTS = ("checks", "may_change", "grading")
+_LISTS = ("checks", "may_change", "grading", "allow")
+CEILING = 15.0
+RUN_LIMIT = 4.0
+# Held back from the ceiling: `claude` looks at its budget between turns only.
+RESERVE = 1.0
+LEAST = 0.5
+TOOLS = "Bash,Read,Edit,Write,Glob,Grep,Skill"
+_PASSED_ON = ("HOME", "USER", "PATH", "TMPDIR", "LANG")
+# Keys of a project's settings that would give a run more than it is meant to have.
+_WIDENS = ("allow", "defaultMode", "additionalDirectories")
 _ESCAPES = {"\\": "\\\\", '"': '\\"', "\r": "\\r"}
 
 
@@ -32,6 +43,7 @@ class Case:
     may_change: tuple[str, ...]
     graded_at: str = ""
     grading: tuple[str, ...] = ()
+    allow: tuple[str, ...] = ()  # commands a run may use besides the checks
 
 
 def _escaped(character: str) -> str:
@@ -65,6 +77,7 @@ def written(case: Case) -> str:
         f"may_change = {_list(case.may_change)}",
         f"graded_at = {_text(case.graded_at)}",
         f"grading = {_list(case.grading)}",
+        f"allow = {_list(case.allow)}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -96,6 +109,7 @@ def read(name: str, text: str) -> Case | str:
         tuple(lists["may_change"]),
         graded_at,
         tuple(lists["grading"]),
+        tuple(lists["allow"]),
     )
 
 
@@ -144,3 +158,145 @@ def drafted(name: str, pull: Merged, checks: Sequence[str]) -> Case:
         path for status, path in pull.changed if status != "D" and _is_test(path)
     )
     return Case(name, prompt, pull.start, tuple(checks), changed, pull.merge, tests)
+
+
+def environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """Give the variables a run and its checks get: nothing a shell exported."""
+    kept = {name: environ[name] for name in _PASSED_ON if name in environ}
+    return kept | {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+
+def command(
+    program: str, case: Case, plugin: str, limit: float, model: str = ""
+) -> list[str]:
+    """Give the command for one run, as `docs/eval-isolation.md` records it."""
+    allowed = [f"Bash({line}:*)" for line in (*case.checks, *case.allow)]
+    return [
+        program,
+        *("-p", case.prompt),
+        *("--setting-sources", "project"),
+        "--strict-mcp-config",
+        *("--permission-mode", "default"),
+        *("--tools", TOOLS),
+        *("--allowedTools", "Edit(./**)", *allowed),
+        *("--disallowedTools", "Edit(./.claude/**)", "Edit(./.git/**)"),
+        *("--plugin-dir", plugin),
+        *("--max-budget-usd", f"{limit:.2f}"),
+        *("--output-format", "stream-json", "--verbose"),
+        *(("--model", model) if model else ()),
+    ]
+
+
+def run_limit(spent: float, ceiling: float = CEILING) -> float | None:
+    """Give the most the next run may cost; None when none may start."""
+    limit = min(RUN_LIMIT, ceiling - spent - RESERVE)
+    return limit if limit >= LEAST else None
+
+
+def settings_problem(text: str | None) -> str | None:
+    """Say why a project's `.claude/settings.json` keeps a run from being limited."""
+    if text is None:
+        return None
+    try:
+        held = json.loads(text)
+        permissions = held.get("permissions", {})
+        found = [f"permissions.{key}" for key in _WIDENS if permissions.get(key)]
+        found += ["env"] if held.get("env") else []
+    except ValueError, AttributeError:
+        return ".claude/settings.json cannot be read, so what it allows is not known"
+    if not found:
+        return None
+    return (
+        f".claude/settings.json sets {', '.join(found)}, which would give a run more "
+        "than the case allows"
+    )
+
+
+def _events(lines: Sequence[str]) -> list[dict]:
+    events = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def isolation_problem(line: str) -> str | None:
+    """Say what a line of a run's output shows is not isolated; None when nothing."""
+    for event in _events([line]):
+        if event.get("type") != "system" or event.get("subtype") != "init":
+            continue
+        if event.get("permissionMode") != "default":
+            return f"the run's permission mode is {event.get('permissionMode')!r}"
+        if event.get("mcp_servers") != []:
+            return "the run has MCP servers"
+        extra = set(event.get("tools") or ()) - set(TOOLS.split(","))
+        if extra:
+            return f"the run has tools it was not given: {', '.join(sorted(extra))}"
+    return None
+
+
+@dataclass(frozen=True)
+class Ended:
+    """What a run's output says of how it went."""
+
+    started: bool  # it said how it was set up
+    cost: float | None
+    error: str
+
+
+def ended(lines: Sequence[str]) -> Ended:
+    """Read a run's output: whether it started, what it cost, and how it ended."""
+    events = _events(lines)
+    started = any(e.get("subtype") == "init" for e in events)
+    for event in reversed(events):
+        if event.get("type") == "result":
+            cost = event.get("total_cost_usd")
+            error = event.get("subtype", "error") if event.get("is_error") else ""
+            known = cost if isinstance(cost, int | float) else None
+            return Ended(started, known, error)
+    return Ended(started, None, "it gave no result")
+
+
+def outside(changed: Sequence[str], may_change: Sequence[str]) -> tuple[str, ...]:
+    """Give the changed files no pattern of `may_change` covers."""
+    return tuple(
+        path
+        for path in sorted(changed)
+        if not any(
+            fnmatchcase(path, pattern)
+            or (pattern.endswith("/") and path.startswith(pattern))
+            for pattern in may_change
+        )
+    )
+
+
+def installed_plugin(text: str | None) -> str | None:
+    """Give the folder of the installed `asdlc` plugin, from Claude Code's record."""
+    try:
+        plugins = json.loads(text or "")["plugins"]
+        for key, installs in plugins.items():
+            if key.partition("@")[0] == "asdlc":
+                return installs[0]["installPath"]
+    except ValueError, KeyError, TypeError, IndexError, AttributeError:
+        return None
+    return None
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """How one run of a case came out: `passed`, `failed` or `refused`."""
+
+    case: str
+    verdict: str
+    cost: float = 0.0
+    why: str = ""
+
+
+def rate(outcomes: Sequence[Outcome], asked: int) -> float:
+    """Give the share of the runs asked for that passed: one not run did not."""
+    passed = sum(outcome.verdict == "passed" for outcome in outcomes)
+    return passed / asked if asked else 0.0

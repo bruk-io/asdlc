@@ -1,8 +1,26 @@
 """Eval cases: written, read back, and drafted from a merged pull request."""
 
+import json
+
 import pytest
 
-from asdlc.domain.evals import Case, Merged, drafted, read, written
+from asdlc.domain.evals import (
+    Case,
+    Merged,
+    Outcome,
+    command,
+    drafted,
+    ended,
+    environment,
+    installed_plugin,
+    isolation_problem,
+    outside,
+    rate,
+    read,
+    run_limit,
+    settings_problem,
+    written,
+)
 
 CASE = Case(
     "panel",
@@ -12,6 +30,7 @@ CASE = Case(
     ("src/a.py", "tests/test_a.py"),
     "def456",
     ("tests/test_a.py",),
+    ("uv run pytest",),
 )
 
 
@@ -75,3 +94,98 @@ def test_a_tasks_case_is_prompted_with_the_task():
 
     assert case.prompt.startswith("Build the task claims/01-x.")
     assert case.prompt.endswith("# Task: Do it")
+
+
+def test_a_run_gets_no_variable_a_shell_exported():
+    env = environment({"HOME": "/h", "PATH": "/p", "API_TOKEN": "secret"})
+
+    assert env == {"HOME": "/h", "PATH": "/p", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+
+def test_a_run_is_limited_to_its_folder_its_checks_and_what_the_case_allows():
+    given = command("claude", CASE, "/plugin", 3.5, "haiku")
+    flags = " ".join(given)
+
+    assert "--setting-sources project --strict-mcp-config" in flags
+    assert "--permission-mode default" in flags
+    assert "--max-budget-usd 3.50" in flags
+    assert "Edit(./.claude/**)" in given
+    assert "Bash(uv run pytest:*)" in given
+    assert given[-2:] == ["--model", "haiku"]
+
+
+@pytest.mark.parametrize("ceiling", [0, 1.4, 1.5, 5, 15, 40])
+def test_the_limits_given_never_add_up_past_the_ceiling_less_the_reserve(ceiling):
+    spent = 0.0
+    while (limit := run_limit(spent, ceiling)) is not None:
+        assert limit <= 4
+        spent += limit
+
+    assert spent <= max(ceiling - 1, 0)
+
+
+@pytest.mark.parametrize(
+    ("settings", "widens"),
+    [
+        (None, False),
+        ({"permissions": {"deny": ["x"]}, "hooks": {}}, False),
+        ({"permissions": {"allow": ["Bash(*)"]}}, True),
+        ({"permissions": {"defaultMode": "bypassPermissions"}}, True),
+        ({"permissions": {"additionalDirectories": ["/"]}}, True),
+        ({"env": {"A": "b"}}, True),
+        ("not json {", True),
+    ],
+)
+def test_settings_that_would_widen_a_run_are_a_reason_not_to_start(settings, widens):
+    text = settings if settings is None or isinstance(settings, str) else None
+    if isinstance(settings, dict):
+        text = json.dumps(settings)
+
+    assert (settings_problem(text) is not None) == widens
+
+
+def init(**changes) -> str:
+    said = {"permissionMode": "default", "mcp_servers": [], "tools": ["Bash"]}
+    return json.dumps({"type": "system", "subtype": "init"} | said | changes)
+
+
+@pytest.mark.parametrize(
+    ("line", "isolated"),
+    [
+        (init(), True),
+        ("a warning on stderr", True),
+        (init(permissionMode="acceptEdits"), False),
+        (init(mcp_servers=[{"name": "x"}]), False),
+        (init(tools=["Bash", "SendMessage"]), False),
+    ],
+)
+def test_what_a_run_says_of_itself_must_show_it_is_isolated(line, isolated):
+    assert (isolation_problem(line) is None) == isolated
+
+
+def test_a_runs_cost_and_end_are_read_from_its_result():
+    result = json.dumps(
+        {"type": "result", "total_cost_usd": 0.5, "is_error": True, "subtype": "max"}
+    )
+
+    how = ended([init(), result])
+
+    assert (how.started, how.cost, how.error) == (True, 0.5, "max")
+    assert ended([]).cost is None
+
+
+def test_a_change_is_outside_unless_a_pattern_or_a_folder_covers_it():
+    changed = ["src/a.py", "cases/x/y.toml", "docs/a.md", "justfile"]
+
+    assert outside(changed, ["src/a.py", "cases/", "docs/*.md"]) == ("justfile",)
+
+
+def test_a_run_not_made_did_not_pass():
+    assert rate([Outcome("a", "passed"), Outcome("b", "failed")], 4) == 0.25
+
+
+def test_the_installed_plugin_is_found_in_claude_codes_record():
+    record = {"plugins": {"asdlc@asdlc": [{"installPath": "/x"}]}}
+
+    assert installed_plugin(json.dumps(record)) == "/x"
+    assert installed_plugin("{}") is None
