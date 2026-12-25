@@ -509,15 +509,19 @@ def test_intent_new_records_one_start_however_often_it_is_asked(repository):
     assert git(repository, "rev-list", "--count", "main..HEAD").strip() == "1"
 
 
+@pytest.mark.parametrize("there", [False, True], ids=["no branch", "branch there"])
 def test_intent_new_writes_nothing_when_git_cannot_tell_who_commits(
-    repository, monkeypatch
+    repository, monkeypatch, there
 ):
+    if there:
+        # With no commit ahead of main, the start is still to be recorded.
+        git(repository, "branch", "intent/slow-claims")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     git(repository, "config", "user.useConfigOnly", "true")
-    done = run("intent", "new", "slow-claims", "--author", "Dana", "--root", repository)
-    assert done.exit_code == 1
-    assert "user.name and user.email" in done.stderr
+    command = ("intent", "new", "slow-claims", "--author", "Dana")
+
+    refused_leaving_all_as_it_was(repository, command, 1, "user.name and user.email")
     assert not (repository / "intent" / "slow-claims" / "intent.md").exists()
 
 
@@ -554,6 +558,116 @@ def test_intent_new_with_no_root_writes_at_the_top(repository, monkeypatch):
     assert (repository / done.stdout.strip()).is_file()
     branch = git(repository, "branch", "--show-current").strip()
     assert branch == "intent/slow-claims"
+
+
+# Each is refused because what it would write is on main, or names no step: the
+# command, its branch, a document to put on main first, the status and the reason.
+REFUSED_NEW = {
+    "intent new": (
+        ("intent", "new", "claims"),
+        "intent/claims",
+        {},
+        1,
+        "intent/claims/intent.md already exists",
+    ),
+    "spec new": (
+        ("spec", "new", "claims"),
+        "spec/claims",
+        {"intent/claims/spec.md": "---\nkind: spec\n---\n"},
+        1,
+        "intent/claims/spec.md already exists",
+    ),
+    "plan new": (
+        ("plan", "new", "claims"),
+        "plan/claims",
+        {
+            "intent/claims/spec.md": "---\nkind: spec\n---\n",
+            "intent/claims/plan.md": "---\nkind: plan\n---\n",
+        },
+        1,
+        "intent/claims/plan.md already exists",
+    ),
+    "task new": (
+        ("task", "new", "claims/01-endpoint", "--step", "99"),
+        "tasks/claims",
+        {
+            "intent/claims/spec.md": "---\nkind: spec\n---\n",
+            "intent/claims/plan.md": "---\nkind: plan\n---\n",
+        },
+        2,
+        "--step 99 is not a step of intent/claims/plan.md",
+    ),
+}
+
+
+def checkout_and_branches(repository) -> tuple[str, str]:
+    """Give the branch or commit checked out, and each local branch's commit."""
+    named = git(repository, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if named == "HEAD":
+        named = git(repository, "rev-parse", "HEAD").strip()
+    return named, git(repository, "for-each-ref", "refs/heads")
+
+
+def branch_with_a_commit(repository, branch):
+    """Make a branch with one commit of its own, and go back to main."""
+    git(repository, "switch", "-q", "-c", branch)
+    git(repository, "commit", "-q", "--allow-empty", "-m", "its own")
+    git(repository, "switch", "-q", "main")
+
+
+def refused_leaving_all_as_it_was(repository, command, status, why):
+    before = checkout_and_branches(repository)
+    done = run(*command, "--root", repository)
+    assert (done.exit_code, done.stdout) == (status, ""), done.output
+    assert why in done.stderr
+    assert checkout_and_branches(repository) == before
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["no branch", "branch there"])
+@pytest.mark.parametrize("name", REFUSED_NEW)
+def test_a_refused_new_leaves_the_checkout_and_branches(repository, name, there):
+    command, branch, documents, status, why = REFUSED_NEW[name]
+    if documents:
+        commit_files(repository, documents, "accepted")
+    if there:
+        branch_with_a_commit(repository, branch)
+    known_to_git(repository)
+
+    refused_leaving_all_as_it_was(repository, command, status, why)
+
+
+def test_a_refused_new_leaves_a_checkout_on_no_branch_at_its_commit(repository):
+    git(repository, "switch", "-q", "--detach")
+    command = ("intent", "new", "claims")
+
+    refused_leaving_all_as_it_was(
+        known_to_git(repository), command, 1, "already exists"
+    )
+
+
+@pytest.mark.parametrize("name", ["spec new", "plan new", "task new"])
+def test_a_new_that_succeeds_ends_on_its_branch(repository, name):
+    command, branch, documents, _, _ = REFUSED_NEW[name]
+    # What the command is to write is left off main.
+    written = f"intent/claims/{name.split()[0]}.md"
+    if name == "task new":
+        written = "intent/claims/tasks/01-endpoint/task.md"
+        command = (*command[:-1], "1")
+        documents = {
+            **documents,
+            "intent/claims/plan.md": (
+                "---\nkind: plan\n---\n## Order of work\n### Step 1: one\n"
+            ),
+        }
+    accepted = {path: text for path, text in documents.items() if path != written}
+    if accepted:
+        commit_files(repository, accepted, "accepted")
+
+    done = run(*command, "--root", known_to_git(repository))
+
+    assert (done.exit_code, done.stdout.strip()) == (0, written), done.output
+    assert git(repository, "branch", "--show-current").strip() == branch
+    assert (repository / written).is_file()
 
 
 def close_claims(repository):
@@ -1222,6 +1336,44 @@ def test_measure_list_since_a_date_runs_the_period_until_now(remote):
     assert 0 < row["value"] < 1
 
 
+def test_measure_counts_a_merge_into_another_branch_only_when_main_holds_it(remote):
+    program = remote.parent / "gh-stacked"
+    pulls = [
+        {
+            "number": number,
+            "head": {"ref": f"task/claims/{number:02}-x", "sha": sha},
+            "base": {"ref": "stack"},
+            "user": {"login": "ann"},
+            "created_at": "2026-01-01T01:00:00Z",
+            "merged_at": "2026-01-01T02:00:00Z",
+            "merge_commit_sha": "0" * 40,
+            "draft": False,
+        }
+        for number, sha in (
+            (1, git(remote, "rev-parse", "HEAD").strip()),
+            (2, "1" * 40),
+        )
+    ]
+    (remote.parent / "stacked.json").write_text(json.dumps(pulls))
+    program.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "  *timeline*) echo '[]' ;;\n"
+        f'  *state=closed*) cat "{remote.parent}/stacked.json" ;;\n'
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+    shown = run("measure", "show", "merged-per-week", "--root", remote)
+
+    assert shown.exit_code == 0
+    assert [line.split("\t")[0] for line in shown.stdout.splitlines()] == [
+        "#1 task/claims/01-x"
+    ]
+
+
 def test_measure_list_outside_a_repository_is_status_4(tmp_path):
     assert run("measure", "list", "--root", tmp_path).exit_code == 4
 
@@ -1269,6 +1421,17 @@ def test_measure_in_a_shallow_clone_gives_no_value_that_needs_the_history(
     shown = run("measure", "show", "repeated-mistakes", "--root", clone)
 
     assert (shown.exit_code, shown.stdout) == (0, "")
+    assert shown.stderr == (
+        "Warning: repeated-mistakes has no value: the clone is shallow\n"
+    )
+
+    # A reason other than the clone is still said only with `-v`.
+    quiet = run("measure", "show", "first-pass-merges", "--root", clone)
+    told = run("measure", "show", "first-pass-merges", "-v", "--root", clone)
+
+    assert (quiet.exit_code, quiet.stdout, quiet.stderr) == (0, "", "")
+    assert "first-pass-merges has no value: " in told.stderr
+    assert "shallow" not in told.stderr
 
 
 def test_measure_show_of_an_unknown_name_is_status_3(repository):
@@ -1598,3 +1761,17 @@ def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
     assert done.exit_code == 0
     context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
     assert ".asdlc/policies.md: [policy-list]" in context
+
+
+def test_task_list_names_what_it_cannot_read_on_main_and_at_which_ref(remote):
+    spec = "intent/claims/spec.md"
+    not_utf8(remote / spec)
+    git(remote, "commit", "-q", "-a", "-m", "a spec that is not UTF-8")
+    git(remote, "push", "-q", "origin", "main")
+
+    done = run("task", "list", "--root", remote)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert "claims/01-endpoint\t" in done.stdout
+    assert f"Warning: {spec} at origin/main cannot be read" in done.stderr
