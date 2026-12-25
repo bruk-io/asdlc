@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
-from asdlc.domain.evals import Case
+from asdlc.domain.evals import Case, Outcome
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure
 from asdlc.domain.requirements import Requirement
@@ -95,4 +95,14 @@ def case(found: Case) -> dict[str, object]:
         "may_change": list(found.may_change),
         "graded_at": found.graded_at,
         "grading": list(found.grading),
+        "allow": list(found.allow),
+    }
+
+
+def outcome(found: Outcome) -> dict[str, object]:
+    return {
+        "case": found.case,
+        "verdict": found.verdict,
+        "cost": found.cost,
+        "why": found.why,
     }

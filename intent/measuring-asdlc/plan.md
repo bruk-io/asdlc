@@ -56,7 +56,7 @@ Groundwork for step 5. In a scratch folder, run `claude -p` with `--setting-sour
 ### Step 6: Run a case
 - delivers: R11, R12, R16, R18, R19
 
-`io/evals.py` makes a copy holding `from` and nothing later, with no remote, lays today's `CLAUDE.md` and `.claude/` over it and removes `.asdlc/evals/`. It runs Claude isolated as step 1 found, then adds the grading files and runs the checks from a copy kept outside the run's folder. A case passes only when every check does and nothing outside `may_change` changed, compared with the copy after today's configuration was laid over it. `asdlc eval start` takes `--runs` (1 by default), `--threshold`, `--model`, `--plugin-dir` and `--max-cost-usd`. It refuses a case whose checks pass untouched. Each run's limit is the smaller of $4 and what is left of the $15, so the total is a real ceiling.
+`io/evals.py` makes a copy holding `from` and nothing later, with no remote, lays today's `CLAUDE.md` and `.claude/` over it and removes `.asdlc/evals/`. It runs Claude isolated as step 1 found, then adds the grading files and runs the checks from a copy kept outside the run's folder. A case passes only when every check does and nothing outside `may_change` changed, compared with the copy after today's configuration was laid over it. `asdlc eval start` takes `--runs` (1 by default), `--threshold`, `--model`, `--plugin-dir` and `--max-cost-usd`. It refuses a case whose checks pass untouched. Each run's limit is the smaller of $4 and what is left of the $15 after $1 is held back, since `claude` checks its budget between turns. A case may also list `allow`, commands a run can use besides its checks. `--threshold` is built in this step.
 
 ### Step 7: The rate and the record
 - delivers: R13, R14, R15

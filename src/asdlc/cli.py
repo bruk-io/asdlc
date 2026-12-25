@@ -58,6 +58,7 @@ from asdlc.domain.tasks import (
     tasks,
 )
 from asdlc.io import checks, files, git, github, grants
+from asdlc.io import evals as copies
 from asdlc.io.hook import (
     read_file_write,
     read_gated_call,
@@ -685,6 +686,199 @@ def eval_list(options: Options) -> None:
         )
     )
     if broken:
+        raise click.exceptions.Exit(FAILED)
+
+
+_RUN_SECONDS = 3600
+_CHECK_SECONDS = 1800
+_TAIL = 300
+
+
+def _failing(folder: Path, case: evals.Case, env: dict[str, str]) -> str:
+    """Run a case's checks in a copy; say which failed first, or nothing."""
+    for line in case.checks:
+        status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
+        if why or status != 0:
+            tail = " ".join(lines)[-_TAIL:]
+            return f"`{line}` {why or f'exited {status}'}: {tail}"
+    return ""
+
+
+def _replay(
+    root: Path,
+    case: evals.Case,
+    limit: float,
+    plugin: str,
+    model: str,
+    keep: bool,
+) -> evals.Outcome:
+    """Run one case in copies of its own, and judge what the run left.
+
+    A first copy shows the checks do not pass untouched. A second is run in. A
+    third is never touched, and says what the second started as.
+    """
+    env = evals.environment(os.environ)
+
+    def refused(why: str) -> evals.Outcome:
+        return evals.Outcome(case.name, "refused", 0.0, why)
+
+    graded = {}
+    for path in case.grading:
+        content = copies.file_bytes(root, case.graded_at, path)
+        if content is None:
+            return refused(f"{path} is not at {case.graded_at[:7]} in this repository")
+        graded[path] = content
+    clean, untouched, ran = (copies.new_folder() for _ in range(3))
+    try:
+        if not copies.make_copy(root, case.start, clean):
+            return refused(f"{case.start[:7]} could not be had from this repository")
+        for name in ("settings.json", "settings.local.json"):
+            problem = evals.settings_problem(files.read_text(clean / ".claude" / name))
+            if problem:
+                return refused(problem)
+        copies.copy_folder(clean, untouched)
+        if not copies.write_files(untouched, graded):
+            return refused("a grading file would be written outside the copy")
+        if not _failing(untouched, case, env):
+            return refused("the checks already pass on the untouched copy")
+        copies.copy_folder(clean, ran)
+        before = copies.manifest(ran)
+        argv = evals.command(copies.program(root), case, plugin, limit, model)
+        status, lines, stopped = copies.run(
+            argv, ran, env, _RUN_SECONDS, evals.isolation_problem
+        )
+        if keep:
+            copies.write_lines(Path(f"{ran}.jsonl"), lines)
+        if status is None:
+            return refused(stopped)
+        how = evals.ended(lines)
+        cost = limit if how.cost is None else how.cost
+
+        def failed(why: str) -> evals.Outcome:
+            return evals.Outcome(case.name, "failed", cost, why)
+
+        if stopped:
+            return failed(stopped)
+        if not how.started:
+            return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
+        after = copies.manifest(ran)
+        ignored = copies.ignored(clean, [p for p in after if p not in before])
+        # What git would ignore is not judged, so it must not be there to steer a
+        # check either.
+        copies.remove_files(ran, sorted(ignored))
+        changed = [
+            p for p in {*before, *after} - ignored if before.get(p) != after.get(p)
+        ]
+        if out := evals.outside(changed, case.may_change):
+            return failed(f"it changed {', '.join(out)}, which the case does not allow")
+        copies.restore_git(ran, clean)
+        if not copies.write_files(ran, graded):
+            return failed("a grading file would be written outside the copy")
+        if why := _failing(ran, case, env):
+            return failed(f"{why}; {how.error}" if how.error else why)
+        return evals.Outcome(case.name, "passed", cost)
+    finally:
+        if keep:
+            click.echo(text.warning(f"{case.name}: the run's copy is {ran}"), err=True)
+        else:
+            for folder in (clean, untouched, ran):
+                copies.remove_folder(folder)
+
+
+def _plugin(root: Path, given: Path | None) -> str:
+    """Give the folder of the plugin a run is given."""
+    if given is not None:
+        return str(given.resolve())
+    own = root / "plugins" / "asdlc"
+    if (own / ".claude-plugin" / "plugin.json").is_file():
+        return str(own.resolve())
+    if found := evals.installed_plugin(copies.installed_record()):
+        return found
+    raise _fail("no installed asdlc plugin was found: give --plugin-dir", FAILED)
+
+
+@eval_.command("start", context_settings=_SETTINGS)
+@click.argument("name", required=False)
+@click.option("--runs", type=click.IntRange(1), default=1, help="Runs of each case.")
+@click.option(
+    "--threshold",
+    type=click.FloatRange(0, 1),
+    default=1.0,
+    help="The share of runs that must pass, from 0 to 1.",
+)
+@click.option(
+    "--max-cost-usd",
+    "ceiling",
+    type=click.FloatRange(0),
+    default=evals.CEILING,
+    help="No run starts that could take the total past this.",
+)
+@click.option("--model", default="", help="The model to run, when not the default.")
+@click.option(
+    "--plugin-dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="The plugin a run is given.",
+)
+@click.option("--keep", is_flag=True, help="Leave each run's copy and its output.")
+@universal
+def eval_start(
+    options: Options,
+    name: str | None,
+    runs: int,
+    threshold: float,
+    ceiling: float,
+    model: str,
+    plugin_dir: Path | None,
+    keep: bool,
+) -> None:
+    """Run the eval cases, or one, each in an isolated copy. This spends money.
+
+    One line for each run: case, verdict, cost, why. The pass rate goes to stderr.
+    """
+    root, _ = _repository(options)
+    found, broken = _cases(options, root)
+    if name is not None:
+        found = [case for case in found if case.name == name]
+    if not found:
+        which = f"no eval case '{name}'" if name else "no eval case"
+        raise _fail(f"{which} under {evals.FOLDER}", NO_TARGET)
+    plugin = _plugin(root, plugin_dir)
+    outcomes, spent = [], 0.0
+
+    def told(outcome: evals.Outcome) -> None:
+        outcomes.append(outcome)
+        _emit(
+            output.listing(
+                [outcome],
+                line=text.outcome_line,
+                identifier=lambda o: o.case,
+                document=data.outcome,
+                as_json=options.json,
+                quiet=options.quiet,
+            )
+        )
+
+    for case in [case for case in found for _ in range(runs)]:
+        if any(o.case == case.name and o.verdict == "refused" for o in outcomes):
+            continue
+        limit = evals.run_limit(spent, ceiling)
+        if limit is None or spent > ceiling:
+            told(evals.Outcome(case.name, "not run", 0.0, "the ceiling is reached"))
+            continue
+        outcome = _replay(root, case, limit, plugin, model, keep)
+        spent += outcome.cost
+        told(outcome)
+    share = evals.rate(outcomes, len(found) * runs)
+    passed = sum(o.verdict == "passed" for o in outcomes)
+    click.echo(
+        f"passed {passed} of {len(found) * runs} ({share:.0%}), spent ${spent:.2f}",
+        err=True,
+    )
+    if spent > ceiling:
+        click.echo(
+            text.warning(f"that is more than the ${ceiling:.2f} ceiling"), err=True
+        )
+    if share < threshold or broken:
         raise click.exceptions.Exit(FAILED)
 
 

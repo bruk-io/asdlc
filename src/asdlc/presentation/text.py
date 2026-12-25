@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from asdlc.domain.documents import Finding
-from asdlc.domain.evals import Case
+from asdlc.domain.evals import Case, Outcome
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.requirements import Requirement, Standing
@@ -138,3 +138,8 @@ def change_line(change: Change, unit: Unit) -> str:
 def case_line(case: Case) -> str:
     first = case.prompt.strip().split("\n")[0]
     return f"{case.name}\t{case.start[:7]}\t{len(case.checks)}\t{first}"
+
+
+def outcome_line(outcome: Outcome) -> str:
+    why = " ".join(outcome.why.split())
+    return f"{outcome.case}\t{outcome.verdict}\t${outcome.cost:.2f}\t{why}"
