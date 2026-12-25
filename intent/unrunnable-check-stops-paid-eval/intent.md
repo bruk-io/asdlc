@@ -12,11 +12,9 @@ Calling the function that runs the checks (`_failing` in `src/asdlc/cli.py`) on 
 
 It takes a mistyped or missing tool in a case that a person was meant to review.
 
-The judgements of a run (refused, failed, passed) are also made in `cli.py`, while this repository's `CLAUDE.md` puts decisions in `domain`.
-
 ## Proposed outcome
 
-- A case with a check whose program does not exist is refused before any model runs, and the reason names the check.
+- A case with a check that could not run whatever the run did, such as one with a mistyped tool, is refused before any model runs, and the reason names the check.
 - A case whose check cannot finish on the untouched copy does not go on to a paid run.
 
 ## Affected users and systems
