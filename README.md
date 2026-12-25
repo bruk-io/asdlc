@@ -239,6 +239,7 @@ Both run on your machine and need no CI.
 - The build measures count pull requests from `task/` and `change/` branches only.
 - "First pass" leaves merges of `main` into a branch out of the commits that follow ready.
 - The first review is the first by anyone but the author, which may be a bot.
+- With `--since`, changes merged per week is the merges since that day over the weeks from its start, in UTC, until the command is run; without it, over the weeks from the first merge to the last; either way never less than one week.
 - `--since` dates rework of an intent or spec by when the first spec or plan appeared, and an unmerged pull request by its opening.
 - It asks GitHub for every closed pull request, so it takes a while.
 

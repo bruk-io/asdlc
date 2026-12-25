@@ -651,7 +651,9 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         Change(run.case, float(run.verdict == "passed"), int(run.at))
         for run in _recorded(root)
     ]
-    return measures(history, pulls, check_runs, planned, evaluated)
+    return measures(
+        history, pulls, check_runs, planned, evaluated, end=int(time.time())
+    )
 
 
 @cli.group(context_settings=_SETTINGS)

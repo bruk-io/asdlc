@@ -1109,6 +1109,18 @@ def test_first_pass_ci_has_no_number_when_check_runs_are_missing(remote):
     assert "GitHub did not answer" in shown.stderr
 
 
+def test_measure_list_since_a_date_runs_the_period_until_now(remote):
+    _github_with_check_runs(remote, total=1, given=1)
+
+    listed = run(
+        *("measure", "list", "--since", "2025-01-01", "--json", "--root", remote)
+    )
+
+    rows = json.loads(listed.stdout)
+    (row,) = [row for row in rows if row["name"] == "merged-per-week"]
+    assert 0 < row["value"] < 1
+
+
 def test_measure_list_outside_a_repository_is_status_4(tmp_path):
     assert run("measure", "list", "--root", tmp_path).exit_code == 4
 
