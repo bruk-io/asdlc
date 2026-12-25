@@ -62,7 +62,11 @@ The code shows that they can: the calls in `src/asdlc/io/git.py` inherit the env
 
 This design changes `src/asdlc/io/evals.py` alone. `asdlc eval start` also uses `src/asdlc/io/git.py`: to find the repository, to read the `asdlc.claude` setting that names the program it runs, and to read the commit of a plugin's checkout that it records. With `GIT_DIR` naming another repository, the last two would read that one. Other commands in the same file create branches, commit and push. I propose keeping this spec to the eval copy, as the intent's outcomes do, and capturing the other commands as an intent of their own.
 
+Decided 2026-12-25 by an agent in the owner's place: keep this spec to the eval copy, as proposed, and capture the other commands as an intent of their own. Not taken: leaving the variables out in `src/asdlc/io/git.py` too. The guard runs through that file, and git sets some of these variables for the hooks it runs, so that change needs its own requirements and trial.
+
 ### C2: Leaving the variables out also drops settings given with `git -c`
 - owner: asdlc-loop
 
 The list git prints includes `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, which carry configuration from the command line or the environment into git. The git commands of a copy would no longer see it. A person who relies on one of them for git to read their repository at all would find that an eval run refuses its case. I propose accepting that, so that the copy does not depend on what a shell exported.
+
+Decided 2026-12-25 by an agent in the owner's place: accept that the git commands of a copy no longer see settings given through these variables, as proposed. A case git then cannot read is refused, not run. Not taken: passing `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` on, which would let an exported setting steer the git that makes the copy.
