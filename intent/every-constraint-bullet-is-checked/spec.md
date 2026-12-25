@@ -54,3 +54,5 @@ On `main` at the time of writing, no line under an intent's `## Constraints` sta
 Today such an intent has only its `- ` items checked. The outcome says no constraint is skipped because of its marker, so its `*`, `+` and numbered items have to be read, and its spec may get a finding it does not get now. The constraint says intents that write their constraints with `-` are checked as they are today. It is not said whether a mixed intent is one of those.
 
 Proposed: read every item in a mixed intent (R1 to R3), and take the constraint to mean intents that use `-` alone (R5).
+
+Decided 2026-12-25 by an agent in the owner's place: read every item in a mixed intent (R1 to R3), and take the constraint to mean intents that use `-` alone (R5). This only makes lint check more. Option not taken: check only the `-` items of a mixed intent, which would skip the others in silence.
