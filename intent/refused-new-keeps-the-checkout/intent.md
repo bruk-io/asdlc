@@ -10,6 +10,8 @@ author: asdlc-loop
 
 `plan new` goes through the same path but was not run.
 
+The open intent `skills-can-revise-a-document` also asks that `spec new` and `plan new` leave the checkout where it was when the document exists. This one covers `intent new`, `task new` and refusals for other reasons as well.
+
 ## Proposed outcome
 
 - When one of the `new` commands refuses, the checkout is on the branch it was on before.
