@@ -663,3 +663,24 @@ def test_a_plan_alone_on_a_ready_pull_request_makes_it_a_draft(panel, gh):
 
     assert done.stdout == f"{LINK}\tplan\n", done.output
     assert held_pulls(gh)[0]["draft"] is True
+
+
+def test_an_unreadable_document_on_main_refuses_and_merges_and_pushes_nothing(
+    started, gh
+):
+    build(started, status="ok = True\n")
+    spec = "intent/claims/spec.md"
+    other = second_clone(started)
+    (other / spec).write_bytes(b"\xff\xfe")
+    git(other, "commit", "-q", "-a", "-m", "a spec that is not UTF-8")
+    git(other, "push", "-q", "origin", "main")
+    before = (head(started), theirs(started))
+
+    done = stop(started)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert f"Warning: {spec} at origin/main cannot be read" in done.stderr
+    assert f"cannot be read on the remote's main: {spec}" in done.stderr
+    assert (head(started), theirs(started)) == before
+    assert comments(gh) == []
+    assert held_pulls(gh)[0]["draft"] is True
