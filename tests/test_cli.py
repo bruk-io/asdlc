@@ -5,6 +5,7 @@ The grammar is `asdlc <noun> <verb> [target] [flags]`.
 
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -882,6 +883,42 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
     assert "\t1\tMake the change described below" in listed.stdout
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
+
+
+def test_eval_new_starts_a_case_where_the_branch_last_took_main_in(remote, gh):
+    commit_files(remote, {".asdlc/checks": "true\n"}, "checks")
+    git(remote, "push", "-q", "origin", "main")
+    git(remote, "switch", "-q", "-c", "fix/a")
+    commit_files(remote, {"a.py": "x"}, "fix")
+    git(remote, "switch", "-q", "main")
+    commit_files(remote, {"tests/test_needed.py": "n"}, "needed")
+    taken = git(remote, "rev-parse", "HEAD").strip()
+    git(remote, "switch", "-q", "fix/a")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", "main")
+    commit_files(remote, {"tests/test_a.py": "y"}, "test the fix")
+    tip = git(remote, "rev-parse", "HEAD").strip()
+    git(remote, "switch", "-q", "main")
+    commit_files(remote, {"tests/test_later.py": "z"}, "later")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", "fix/a")
+    merge = git(remote, "rev-parse", "HEAD").strip()
+    answer = remote.parent / "one.json"
+    answer.write_text(
+        '{"head": {"ref": "fix/a"}, "title": "Fix a", "body": "Because.",'
+        f' "merged_at": "2026-01-01T00:00:00Z", "merge_commit_sha": "{merge}"}}'
+    )
+    program = remote.parent / "one-gh"
+    program.write_text(f'#!/bin/sh\nexec cat "{answer}"\n')
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    case = tomllib.loads((remote / ".asdlc/evals/fix-a.toml").read_text())
+    differs = git(remote, "diff", "--no-renames", "--name-only", taken, f"{merge}^2")
+    assert (case["from"], case["graded_at"]) == (taken, tip)
+    assert case["may_change"] == differs.split()
+    assert case["grading"] == ["tests/test_a.py"]
 
 
 def test_measure_list_gives_a_line_for_every_indicator(repository):
