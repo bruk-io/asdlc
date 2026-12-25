@@ -641,4 +641,62 @@ def test_a_merge_says_where_its_branch_left_main_and_what_it_brought(repository)
     merge = git.commit_at(repository, "main")
 
     assert git.left_at(repository, merge) == left
-    assert git.merge_changes(repository, merge) == (("A", "a.py"),)
+    assert git.changes_between(repository, f"{merge}^1", merge) == (("A", "a.py"),)
+
+
+def commit_on(repository, branch, name):
+    """Commit one new file on a branch and give the commit."""
+    run_git(repository, "switch", "-q", branch)
+    commit_files(repository, {name: name}, name)
+    return git.commit_at(repository, "HEAD")
+
+
+def merge_into(repository, branch, ref):
+    """Merge a ref into a branch with a merge commit, and give that commit."""
+    run_git(repository, "switch", "-q", branch)
+    run_git(repository, "merge", "-q", "--no-ff", "--no-edit", ref)
+    return git.commit_at(repository, "HEAD")
+
+
+def test_a_branch_that_had_main_merged_into_it(repository):
+    left = git.commit_at(repository, "main")
+    run_git(repository, "branch", "side")
+    work = commit_on(repository, "side", "a.py")
+    taken = commit_on(repository, "main", "other.py")
+    merge_into(repository, "side", "main")
+    later = commit_on(repository, "main", "later.py")
+    merge = merge_into(repository, "main", "side")
+
+    assert git.merge_bases(repository, merge) == (taken,)
+    assert set(git.merged_parents(repository, merge)) == {work, taken}
+    assert git.first_parents_since(repository, merge, left) == (later, taken)
+
+
+def test_a_branch_that_merged_only_the_branch_it_was_stacked_on(repository):
+    left = git.commit_at(repository, "main")
+    run_git(repository, "branch", "below")
+    commit_on(repository, "below", "base.py")
+    run_git(repository, "branch", "side", "below")
+    work = commit_on(repository, "side", "a.py")
+    below = commit_on(repository, "below", "more.py")
+    merge_into(repository, "side", "below")
+    moved = commit_on(repository, "main", "other.py")
+    merge = merge_into(repository, "main", "side")
+
+    assert git.merge_bases(repository, merge) == (left,)
+    assert set(git.merged_parents(repository, merge)) == {work, below}
+    assert git.first_parents_since(repository, merge, left) == (moved,)
+
+
+def test_a_merge_whose_parents_have_two_best_common_commits(repository):
+    left = git.commit_at(repository, "main")
+    run_git(repository, "branch", "side")
+    work = commit_on(repository, "side", "a.py")
+    other = commit_on(repository, "main", "other.py")
+    merge_into(repository, "side", other)
+    crossed = merge_into(repository, "main", work)
+    merge = merge_into(repository, "main", "side")
+
+    assert sorted(git.merge_bases(repository, merge)) == sorted((work, other))
+    assert set(git.merged_parents(repository, merge)) == {work, other}
+    assert git.first_parents_since(repository, merge, left) == (crossed, other)
