@@ -5,9 +5,9 @@ kind: spec
 
 ## Requirements
 
-### R1: With `GIT_DIR` set in the environment, an eval run leaves the person's branches, index and work tree as they were
+### R1: With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` or `GIT_COMMON_DIR` set in the environment, an eval run leaves the person's branches, index and work tree as they were
 
-This holds `measuring-asdlc.R12`, which stays in force, when the variable is set.
+This holds `measuring-asdlc.R12`, which stays in force, when any of these variables is set. It holds whether or not the person has a change staged.
 
 ### R2: With `GIT_DIR` set in the environment, the copy an eval run makes is a repository of its own
 
@@ -27,13 +27,13 @@ This covers `make_copy`, both its commands in the copy and its `ls-files` in the
 
 The programs a run starts in a copy, `claude` and the case's checks, already get only the variables `environment` in `src/asdlc/domain/evals.py` passes on, which include no `GIT_` variable.
 
-The proof is a test in `tests/io/test_eval_runs.py` on a real repository, since what is checked is git's own behaviour: each variable is set to the person's repository, a copy is made, and the person's repository and the copy are compared with what they are without it.
+The proof is a test in `tests/io/test_eval_runs.py` on a real repository, since what is checked is git's own behaviour. Each of the variables in R1 is set in turn to its path in the person's repository, and a copy is made at the checked-out commit, once from a clean index and once with a change staged. Each time the person's branches, index and work tree are compared with what they were before, and the copy with one made with the variable unset.
 
 ## How each constraint in the intent is met
 
 | Constraint | Met by |
 |---|---|
-| An eval run changes nothing in the person's checkout and pushes nothing. | R1 and R4 for the variables tried. Nothing in the design pushes. The git commands outside the copy are in C1. |
+| An eval run changes nothing in the person's checkout and pushes nothing. | R1, for `GIT_DIR` and the four other variables tried, and R4, for the objects. Nothing in the design pushes. The git commands outside the copy are in C1. |
 | A copy still has no remote and holds nothing later than the case's starting commit. | R2 and R3: the steps that make the copy are unchanged, only the environment they run in. |
 
 ## Open questions from intent
@@ -41,13 +41,14 @@ The proof is a test in `tests/io/test_eval_runs.py` on a real repository, since 
 ### Q1: Which other git variables inherited from the environment, such as `GIT_WORK_TREE` or `GIT_INDEX_FILE`, have the same effect? Only `GIT_DIR` was tried.
 - answer: answered
 
-From the code: `make_copy` was run at commit 2d8aff2, with git 2.56.0, in a throwaway repository, with one variable at a time set to an absolute path of that repository. None of the others moved `main` or changed the index or the work tree, but each went wrong in its own way:
+From the code: `make_copy` was run at commit 2d8aff2, with git 2.56.0, in throwaway repositories, with one variable at a time set to an absolute path in that repository: the repository's folder for `GIT_WORK_TREE`, and its `.git/index`, `.git/objects` and `.git` for the other three. The case started at the checked-out commit. Each was run from a clean index and again with a change to one file staged. `main` did not move in any run.
 
-- `GIT_WORK_TREE`: no copy was made.
-- `GIT_INDEX_FILE`: no copy was made; the folder was left with a `.git` and no files.
-- `GIT_OBJECT_DIRECTORY` and `GIT_COMMON_DIR`: success was reported, the person's repository gained a dangling commit, and the copy's history could not be read without the variable.
+- `GIT_WORK_TREE`, from either state: no copy was made. The person's index and work tree were unchanged.
+- `GIT_INDEX_FILE`, from a clean index: success was reported, and every tracked file of the person's repository was left staged as deleted, with the files themselves now untracked. The copy held only `.git`, plus `CLAUDE.md` where the person's repository had one. This breaks `measuring-asdlc.R12` and the intent's constraint.
+- `GIT_INDEX_FILE`, with a change staged: no copy was made, and the folder was left with a `.git` and no files. The person's index was unchanged.
+- `GIT_OBJECT_DIRECTORY` and `GIT_COMMON_DIR`, from either state: success was reported, the person's index and work tree were unchanged, their repository gained a dangling commit, and the copy's history could not be read without the variable.
 
-The other variables that `git rev-parse --local-env-vars` prints were not tried, nor were relative paths.
+With `GIT_INDEX_FILE`, a clean index and a case that started one commit behind the checked-out one, no copy was made and the index was unchanged. The other variables that `git rev-parse --local-env-vars` prints were not tried, nor were relative paths.
 
 ### Q2: Do other `asdlc` commands go wrong with these variables set? Only the eval copy was tried.
 - answer: carried
