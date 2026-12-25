@@ -21,7 +21,7 @@ from pathlib import Path
 
 import click
 
-from asdlc.domain import build, evals, scaffold
+from asdlc.domain import build, evals, policies, scaffold
 from asdlc.domain.documents import (
     FILES,
     Document,
@@ -31,8 +31,8 @@ from asdlc.domain.documents import (
     bullets,
     step_delivers,
 )
-from asdlc.domain.guard import Verdict, guard, waiting
-from asdlc.domain.lint import library
+from asdlc.domain.guard import Verdict, closed, guard, waiting
+from asdlc.domain.lint import about, library, library_under_policies
 from asdlc.domain.measures import (
     INDICATORS,
     Change,
@@ -140,6 +140,18 @@ def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...
     documents, found = library(files.document_texts(options.root))
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
     return documents, found
+
+
+def _checked(root: Path) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+    """Read the documents and the policy list, and judge one against the other.
+
+    Only lint does this. The other readers of the library warn about no policy.
+    """
+    return library_under_policies(
+        files.document_texts(root),
+        files.read_text(root / policies.PATH),
+        files.skill_names(root),
+    )
 
 
 def _warn_of(found: tuple[Finding, ...]) -> None:
@@ -817,6 +829,15 @@ def _plugin(root: Path, given: Path | None) -> str:
     raise _fail("no installed asdlc plugin was found: give --plugin-dir", FAILED)
 
 
+def _checkout_commit(plugin: Path) -> str:
+    """Give the commit of the checkout a plugin's folder is in; empty outside one."""
+    # The test plugins/asdlc/scripts/install makes of a checkout.
+    root = plugin.parent.parent
+    if (root / "pyproject.toml").is_file() and (root / "src" / "asdlc").is_dir():
+        return git.head(root)
+    return ""
+
+
 @eval_.command("start", context_settings=_SETTINGS)
 @click.argument("name", required=False)
 @click.option("--runs", type=click.IntRange(1), default=1, help="Runs of each case.")
@@ -865,9 +886,7 @@ def eval_start(
     plugin = _plugin(root, plugin_dir)
     outcomes, spent = [], 0.0
     began, asked = time.time(), len(found) * runs
-    version = evals.plugin_version(
-        files.read_text(Path(plugin) / ".claude-plugin" / "plugin.json")
-    )
+    version = evals.plugin_version(Path(plugin).name, _checkout_commit(Path(plugin)))
 
     def told(outcome: evals.Outcome) -> None:
         outcomes.append(outcome)
@@ -1002,14 +1021,15 @@ def document_check(options: Options, intent: str | None) -> None:
     The target is one intent's slug. Without it, every document is checked.
     Prints one finding per line: path, rule, message. Prints nothing when clean.
     """
-    documents, found = _library(options)
+    documents, found = _checked(options.root)
+    _note(options, f"read {len(documents)} documents under {options.root}/intent")
     if intent is not None:
         slugs = sorted({d.slug for d in documents})
         if intent not in slugs:
             raise _fail(
                 f"no intent '{intent}'. The intents are: {', '.join(slugs)}", NO_TARGET
             )
-        found = tuple(f for f in found if f.path.startswith(f"intent/{intent}/"))
+        found = about(found, intent)
     _emit(
         output.listing(
             found,
@@ -1088,6 +1108,10 @@ def intent_new(
     if task is not None:
         raise click.UsageError("an intent is named by a slug alone")
     root, ref = _repository(options)
+    on_main = git.documents_on(root, ref)
+    for named in (slug, parent):
+        if named and (reason := closed(named, on_main)):
+            raise _fail(f"cannot start intent '{slug}': {reason}", FAILED)
     author = author or git.user_name(root)
     if not author:
         raise click.UsageError("no --author given, and git has no user.name")
@@ -1613,6 +1637,33 @@ def requirement_show(options: Options, id: str) -> None:
 
 
 @cli.group(context_settings=_SETTINGS)
+def policy() -> None:
+    """A skill a repository declares that its specs have to follow."""
+
+
+@policy.command("list", context_settings=_SETTINGS)
+@universal
+def policy_list(options: Options) -> None:
+    """List the policies in use: name, owner."""
+    listed = files.read_text(options.root / policies.PATH)
+    declared, found = policies.policies(listed)
+    if found:
+        for finding in found:
+            click.echo(text.error(f"{finding.path}: {finding.message}"), err=True)
+        raise click.exceptions.Exit(FAILED)
+    _emit(
+        output.listing(
+            [p for p in declared if not p.retired],
+            line=text.policy_line,
+            identifier=lambda p: p.name,
+            document=data.policy,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+
+
+@cli.group(context_settings=_SETTINGS)
 def branch() -> None:
     """A git branch, named for what it adds or builds."""
 
@@ -1687,10 +1738,8 @@ def _lint_hook() -> None:
     relative = files.inside(call.path, root) if root else None
     if root is None or relative is None or not relative.startswith("intent/"):
         return  # not a document, so there is nothing to lint
-    _, found = library(files.document_texts(root))
-    slug = relative.split("/")[1]
-    mine = [f for f in found if f.path.startswith(f"intent/{slug}/")]
-    _emit(hook_text.lint_feedback(mine))
+    _, found = _checked(root)
+    _emit(hook_text.lint_feedback(about(found, relative.split("/")[1])))
 
 
 def _guard_hook() -> None:
