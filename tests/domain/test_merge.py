@@ -169,6 +169,53 @@ def test_a_push_behind_a_timeout():
 
 
 @pytest.mark.parametrize(
+    ("line", "done"),
+    [
+        ("env -u GH_TOKEN git push origin main", Act.PUSH),
+        ("command -p git push origin main", Act.PUSH),
+        ("time -p git push origin main", Act.PUSH),
+        ("/usr/bin/env git push origin main", Act.PUSH),
+        ("/usr/bin/env gh pr merge 1", Act.MERGE),
+        ("nice git push origin main", Act.PUSH),
+        ("if false; then :; elif git push origin main; then :; fi", Act.PUSH),
+        ("env -u GH_TOKEN gh pr merge 1", Act.MERGE),
+        ("command -p gh pr merge 1", Act.MERGE),
+        ("time -p gh pr merge 1", Act.MERGE),
+        ("nice gh pr merge 1", Act.MERGE),
+        ("if false; then :; elif gh pr merge 1; then :; fi", Act.MERGE),
+    ],
+)
+def test_a_merge_or_a_push_behind_a_prefix(line, done):
+    assert acts(line) == {done}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "command -v git push origin main",
+        "command -V gh pr merge 1",
+        "env -u git push origin main",
+    ],
+)
+def test_looking_a_program_up_or_unsetting_a_name_does_nothing(line):
+    assert acts(line) == set()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "env -C /repo git push",
+        "env -C/repo git push",
+        "env -iC /repo git push",
+        "env --chdir /repo git push",
+        "env --chdir=/repo git push",
+    ],
+)
+def test_a_folder_given_to_env_is_not_followed(line):
+    assert acts(line, branch="main", destination="main") == set()
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "gh pr merge --help",
