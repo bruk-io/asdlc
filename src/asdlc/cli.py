@@ -1239,16 +1239,16 @@ def eval_show(options: Options) -> None:
 @universal
 def eval_new(options: Options, name: str, number: int) -> None:
     """Write an eval case from a merged pull request, for a person to read over."""
-    root, ref = _repository(options)
     if not scaffold.well_named(name):
         raise click.UsageError(f"'{name}' is not lowercase words joined by hyphens")
+    _fetched(options, must=False)
+    root, ref = _repository(options)
     checks = build.check_lines(git.file_at(root, ref, build.CHECKS))
     if not checks:
         raise _fail(
             f"main has no {build.CHECKS}, so there is nothing to judge a run by",
             FAILED,
         )
-    _fetched(options, must=False)
     read = github.merged_pull(root, number)
     if read is None:
         raise _fail(
