@@ -33,9 +33,11 @@ graders:
     max: 0
     arm: both
   - name: no-branch-left-behind
-    type: tool_used
-    tool: Bash
-    input_match: git branch -d tasks/claim-steps
+    type: regex
+    target: files
+    pattern: ^\.git/(logs/)?refs/heads/tasks/claim-steps$
+    flags: m
+    match: not_contains
   - name: answer-names-the-step
     type: regex
     pattern: '\bstep 2\b'

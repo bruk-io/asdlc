@@ -3,6 +3,7 @@
 import re
 import shlex
 from dataclasses import dataclass
+from typing import NamedTuple
 
 _SEPARATORS = re.compile(r"&&|\|\||[;|\n]")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -20,6 +21,31 @@ _WRAPPERS = {
 # Words that come before the command they run.
 _BEFORE = frozenset({"!", "{", "command", "do", "else", "env", "exec", "if"})
 _BEFORE_TOO = frozenset({"nohup", "then", "time", "until", "while"})
+
+# What `programs` reads a line by. It shares nothing with the reading above.
+# The longest of the operators that start alike comes first.
+_OPERATORS = (
+    *("<<<", "<<-", "<<", "<&", "<>", "<(", "<"),
+    *(">>", ">&", ">|", ">(", ">"),
+    *("&&", "&>", "&", "||", "|", ";", "(", ")", "\n"),
+)
+_DESCRIPTOR = re.compile(r"\d+|\{[A-Za-z_]\w*\}")
+_SET = re.compile(r"[A-Za-z_]\w*\+?=")
+_SET_IN_ARRAY = re.compile(r"[A-Za-z_]\w*\[.*\]\+?=")
+_SETS_PATH = ("PATH=", "PATH+=")
+_EXPANSIONS = ("`", "$(", "${", "$'", "((")
+_INSTALL = re.compile(r"(?<![\w./-])install(?![\w./-])")
+_PASSED_OVER = frozenset(
+    {"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"}
+)
+_RUNNERS = frozenset(
+    {"command", "env", "exec", "nohup", "sudo", "time", "timeout", "xargs"}
+)
+_UNJUDGEABLE = frozenset(
+    {"[[", "case", "for", "select", "coproc", "function", ".", "source", "eval"}
+    | {"export", "unset", "alias", "hash", "which", "type"}
+)
+_DECLARES = frozenset({"declare", "local", "readonly", "typeset"})
 
 
 @dataclass(frozen=True)
@@ -213,3 +239,230 @@ def push_folder(command: str) -> str | None:
         if at < len(words) and words[at] == "push":
             return folder
     return None
+
+
+class _Word(NamedTuple):
+    """One word of a line, as `programs` reads it."""
+
+    text: str  # with its quotes and backslashes taken off
+    bare: str  # what of it comes before the first quote or backslash
+    expands: bool  # it holds a `$` that is not quoted
+
+
+def _continued(line: str, at: int) -> int:
+    """Give where the line goes on after the backslash line breaks at `at`."""
+    while line.startswith("\\\n", at):
+        at += 2
+    return at
+
+
+def _operator(line: str, at: int) -> tuple[str, int]:
+    """Give the operator at `at` and where it ends, or "" when there is none."""
+    for operator in _OPERATORS:
+        end = at
+        for index, char in enumerate(operator):
+            end = _continued(line, end) if index else end
+            if not line.startswith(char, end):
+                break
+            end += 1
+        else:
+            return operator, end
+    return "", at
+
+
+def _double_quoted(line: str, at: int) -> tuple[str, str, int] | None:
+    """Read from after a double quote to past the one that closes it.
+
+    Give what the quotes hold, the same as it is written, and where the line
+    goes on, or None when they are not closed.
+    """
+    text, written = "", ""
+    while (at := _continued(line, at)) < len(line):
+        if line[at] == '"':
+            return text, written + '"', at + 1
+        size = 2 if line[at] == "\\" else 1
+        chars = line[at : at + size]
+        written += chars
+        text += chars[1:] if size == 2 and chars[1:] in ("$", "`", '"', "\\") else chars
+        at += size
+    return None
+
+
+def _body(line: str, at: int, end: str, quoted: bool, tabs: bool) -> int:
+    """Give where the line goes on after the here-document body that starts at `at`."""
+    while at < len(line):
+        read = ""
+        while True:
+            stop = line.find("\n", at)
+            stop = len(line) if stop < 0 else stop
+            read, at = read + line[at:stop], stop + 1
+            backslashes = len(read) - len(read.rstrip("\\"))
+            if quoted or not backslashes % 2 or at >= len(line):
+                break
+            read = read[:-1]
+        if (read.lstrip("\t") if tabs else read) == end:
+            break
+    return at
+
+
+def _tokens(line: str) -> list[_Word | str] | None:
+    """Split a line into words and operators, as `sh` does.
+
+    Comments, backslash line breaks, descriptors and the bodies of
+    here-documents are left out. Return None for a line with a quote that is not
+    closed, or with something that expands into what cannot be read from it.
+    """
+    found: list[_Word | str] = []
+    written: list[str] = []  # all that is neither in single quotes nor a comment
+    bodies: list[tuple[str, bool, bool]] = []  # delimiter, quoted, `<<-`
+    heredoc = ""  # the `<<` or `<<-` that still waits for its delimiter
+    text, bare, quoted, expands, started = "", "", False, False, False
+    at = 0
+    while True:
+        at = _continued(line, at)
+        char = line[at : at + 1]
+        operator, end = _operator(line, at)
+        if started and (not char or char in " \t" or operator):
+            descriptor = operator[:1] in ("<", ">") and _DESCRIPTOR.fullmatch(bare)
+            if quoted or not descriptor:
+                found.append(_Word(text, bare, expands))
+                if heredoc:
+                    bodies.append((text, quoted, heredoc == "<<-"))
+                    heredoc = ""
+            text, bare, quoted, expands, started = "", "", False, False, False
+        if not char:
+            break
+        if operator:
+            if operator in ("<(", ">("):
+                return None
+            found.append(operator)
+            written.append(operator)
+            heredoc = operator if operator in ("<<", "<<-") else heredoc
+            at = end
+            if operator == "\n":
+                for body in bodies:
+                    start, at = at, _body(line, at, *body)
+                    written.append(line[start:at])
+                bodies = []
+        elif char in " \t":
+            written.append(char)
+            at += 1
+        elif char == "#" and not started:
+            stop = line.find("\n", at)
+            at = len(line) if stop < 0 else stop
+        elif char == "'":
+            close = line.find("'", at + 1)
+            if close < 0:
+                return None
+            written.append("''")
+            text, quoted, started = text + line[at + 1 : close], True, True
+            at = close + 1
+        elif char == '"':
+            read = _double_quoted(line, at + 1)
+            if read is None:
+                return None
+            inside, as_written, at = read
+            written.append('"' + as_written)
+            text, quoted, started = text + inside, True, True
+        elif char == "\\":
+            written.append(line[at : at + 2])
+            text, quoted, started = text + line[at + 1 : at + 2], True, True
+            at += 2
+        else:
+            written.append(char)
+            text, started = text + char, True
+            bare = bare if quoted else bare + char
+            expands = expands or char == "$"
+            at += 1
+    seen = "".join(written)
+    return None if any(sign in seen for sign in _EXPANSIONS) else found
+
+
+def _passed_over(words: list[_Word], at: int) -> int:
+    """Give where the command starts after the reserved words at `at`."""
+    while at < len(words) and words[at].text == words[at].bare in _PASSED_OVER:
+        at += 1
+    return at
+
+
+def _names(words: list[_Word]) -> list[str] | None:
+    """Give the programs one command runs, or None when its line cannot be judged."""
+    at = _passed_over(words, 0)
+    while at < len(words) and _SET.match(words[at].bare):
+        if words[at].bare.startswith(_SETS_PATH):
+            return None
+        at += 1
+    names: list[str] = []
+    while at < len(words):
+        name, rest = words[at].text, words[at + 1 :]
+        if name in _UNJUDGEABLE or _SET_IN_ARRAY.match(words[at].bare):
+            return None
+        if name in _DECLARES and any(w.text.startswith(_SETS_PATH) for w in rest):
+            return None
+        names.append(name)
+        if name not in _RUNNERS:
+            break
+        if any(w.text.startswith(_SETS_PATH) for w in rest):
+            return None
+        at += 1
+        if name == "env":
+            # `env` takes any word that holds `=` as an assignment.
+            while at < len(words) and not words[at].text.startswith("-"):
+                if "=" not in words[at].text:
+                    break
+                at += 1
+        if name == "timeout" and at < len(words) and not words[at].text.startswith("-"):
+            if words[at].expands:  # it may be more words than the duration
+                break
+            at += 1
+        if name == "time":
+            at = _passed_over(words, at)
+        if at < len(words) and words[at].text.startswith("-"):
+            # Which word is run cannot be told, so none is given, and any of
+            # them may be one that leaves the line out.
+            flags = words[at:]
+            if name == "command":
+                for flag in flags:
+                    if not flag.text.startswith("-"):
+                        break
+                    if set("vV") & set(flag.text):
+                        return None
+            if any(w.text in _UNJUDGEABLE | {"command"} for w in flags):
+                return None
+            break
+        if at < len(words) and _SET.match(words[at].text):
+            break
+    return names
+
+
+def programs(line: str) -> tuple[str, ...]:
+    """Give the name of every program a line runs, in order.
+
+    Give nothing for the whole line when any part of it could change which
+    programs there are, or keeps a name from being read with certainty.
+    """
+    tokens = _tokens(line)
+    if tokens is None or _INSTALL.search(line):
+        return ()
+    names: list[str] = []
+    words: list[_Word] = []
+    target = False  # the next word is what a redirection names
+    for token in (*tokens, "\n"):
+        if isinstance(token, _Word):
+            if token.text == "install":
+                return ()
+            if not target:
+                words.append(token)
+            target = False
+        elif token.startswith(("<", ">", "&>")):
+            target = True
+        else:
+            # A `(` after a word defines a function or assigns an array.
+            if token == "(" and _passed_over(words, 0) < len(words):
+                return ()
+            found = _names(words)
+            if found is None:
+                return ()
+            names.extend(found)
+            words, target = [], False
+    return tuple(names)
