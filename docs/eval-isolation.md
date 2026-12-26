@@ -61,6 +61,31 @@ So `claude` started the command in a process group of its own, and the `sleep` o
 
 The run was killed, so it reported no cost. It was bounded by the $0.25 limit.
 
+## Commands left by a stopped run
+
+Tried on 2026-12-26 on Claude Code 2.1.358, on macOS 27.0.1, for step 1 of `intent/killed-run-leaves-commands-running/plan.md`.
+
+The command above was run in a new empty folder made directly under `/tmp` for each trial, from a session of its own, with `--model haiku`, `--tools Bash` alone, `--allowedTools 'Bash(sleep:*)'`, no `--plugin-dir`, and a prompt that asked for one `sleep`. `--max-budget-usd` was $0.08, not the plan's $0.25, except where the budget limit was the thing tried. Processes were listed with `ps`, and a run's commands taken to be the descendants of `claude`'s pid.
+
+| Tried | Found |
+|---|---|
+| A command in the foreground, with `claude` stopped by SIGSTOP | A descendant of `claude`: a `zsh` under it, in a process group of its own, and the `sleep` under that |
+| The design on that command: stop `claude`, list, stop each descendant, list again until nothing new, kill them and `claude`'s group | The second listing showed nothing new, and none of them was running 3 seconds later |
+| A command that `claude` runs in the background (`run_in_background`), with `claude` stopped | The same: a descendant, in a process group of its own |
+| A run that reaches its budget limit with a background command running | `claude` exited with status 1. The command was not left running |
+| A run that ends by itself with a command still in the background | `claude` did not exit while the command ran. About 10 minutes on, the command was gone, `claude` took one more turn and exited with status 0, and the command was not left running. 10 minutes is the time limit Claude Code documents for a background command in a `-p` run |
+
+So the design finds a command in the foreground and in the background, and no intent was captured for a command left after `claude` exits.
+
+Also seen:
+
+- In two runs with a budget limit of $0.0001, the limit was reached before any command started. One shell was still running 3 seconds after `claude` had exited, both times. In the second run it was looked at: it was the shell Claude Code starts to snapshot the person's shell setup, in `claude`'s process group, with `ppid` 1, and it had ended by itself 10 seconds later. It is not a command of a tool.
+- A `sleep` ending in `&`, in the foreground, was refused under `Bash(sleep:*)`, because Claude Code cannot check a command that uses `&`. What such a command leaves where a case allows it was not tried.
+
+Not tried: Linux, and a budget limit or an end of the run with a command whose parent had already ended.
+
+The trials cost under $0.09 in all, against a limit of $0.30: $0.003 reported by the runs that reported a cost, and $0.08, its whole budget limit, counted for the run that was killed before it could report one.
+
 ## Things the runner has to do
 
 - **Give `--tools`.** Without it a run has tools that reach outside itself: messaging other sessions, scheduling jobs, saving plugins and more.
