@@ -183,10 +183,26 @@ def test_a_clean_document_gives_claude_nothing_to_read():
 def test_the_git_hook_runs_the_guard_and_is_recognised_as_ours():
     script = hook.git_hook("pre-push")
     assert script.startswith("#!/bin/sh\n")
-    assert "exec asdlc branch check" in script
+    assert "\nasdlc branch check\n" in script
     assert "uv tool install" in script
     assert hook.ours(script)
     assert not hook.ours("#!/bin/sh\nnpm test\n")
+
+
+def test_the_git_hook_lets_status_4_through_only_with_no_main():
+    script = hook.git_hook("pre-push")
+    after = script[script.index("\nasdlc branch check\n") :]
+    code = [line for line in after.splitlines() if line and not line.startswith("#")]
+    assert code == [
+        "asdlc branch check",
+        "status=$?",
+        'if [ "$status" -eq 4 ] &&',
+        "    ! git rev-parse --verify --quiet origin/main >/dev/null &&",
+        "    ! git rev-parse --verify --quiet main >/dev/null; then",
+        "    exit 0",
+        "fi",
+        'exit "$status"',
+    ]
 
 
 TASK = Task(

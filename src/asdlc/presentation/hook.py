@@ -91,7 +91,15 @@ if ! command -v asdlc >/dev/null 2>&1; then
     echo "Install it: uv tool install git+https://github.com/bruk-io/asdlc" >&2
     exit 0
 fi
-exec asdlc branch check
+asdlc branch check
+status=$?
+# 4 with no main: there is nothing to judge the branch against, so let it push.
+if [ "$status" -eq 4 ] &&
+    ! git rev-parse --verify --quiet origin/main >/dev/null &&
+    ! git rev-parse --verify --quiet main >/dev/null; then
+    exit 0
+fi
+exit "$status"
 """
 
 
