@@ -951,7 +951,7 @@ def test_in_a_folder_that_is_no_repository_the_tasks_are_read_from_its_files(
     assert task_ids(tmp_path)[-1] == "claims/03-export"
 
 
-def test_only_the_task_commands_fetch(remote):
+def test_the_commands_that_only_read_or_lint_do_not_fetch(remote):
     git(second_clone(remote), "push", "-q", "origin", "main:task/claims/01-endpoint")
     for command in (
         ("intent", "list"),
@@ -964,6 +964,140 @@ def test_only_the_task_commands_fetch(remote):
         assert known == "", command
     run("task", "list", "--root", remote)
     assert git(remote, "branch", "-r", "--list", "origin/task/*").strip() != ""
+
+
+# An intent the remote does not hold yet, and the documents that follow it.
+AUDIT_INTENT = {"intent/audit/intent.md": "---\nkind: intent\nauthor: a\n---\n# A\n"}
+AUDIT_SPEC = {"intent/audit/spec.md": "---\nkind: spec\n---\n# S\n### R1: one\n"}
+AUDIT_PLAN = {
+    "intent/audit/plan.md": (
+        "---\nkind: plan\n---\n# P\n## Files that change\n- a.py (new)\n"
+        "## Order of work\n### Step 1: the log\n- delivers: R1\n"
+    )
+}
+
+
+def merged_elsewhere(remote: Path, texts: dict[str, str]) -> None:
+    """Put documents on the remote's main from another clone, as a merge would."""
+    other = second_clone(remote)
+    commit_files(other, texts, "merged")
+    git(other, "push", "-q", "origin", "main")
+
+
+@pytest.mark.parametrize(
+    ("merged", "command", "branch", "written"),
+    [
+        pytest.param(
+            AUDIT_INTENT,
+            ("spec", "new", "audit"),
+            "spec/audit",
+            "intent/audit/spec.md",
+            id="spec-new",
+        ),
+        pytest.param(
+            AUDIT_INTENT | AUDIT_SPEC,
+            ("plan", "new", "audit"),
+            "plan/audit",
+            "intent/audit/plan.md",
+            id="plan-new-of-an-intent",
+        ),
+        pytest.param(
+            EXPORT,
+            ("plan", "new", "claims/03-export"),
+            "task/claims/03-export",
+            "intent/claims/tasks/03-export/plan.md",
+            id="plan-new-of-a-task",
+        ),
+    ],
+)
+def test_a_new_document_starts_on_what_was_merged_and_not_fetched(
+    remote, merged, command, branch, written
+):
+    merged_elsewhere(remote, merged)
+    done = run(*command, "--root", remote)
+    assert (done.exit_code, done.stdout) == (0, f"{written}\n"), done.output
+    assert git(remote, "branch", "--show-current").strip() == branch
+    held = git(remote, "ls-tree", "-r", "--name-only", branch).split()
+    assert set(merged) <= set(held)
+
+
+def test_task_new_cuts_from_a_plan_merged_and_not_fetched(remote):
+    merged_elsewhere(remote, AUDIT_INTENT | AUDIT_SPEC | AUDIT_PLAN)
+    done = run("task", "new", "audit/01-log", "--step", "1", "--root", remote)
+    written = "intent/audit/tasks/01-log/task.md"
+    assert (done.exit_code, done.stdout) == (0, f"{written}\n"), done.output
+    assert "delivers: [R1]" in (remote / written).read_text()
+
+
+def test_branch_new_starts_on_what_was_merged_and_not_fetched(remote):
+    merged_elsewhere(remote, AUDIT_INTENT)
+    done = run("branch", "new", "spec/audit", "--root", remote)
+    assert (done.exit_code, done.stdout) == (0, "spec/audit\n"), done.output
+    held = git(remote, "ls-tree", "-r", "--name-only", "spec/audit").split()
+    assert set(AUDIT_INTENT) <= set(held)
+
+
+FETCH_FAILED = "could not fetch from the remote, so this is as of the last fetch"
+
+
+@pytest.mark.parametrize(
+    ("fetched", "command"),
+    [
+        (AUDIT_INTENT, ("spec", "new", "audit")),
+        (AUDIT_INTENT | AUDIT_SPEC, ("plan", "new", "audit")),
+        (
+            AUDIT_INTENT | AUDIT_SPEC | AUDIT_PLAN,
+            ("task", "new", "audit/01-log", "--step", "1"),
+        ),
+        (AUDIT_INTENT, ("branch", "new", "spec/audit")),
+    ],
+)
+def test_when_the_fetch_fails_a_new_document_starts_on_what_was_last_fetched(
+    remote, fetched, command
+):
+    merged_elsewhere(remote, fetched)
+    git(remote, "fetch", "-q", "origin")
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+    done = run(*command, "--root", remote)
+    assert done.exit_code == 0, done.output
+    assert FETCH_FAILED in done.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("spec", "new", "audit"),
+        ("plan", "new", "audit"),
+        ("task", "new", "audit/01-log", "--step", "1"),
+        ("branch", "new", "spec/audit"),
+    ],
+)
+def test_when_the_fetch_fails_a_refusal_says_first_that_it_may_be_out_of_date(
+    remote, command
+):
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+    done = run(*command, "-q", "--root", remote)
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    warned, _, reason = done.stderr.partition(FETCH_FAILED)
+    assert "cannot start" not in warned
+    assert "cannot start" in reason
+
+
+@pytest.mark.parametrize(
+    ("command", "status", "stdout"),
+    [
+        (("spec", "new", "claims"), 0, "intent/claims/spec.md\n"),
+        (("plan", "new", "claims"), 1, ""),
+        (("task", "new", "claims/01-a", "--step", "1"), 1, ""),
+        (("branch", "new", "spec/claims"), 0, "spec/claims\n"),
+    ],
+)
+def test_with_no_remote_a_new_document_says_nothing_about_a_fetch(
+    repository, command, status, stdout
+):
+    done = run(*command, "-v", "--root", repository)
+    assert (done.exit_code, done.stdout) == (status, stdout), done.output
+    assert "fetch" not in done.stderr
 
 
 ENDPOINT = "task/claims/01-endpoint"
