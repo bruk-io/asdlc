@@ -932,6 +932,162 @@ def test_a_line_that_cannot_be_read_or_has_no_push_gives_none(line):
     assert read_pushes(line) == ()
 
 
+def runs(line):
+    return [push.folder for push in read_pushes(line)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "(cd x); git push",
+        "(cd x && ls) && git push",
+        "echo $(cd x && ls) && git push",
+        'echo "$(cd x)"; git push',
+        "diff <(cd x) b; git push",
+        "bash <<EOF\ncd x\nEOF\ngit push",
+        "sh <<'EOF' && git push\ncd x\nEOF",
+        "f() { cd x; }; git push",
+        "f () {\n cd x\n}\ngit push",
+        "f()\n{ cd x; }; git push",
+        "function f { cd x; }; git push",
+        "function f() { cd x; }; git push",
+        "f() ( cd x ); git push",
+        "f() if true; then cd x; fi; git push",
+        "f() { { cd x; }; }; git push",
+    ],
+)
+def test_a_cd_ends_with_the_shell_or_function_it_is_in(line):
+    assert runs(line) == [""]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "(cd x && git push)",
+        "(cd x; ls; git push)",
+        "echo $(cd x && git push)",
+        "bash <<EOF\ncd x\ngit push\nEOF",
+        "f() { cd x && git push; }",
+        "function f { cd x; git push; }",
+        "cd x && bash <<EOF\ngit push\nEOF",
+        "(cd x; bash <<EOF)\ngit push\nEOF",
+        "{ cd x; git push; } | cat",
+        "ls | { cd x && git push; }",
+        "cd x && git push & true",
+    ],
+)
+def test_a_push_inside_runs_where_the_cd_there_led(line):
+    assert runs(line) == ["x"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd x | cat; git push",
+        "ls | cd x; git push",
+        "ls | cd x | cat && git push",
+        "cd x | git push",
+        "cd x 2>&1 | tee log\ngit push",
+        "cd x |& cat; git push",
+        "{ cd x; ls; } | cat; git push",
+        "{\n cd x\n ls\n} | cat\ngit push",
+        "if true; then cd x; ls; fi | cat; git push",
+        "while false; do cd x; done | cat; git push",
+        "until true\ndo\n cd x\ndone | cat; git push",
+        "for d in a b; do cd x; done | cat; git push",
+        "case a in a) cd x;; esac | cat; git push",
+    ],
+)
+def test_a_cd_in_a_pipeline_moves_nothing_after_it(line):
+    assert runs(line) == [""]
+
+
+@pytest.mark.parametrize(
+    ("line", "folder"),
+    [
+        ("cd x && ls & git push", ""),
+        ("cd x || ls & git push", ""),
+        ("cd x & git push", ""),
+        ("cd x; ls & git push", "x"),
+        ("cd x\nls & git push", "x"),
+        ("cd x & cd y; ls & git push", "y"),
+        ("cd a; cd x && ls & git push", "a"),
+        ("{ cd x; ls; } & git push", ""),
+        ("cd x && { ls; ls; } & git push", ""),
+        ("cd x && if true; then ls; fi & git push", ""),
+        ("cd x && for d in a; do ls; done & git push", ""),
+        ("{ cd x; ls & git push; }", "x"),
+    ],
+)
+def test_a_background_list_leaves_the_folder_as_it_was_before_it(line, folder):
+    assert runs(line) == [folder]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "{ cd x; }; git push",
+        "{ cd x; ls; } && git push",
+        "if true; then cd x; fi; git push",
+        "for d in a; do cd x; done\ngit push",
+        "ls | cat; { cd x; }; git push",
+        "echo { && cd x; git push",
+        "echo if | cat; cd x; git push",
+        "f() { ls; }; cd x; git push",
+    ],
+)
+def test_a_group_an_if_or_a_loop_on_its_own_keeps_where_it_led(line):
+    assert runs(line) == ["x"]
+
+
+@pytest.mark.parametrize(
+    ("line", "folder"),
+    [
+        ("cd x &&\nls & git push", ""),
+        ("cd x ||\n\n# then\nls & git push", ""),
+        ("ls |\ncd x; git push", ""),
+        ("cd x |\ncat; git push", ""),
+        ("cd x &&\n{ ls; } & git push", ""),
+    ],
+)
+def test_a_new_line_after_an_operator_ends_nothing(line, folder):
+    assert runs(line) == [folder]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd x || git push",
+        "cd x || exit 1; git push",
+        "cd x &>log; git push",
+        "cd x &>>log && git push",
+        "cd x 2>&1; git push",
+        "cd x >|log; git push",
+    ],
+)
+def test_an_or_and_a_redirection_are_no_pipe_and_no_background(line):
+    assert runs(line) == ["x"]
+
+
+@pytest.mark.parametrize(
+    ("line", "folder"),
+    [
+        ("(cd x; case a in a) git push;; esac)", "x"),
+        ("echo $(cd x; case a in a) git push;; b) ls;; esac)", "x"),
+        ("(case a in a) cd x;; (b) ls;; esac); git push", ""),
+        ("(cd x; case a in esac); git push", ""),
+    ],
+)
+def test_the_end_of_a_case_pattern_closes_no_subshell(line, folder):
+    assert runs(line) == [folder]
+
+
+def test_a_push_after_a_cd_that_ended_was_not_moved():
+    (push,) = read_pushes('(cd "$DIR") && git push')
+
+    assert (push.written, push.unknown, push.moved) == ("", False, False)
+
+
 HERE = Folder("", True)
 
 
