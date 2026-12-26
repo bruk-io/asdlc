@@ -775,9 +775,26 @@ def test_a_commit_quotes_the_ascii_names_git_quotes_and_none_splits_it(repositor
     ]
 
 
-def test_an_empty_commit_between_two_others_has_no_names(repository):
+def test_a_signature_git_is_set_to_show_is_no_part_of_a_ranges_commits(repository):
     commit_files(repository, {"a.py": ""}, "first")
-    git.commit_empty(repository, "empty")
+    commit_files(repository, {"b.py": ""}, "second")
+    show_a_signature_on_head(repository, repository / ".git" / "checker")
+    # Git does print the line when it is not told otherwise.
+    assert "checked a signature" in run_git(repository, "log", "--format=%s")
+
+    for span, expected in (
+        ("HEAD~1..HEAD", [("second", ("b.py",))]),
+        ("HEAD~2..HEAD", [("first", ("a.py",)), ("second", ("b.py",))]),
+    ):
+        found = git.commits(repository, span)
+        assert [(subject, changed) for _, subject, changed in found] == expected
+
+
+def test_an_empty_commit_between_two_others_has_no_names(repository):
+    run_git(repository, "config", "user.name", "t")
+    run_git(repository, "config", "user.email", "t@example.com")
+    commit_files(repository, {"a.py": ""}, "first")
+    assert git.commit_empty(repository, "empty") is True
     commit_files(repository, {"b.py": ""}, "last")
 
     found = git.commits(repository, "HEAD~3..HEAD")

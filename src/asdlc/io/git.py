@@ -721,6 +721,7 @@ def commits(root: Path, span: str) -> tuple[tuple[str, str, tuple[str, ...]], ..
         [
             *("git", "-C", str(root), "log", "--reverse", "--topo-order"),
             *("--no-merges", "--no-renames", "--name-only", "-z"),
+            "--no-show-signature",
             *("--format=%x00%H%x1f%s", span),
         ],
         capture_output=True,
