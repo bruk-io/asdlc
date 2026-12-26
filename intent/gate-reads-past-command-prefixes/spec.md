@@ -26,11 +26,12 @@ All of the change is in `src/asdlc/domain/shell.py`, in what `_unwrapped` drops:
 - `elif` joins the words that come before a command (R1, R2).
 - `env`, `command`, `time` and `nice` are read as the other wrappers are: their options are dropped with them. `-u` and `--unset` of `env`, and `-n` and `--adjustment` of `nice`, take the word after them (R1, R2, R3).
 - `env` and `nice` are known by the last part of a path, as `acts` already knows `git` and `gh` (R1, R2).
+- `env` with `-C`, written alone, joined to its folder or among other short options, or with `--chdir` or `--chdir=<folder>`, is left as it is read today, so nothing after it is judged (C2).
 - `command` with `v` or `V` among its options is left as it is read today, so nothing after it is judged (R3).
 
-`acts`, the refusal and `plugins/asdlc/hooks/hooks.json` do not change: the merge gate already starts for every Bash command. `programs`, in the same file as `parts`, shares nothing with this reading and does not change.
+`acts`, the refusal and `plugins/asdlc/hooks/hooks.json` do not change: the merge gate already starts for every Bash command. `programs`, in the same file as `parts`, shares nothing with this reading and does not change. Accepted specs also have the guard read through `parts`, so this change reaches the guard once they are built (C1).
 
-`tests/domain/test_merge.py` covers the commands of R1 to R3, and `tests/domain/test_shell.py` what `parts` gives for each prefix.
+`tests/domain/test_merge.py` covers the commands of R1 to R3, and `tests/domain/test_shell.py` what `parts` gives for each prefix. `tests/domain/test_merge.py` also checks that, with `main` checked out in the line's folder, nothing is found in `env -C <folder> git push`, `env -C<folder> git push`, `env --chdir <folder> git push` or `env --chdir=<folder> git push` (C2).
 
 ## How each constraint in the intent is met
 
@@ -51,12 +52,18 @@ From the code and that intent's spec. That work is about the guard, which today 
 ### C1: The guard would read these prefixes too
 - owner: Bruk Habtu
 
-Once the guard finds commands as `parts` does, it also judges a push behind the prefixes this work adds. `push-behind-shell-syntax-seen` says in its C5 that `time -p git push` is not judged, which would then no longer hold. No requirement of that spec is contradicted as far as was read: a plain push is judged as before. Proposed: accept this, and keep one reading for the guard and the gate.
+Three accepted specs have the guard read a line through `parts`, so what this work adds to `parts` reaches the guard too:
+
+- `push-behind-shell-syntax-seen` has the guard find the commands of every line as `parts` does. Its C5 says that `time -p git push` and `env -i git push` are not judged, and neither would then hold: both would be judged.
+- `guard-ignores-cd`, in its spec and plan, reads a line with `cd`, `pushd`, `popd` or `git -C` through `parts`, so a push behind one of these prefixes on such a line is judged.
+- `commit-and-push-judged` uses `parts` to find a commit before a push, so a commit or a push behind one of these prefixes is seen there, and `git commit -m x && time -p git push` is refused.
+
+No requirement of the three is contradicted as far as was read. Proposed: accept this, and keep one reading for the guard and the gate.
 
 ### C2: A folder given to `env` with `-C` is not followed
 - owner: Bruk Habtu
 
-`env -C <folder> git push` is not refused today, because `-C` is taken for the program. Dropping `-C` with its value and not following it would judge the push against the wrong checkout, which could refuse a command that moves no `main`. Proposed: leave it unread, as today, and capture it as an intent of its own if it matters.
+`env -C <folder> git push` is not refused today, because `-C` is taken for the program, and the same holds for `-C<folder>` and `--chdir`. Dropping the option with its folder and not following it would judge the push against the wrong checkout, which could refuse a command that moves no `main`. Proposed: leave it unread, as today, and capture it as an intent of its own if it matters.
 
 ### C3: Other ways of writing these prefixes are still not read
 - owner: Bruk Habtu
