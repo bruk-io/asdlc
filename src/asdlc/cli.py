@@ -37,6 +37,8 @@ from asdlc.domain.guard import (
     Verdict,
     closed,
     guard,
+    judged,
+    named_by_git,
     plan_branch,
     reports_missing,
     undiffed,
@@ -90,6 +92,7 @@ from asdlc.io import evals as copies
 from asdlc.io.hook import (
     read_file_write,
     read_gated_call,
+    read_push_lines,
     read_repository_write,
     read_session,
     read_shell_command,
@@ -2258,6 +2261,38 @@ def _guard_hook() -> None:
             return  # a hook writes one answer at most
 
 
+def _pre_push_hook() -> None:
+    lines = read_push_lines(sys.stdin)
+    # git runs the hook in the repository. In a bare one, or inside `.git`, there
+    # is no work tree, and everything read here is in git's own folder.
+    cwd = Path.cwd()
+    root = git.repository(cwd) or git.git_folder(cwd)
+    ref = git.base(root) if root else None
+    if root is None or ref is None:
+        return  # no repository or no main, so nothing has been accepted yet
+    on_main = git.documents_on(root, ref)
+    if not _uses_asdlc(root, on_main):
+        return
+    current = git.current_branch(root)
+    refused = []
+    for line in lines:
+        destination = "" if line.deletion else line.remote_ref
+        pushed = named_by_git(line.local_ref, line.local_commit, destination, current)
+        for one in judged((pushed,)):
+            changed, said = git.changed_since(root, ref, one.diff)
+            if said is not None:
+                refused.append(text.push_unread(one.name, line.local_ref, said))
+                continue
+            found = guard(one.name, changed, on_main)
+            denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
+            if denied:
+                refused.append(text.push_denied(one.name, denied))
+    for refusal_text in refused:
+        click.echo(refusal_text, err=True)
+    if refused:
+        raise click.exceptions.Exit(FAILED)
+
+
 def _grants() -> Path:
     """Give the folder the grants are kept in, under the plugin's own data."""
     data = os.environ.get("CLAUDE_PLUGIN_DATA")
@@ -2333,6 +2368,7 @@ _HOOKS = {
     "guard": _guard_hook,
     "lint": _lint_hook,
     "merge": _merge_hook,
+    "pre-push": _pre_push_hook,
     "revoke": _revoke_hook,
     "write": _write_hook,
 }
@@ -2340,17 +2376,18 @@ _HOOKS = {
 
 @cli.group(context_settings=_SETTINGS)
 def hook() -> None:
-    """Something Claude Code runs before or after a tool call."""
+    """Something Claude Code runs around a tool call, or git before a push."""
 
 
 @hook.command("run", context_settings=_SETTINGS)
 @click.argument("name")
 @universal
 def hook_run(options: Options, name: str) -> None:
-    """Run one hook. It reads the tool call as JSON on standard input.
+    """Run one hook. It reads what it is asked about on standard input.
 
-    The target is the hook's name. The hooks are: grant, guard, lint, merge, revoke,
-    write.
+    The target is the hook's name. The hooks are: grant, guard, lint, merge,
+    pre-push, revoke, write. `pre-push` reads the refs git names to its hook of that
+    name, and the others a Claude Code tool call as JSON.
     """
     if name not in _HOOKS:
         raise _fail(f"no hook '{name}'. The hooks are: {', '.join(_HOOKS)}", NO_TARGET)

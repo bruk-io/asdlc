@@ -105,22 +105,14 @@ def git_hook(name: str) -> str:
     assert name in GIT_HOOKS
     return f"""#!/bin/sh
 {_MARK} {name}
-# Before a push: does this branch change only what its documents on main allow?
-# The same check runs on the pull request, where it cannot be skipped.
+# Before a push: does each branch sent change only what its documents on main
+# allow? The same check runs on the pull request, where it cannot be skipped.
 if ! command -v asdlc >/dev/null 2>&1; then
     echo "asdlc is not on your PATH, so the push was not checked." >&2
     echo "Install it: uv tool install git+https://github.com/bruk-io/asdlc" >&2
     exit 0
 fi
-asdlc branch check
-status=$?
-# 4 with no main: there is nothing to judge the branch against, so let it push.
-if [ "$status" -eq 4 ] &&
-    ! git rev-parse --verify --quiet origin/main >/dev/null &&
-    ! git rev-parse --verify --quiet main >/dev/null; then
-    exit 0
-fi
-exit "$status"
+exec asdlc hook run pre-push
 """
 
 

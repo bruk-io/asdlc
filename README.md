@@ -104,7 +104,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
-| `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `revoke`, `write`) | Runs a Claude Code hook on the tool call read from standard input |
+| `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `pre-push`, `revoke`, `write`) | Runs a hook on what it reads from standard input: a Claude Code tool call, or for `pre-push` the refs git names |
 | `asdlc hook new` | A git hook's name (`pre-push`) | Optional: installs a git hook that runs the guard for pushes made by hand |
 | `asdlc eval list`, `eval start`, `eval show` | none; a case's name, or none; none | The cases, a run of them (it spends money), and the pass rate over time |
 | `asdlc measure list`, `measure show` | none; an indicator's name | The course's indicators, and the changes behind one. `--since` |
@@ -242,7 +242,9 @@ asdlc hook new pre-push
 
 The guard leaves a repository that does not use asdlc alone, whether it runs from the Claude Code hook, the git hook or `asdlc branch check`. A repository does not use asdlc when its `main` holds nothing under `intent/`, and no commit reached from `HEAD`, a branch or a tag holds or has held an asdlc document or a file under `.asdlc/`. The git hook also lets a push through from a repository with no `main`.
 
-A hook file that an earlier version of asdlc wrote stays as it is until `asdlc hook new pre-push` is run again.
+The git hook judges what is pushed: every branch the push sends, on the files it changed since it left `main`, whichever branch is checked out. A branch is judged under its name on the remote, and a push to `main` under the name of the branch sent. A deletion and a tag move no branch and are not judged.
+
+A hook file that an earlier version of asdlc wrote stays as it is, and goes on judging the checked-out branch, until it is written again. To do that, first upgrade the installed `asdlc` (`uv tool upgrade asdlc`), then run `asdlc hook new pre-push`. An older `asdlc` has no `pre-push` hook, so with the new script it stops every push until it is upgraded.
 
 ## Skills and evals
 

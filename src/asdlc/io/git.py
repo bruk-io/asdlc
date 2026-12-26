@@ -274,6 +274,15 @@ def repository(folder: Path) -> Path | None:
     return Path(top.strip()) if top else None
 
 
+def git_folder(folder: Path) -> Path | None:
+    """Give git's own folder for the repository a folder is in; None when in none.
+
+    A bare repository has one and no work tree, and so does a folder inside `.git`.
+    """
+    found = _git(folder, "rev-parse", "--absolute-git-dir")
+    return Path(found.removesuffix("\n")) if found else None
+
+
 def _from_the_folder(folder: Path) -> dict[str, str] | None:
     """Give the environment in which git answers for the folder it is run in.
 
