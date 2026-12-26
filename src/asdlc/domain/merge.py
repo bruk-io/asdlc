@@ -132,6 +132,15 @@ def _push_moves(
     return (destination or branch) == MAIN
 
 
+def is_main(branch: str) -> bool:
+    """Say whether a write to a named branch is a write to `main`.
+
+    No name counts as `main`: such a write goes to the repository's default
+    branch, which is often `main`.
+    """
+    return branch in ("", MAIN, f"refs/heads/{MAIN}")
+
+
 def _runs_grant_hook(words: Sequence[str]) -> bool:
     """Say whether a command runs the hook that records a grant."""
     names = [word.rpartition("/")[2] for word in words]

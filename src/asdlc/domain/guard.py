@@ -98,6 +98,16 @@ def uses_asdlc(on_main: frozenset[str], held: frozenset[str] | None) -> bool:
     return any(_ASDLC_PATH.fullmatch(path) for path in held)
 
 
+def reports_missing(named: bool, used: bool) -> bool:
+    """Say whether a branch git does not find is reported.
+
+    It is when the branch was `named` on the command line, or when the repository
+    uses asdlc. Otherwise it is the current branch with no commits, and it is left
+    alone.
+    """
+    return named or used
+
+
 def prerequisite(branch: str) -> str | None:
     """Name the document that must be on main before this branch does any work.
 

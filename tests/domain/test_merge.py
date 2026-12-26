@@ -2,7 +2,7 @@
 
 import pytest
 
-from asdlc.domain.merge import Act, Checkout, Refusal, Why, act, refusal
+from asdlc.domain.merge import Act, Checkout, Refusal, Why, act, is_main, refusal
 from asdlc.domain.merge import acts as line_acts
 from asdlc.domain.shell import parts
 
@@ -228,3 +228,12 @@ def test_leaving_main_again_on_the_same_line(back):
     for verb in ("checkout", "switch"):
         line = f"git {verb} main && git pull && git {verb} {back} && git push"
         assert along(line) == set()
+
+
+@pytest.mark.parametrize("branch", ["", "main", "refs/heads/main"])
+def test_no_branch_and_each_name_of_main_are_main(branch):
+    assert is_main(branch)
+
+
+def test_another_branch_is_not_main():
+    assert not is_main("task/x")
