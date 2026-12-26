@@ -206,7 +206,30 @@ This stops accidents, and is no sandbox. It judges the command it is shown, so a
 /plugin install asdlc --marketplace bruk-io/asdlc
 ```
 
-When a session starts, the plugin installs the `asdlc` command with uv and puts it first on the session's `PATH`. uv fetches Python 3.15, click and the command itself from this repository's `main` the first time, and again when `main` or the plugin's version moves. More Claude Code hooks call that command: lint after Claude writes a document, the guard before Claude runs `git push`, and the ones under [Who may merge](#who-may-merge). If the install fails, the session says why, and so does each hook when it cannot run.
+When a session starts, the plugin installs the `asdlc` command with uv and puts it first on the session's `PATH`. The command comes from the commit the installed copy of the plugin was made from. uv fetches that, Python 3.15 and click the first time a session starts from the copy. More Claude Code hooks call that command: lint after Claude writes a document, the guard before Claude runs `git push`, and the ones under [Who may merge](#who-may-merge). If the install fails and an earlier one is there, the session uses that and says so, and a fix to a hook may not apply until an install succeeds. With none, the session says why, and so does each hook when it cannot run.
+
+### Getting changes
+
+The plugin names no version, so every commit on `main` is an update. From a terminal:
+
+```
+claude plugin marketplace update asdlc
+claude plugin update asdlc@asdlc
+```
+
+Then start a new session. With auto-update turned on for the marketplace (`/plugin`, then Marketplaces), Claude Code does this by itself, and **each merge to `main` changes shell hooks that run on your machine**, with nobody asking you first.
+
+To tell which commit a copy is, read its version in `claude plugin list`, or the name of its folder under `~/.claude/plugins/cache/asdlc/asdlc/`. Both start with the first 12 characters of the commit.
+
+### Recovering from a bad copy
+
+A broken hook can refuse every merge and push, or stop a session. Run these in a terminal, outside Claude Code:
+
+```
+claude plugin marketplace update asdlc && claude plugin update asdlc@asdlc   # take a fix
+claude plugin disable asdlc@asdlc                                            # turn the plugin off
+claude plugin uninstall asdlc@asdlc                                          # remove it
+```
 
 The Claude Code hooks cover agents. To cover pushes you make by hand as well, install the command for your own terminal and add the git hook:
 
