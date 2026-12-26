@@ -22,9 +22,12 @@ class Ran:
     err: str
 
 
-def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
+def _git(
+    root: Path, *args: str, env: dict[str, str] | None = None, errors: str = "strict"
+) -> str | None:
+    command = ["git", "-C", str(root), *args]
     done = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, env=env
+        command, capture_output=True, text=True, errors=errors, env=env
     )
     return done.stdout if done.returncode == 0 else None
 
@@ -194,7 +197,11 @@ def document_texts_at(
     and one prints the text of each.
     """
     folder = f"{prefix}intent"
-    listed = _git(root, "ls-tree", "-r", "-z", ref, "--", folder) or ""
+    done = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", ref, "--", folder],
+        capture_output=True,
+    )
+    listed = done.stdout.decode(errors="replace") if done.returncode == 0 else ""
     # Each entry is `<mode> <type> <object>`, a tab, then the path.
     entries = (entry.partition("\t") for entry in listed.split("\0"))
     found = sorted(
@@ -265,6 +272,15 @@ def repository(folder: Path) -> Path | None:
     """Give the root of the git repository a folder is in; None when it is in none."""
     top = _git(folder, "rev-parse", "--show-toplevel")
     return Path(top.strip()) if top else None
+
+
+def git_folder(folder: Path) -> Path | None:
+    """Give git's own folder for the repository a folder is in; None when in none.
+
+    A bare repository has one and no work tree, and so does a folder inside `.git`.
+    """
+    found = _git(folder, "rev-parse", "--absolute-git-dir")
+    return Path(found.removesuffix("\n")) if found else None
 
 
 def _from_the_folder(folder: Path) -> dict[str, str] | None:
@@ -469,11 +485,10 @@ def uncommitted(root: Path) -> tuple[tuple[str, ...], str | None]:
         ["git", "-C", str(root), "status", "--porcelain", "-z"]
         + ["--untracked-files=normal"],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
-        return (), done.stderr.strip()
-    entries = done.stdout.split("\0")
+        return (), done.stderr.decode(errors="replace").strip()
+    entries = done.stdout.decode(errors="replace").split("\0")
     paths: list[str] = []
     renamed_from = False
     for entry in entries:
@@ -803,6 +818,8 @@ def merges(root: Path, ref: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
         *("--diff-merges=first-parent", "--no-renames", "--name-only"),
         "--no-show-signature",
         *("--format=%x1e%s", ref),
+        # A name is the bytes git holds, which need not be UTF-8.
+        errors="replace",
     )
     found = []
     for record in (listed or "").split("\x1e")[1:]:
@@ -871,12 +888,17 @@ def merge(root: Path, ref: str) -> bool:
 
     A merge that conflicts is left as git left it.
     """
-    return _git(root, "merge", "--quiet", "--no-edit", ref) is not None
+    # What git prints can name a file in bytes that are not UTF-8, so it is
+    # captured and never decoded.
+    command = ["git", "-C", str(root), "merge", "--quiet", "--no-edit", ref]
+    return subprocess.run(command, capture_output=True).returncode == 0
 
 
 def conflicts(root: Path) -> tuple[str, ...]:
     """List the files a merge left in conflict."""
-    listed = _git(root, "diff", "--name-only", "--diff-filter=U") or ""
+    command = ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=U"]
+    done = subprocess.run(command, capture_output=True)
+    listed = done.stdout.decode(errors="replace") if done.returncode == 0 else ""
     return tuple(line for line in listed.split("\n") if line)
 
 

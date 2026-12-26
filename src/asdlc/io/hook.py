@@ -1,4 +1,4 @@
-"""A Claude Code hook's input: the tool call it is asked about, read from a stream."""
+"""What a hook is given on a stream: Claude Code's tool call, or git's refs."""
 
 import json
 import re
@@ -166,6 +166,36 @@ def read_typed_command(stream: TextIO) -> Typed | None:
     if payload.get("hook_event_name") != "UserPromptExpansion" or not command:
         return None
     return Typed(command, payload.get("session_id") or "")
+
+
+@dataclass(frozen=True)
+class PushLine:
+    """One line git writes to a `pre-push` hook: a ref it is about to send."""
+
+    local_ref: str
+    local_commit: str
+    remote_ref: str
+    remote_commit: str
+
+    @property
+    def deletion(self) -> bool:
+        """Say whether the line deletes the remote ref: git sends it all zeros."""
+        return not self.local_commit.strip("0")
+
+
+def read_push_lines(stream: TextIO) -> tuple[PushLine, ...]:
+    """Read the lines git writes to a `pre-push` hook, one for each ref.
+
+    The local ref is split off last: one such as `HEAD@{1 day ago}` holds spaces.
+
+    Raises:
+        ValueError: A line does not hold the four fields git writes.
+    """
+    found = []
+    for line in filter(None, stream.read().split("\n")):
+        local_ref, local_commit, remote_ref, remote_commit = line.rsplit(" ", 3)
+        found.append(PushLine(local_ref, local_commit, remote_ref, remote_commit))
+    return tuple(found)
 
 
 def read_session(stream: TextIO) -> str:
