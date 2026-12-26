@@ -763,13 +763,15 @@ def test_a_new_copy_has_a_marker(tmp_path, pid, line):
 
 def test_a_second_start_for_a_session_records_both_processes(tmp_path):
     temp = nothing_to_install(tmp_path)
-    install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="11")
+    first, second = str(os.getpid()), str(os.getppid())
+    install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid=first)
 
-    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="22")
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid=second)
 
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
     assert os.listdir(temp) == ["asdlc-s1"]
-    assert marker(temp / "asdlc-s1") == ("asdlc-s1", ["process 11", "process 22"])
+    both = sorted([f"process {first}", f"process {second}"])
+    assert marker(temp / "asdlc-s1") == ("asdlc-s1", both)
 
 
 def test_an_earlier_copy_is_replaced_and_records_an_unknown_process(tmp_path):
@@ -785,6 +787,215 @@ def test_an_earlier_copy_is_replaced_and_records_an_unknown_process(tmp_path):
         "asdlc-s1",
         ["process 11", "process unknown"],
     )
+
+
+LONG_AGO = 946684800  # 2000-01-01, before any machine's last restart.
+
+
+def gone() -> int:
+    """Give the number of a process that has exited."""
+    process = subprocess.Popen(["true"])
+    process.wait()
+    return process.pid
+
+
+def origin() -> list[str]:
+    """Give the marker's lines for where this machine's processes run."""
+    if not Path("/proc/self/ns/pid").exists():
+        return []
+    host, namespace = os.uname().nodename, os.readlink("/proc/self/ns/pid")
+    return [f"host {host}", f"namespace {namespace}"]
+
+
+def marked_copy(
+    folder: Path, *processes: object, where: list[str] | None = None
+) -> Path:
+    """Lay `folder` out as a copy whose marker records `processes`."""
+    earlier_copy(folder)
+    lines = [folder.name.partition(".new.")[0]]
+    lines += [f"process {process}" for process in processes]
+    lines += origin() if where is None else where
+    (folder / ".asdlc-copy").write_text("".join(f"{line}\n" for line in lines))
+    return folder
+
+
+def unreadable_restart(home: Path) -> str:
+    """Give a PATH on which the time of the last restart cannot be read."""
+    for name in ("awk", "sysctl"):
+        program(home / "no-restart-time" / name, "#!/bin/sh\nexit 1\n")
+    return f"{home / 'no-restart-time'}:{SYSTEM}"
+
+
+def start_another(home: Path, *args: str, path: str = SYSTEM) -> None:
+    """Start session s2, which says nothing when it works."""
+    done = install(PLUGIN, home, path, "s2", *args, pid=str(os.getpid()))
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("args", MODES, ids=["startup", "restore"])
+def test_a_copy_whose_processes_have_exited_is_removed(installed, args):
+    plugin, home, path = installed
+    temp = nothing_to_install(home)
+    dead = marked_copy(temp / "asdlc-dead", gone(), gone())
+    half_built = marked_copy(temp / "asdlc-half.new.abc123", gone())
+    shared = marked_copy(temp / "asdlc-shared", gone(), os.getpid())
+    kept = contents(shared)
+
+    done = install(plugin, home, path, "s2", *args, pid=str(os.getpid()))
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert not dead.exists()
+    assert not half_built.exists()
+    assert contents(shared) == kept
+    assert sorted(os.listdir(temp)) == ["asdlc-s2", "asdlc-shared"]
+
+
+@pytest.mark.parametrize("made", ["now", "long ago"])
+def test_a_copy_of_a_running_process_is_kept(tmp_path, made):
+    copy = marked_copy(nothing_to_install(tmp_path) / "asdlc-s1", os.getpid())
+    if made == "long ago":
+        # Old, and no way to tell that the machine has restarted since.
+        os.utime(copy, (LONG_AGO, LONG_AGO))
+    before = contents(copy)
+
+    path = unreadable_restart(tmp_path) if made == "long ago" else SYSTEM
+    start_another(tmp_path, "restore", path=path)
+
+    assert contents(copy) == before
+
+
+@pytest.mark.parametrize(
+    "lay_out",
+    [
+        lambda at: marked_copy(at, "unknown"),
+        lambda at: marked_copy(at, gone(), "unknown"),
+        lambda at: marked_copy(at),
+        earlier_copy,
+        lambda at: marked_copy(at, 1),
+        lambda at: marked_copy(at, gone(), where=["host elsewhere", *origin()[1:]]),
+        lambda at: marked_copy(at, gone(), where=[*origin()[:1], "namespace pid:[1]"]),
+    ],
+    ids=[
+        "unknown process",
+        "one of two unknown",
+        "no process",
+        "no marker",
+        "another user's process",
+        "another host",
+        "another namespace",
+    ],
+)
+def test_a_copy_that_may_be_in_use_is_kept(tmp_path, lay_out):
+    temp = nothing_to_install(tmp_path)
+    copy = lay_out(temp / "asdlc-s1")
+    before = contents(copy)
+    dead = marked_copy(temp / "asdlc-dead", gone())
+
+    start_another(tmp_path, "restore")
+
+    assert contents(copy) == before
+    assert not dead.exists()
+
+
+@pytest.mark.parametrize(
+    "lay_out",
+    [
+        earlier_copy,
+        lambda at: marked_copy(at, "unknown"),
+        lambda at: marked_copy(at, 1),
+    ],
+    ids=["no marker", "unknown process", "a number in use again"],
+)
+def test_a_copy_made_before_the_last_restart_is_removed(tmp_path, lay_out):
+    temp = nothing_to_install(tmp_path)
+    old = lay_out(temp / "asdlc-old")
+    os.utime(old, (LONG_AGO, LONG_AGO))
+    new = lay_out(temp / "asdlc-new")
+    before = contents(new)
+
+    start_another(tmp_path, "restore")
+
+    assert not old.exists()
+    assert contents(new) == before
+
+
+@pytest.mark.parametrize(
+    "lay_out",
+    [earlier_copy, marked_copy, lambda at: marked_copy(at, "unknown")],
+    ids=["no marker", "no process", "unknown process"],
+)
+def test_with_no_restart_time_a_copy_with_no_process_is_kept(tmp_path, lay_out):
+    temp = nothing_to_install(tmp_path)
+    copy = lay_out(temp / "asdlc-s1")
+    os.utime(copy, (LONG_AGO, LONG_AGO))
+    before = contents(copy)
+    dead = marked_copy(temp / "asdlc-dead", gone())
+
+    start_another(tmp_path, "restore", path=unreadable_restart(tmp_path))
+
+    assert contents(copy) == before
+    assert not dead.exists()
+
+
+def test_a_start_that_gives_up_on_the_lock_removes_no_other_copy(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    dead = marked_copy(home / "tmp" / "asdlc-dead", gone())
+    hold_the_lock(home)
+
+    done = install(plugin, home, path, "s2")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert dead.exists()
+
+
+def test_a_new_marker_leaves_out_a_process_that_has_exited(tmp_path):
+    temp = nothing_to_install(tmp_path)
+    marked_copy(temp / "asdlc-s1", gone(), os.getpid(), "unknown")
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="1")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert marker(temp / "asdlc-s1") == (
+        "asdlc-s1",
+        sorted(["process 1", f"process {os.getpid()}", "process unknown"]),
+    )
+
+
+def test_a_marker_from_elsewhere_is_recorded_as_an_unknown_process(tmp_path):
+    temp = nothing_to_install(tmp_path)
+    marked_copy(temp / "asdlc-s1", gone(), where=["host elsewhere"])
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="1")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert marker(temp / "asdlc-s1") == (
+        "asdlc-s1",
+        ["process 1", "process unknown"],
+    )
+
+
+def test_replacing_a_copy_from_before_the_restart_adds_no_unknown_process(tmp_path):
+    temp = nothing_to_install(tmp_path)
+    old = earlier_copy(temp / "asdlc-s1")
+    os.utime(old, (LONG_AGO, LONG_AGO))
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="1")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert marker(temp / "asdlc-s1") == ("asdlc-s1", ["process 1"])
+
+
+def test_a_copy_that_cannot_be_removed_does_not_fail_the_start(tmp_path):
+    dead = marked_copy(nothing_to_install(tmp_path) / "asdlc-dead", gone())
+    dead.joinpath("venv").chmod(0o500)
+
+    try:
+        start_another(tmp_path, "restore")
+
+        assert (dead / "venv" / "pyvenv.cfg").exists()
+    finally:
+        dead.joinpath("venv").chmod(0o700)
 
 
 def test_the_install_runs_on_startup_resume_and_fork_and_not_on_clear_or_compact():

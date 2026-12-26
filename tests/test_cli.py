@@ -492,6 +492,13 @@ def test_the_guard_hook_refuses_a_push_the_guard_denies(repository):
     assert "- app.py: this branch adds a spec" in denied["permissionDecisionReason"]
 
 
+def test_the_guard_hook_lets_a_marked_change_be_pushed(repository):
+    git(repository, "switch", "-qc", "archive/claims")
+    git(repository, "rm", "-q", "intent/claims/intent.md")
+    git(repository, "commit", "-qm", "Archive the claims intent")
+    assert guard_hook(repository, "git push origin archive/claims") == {}
+
+
 def test_the_guard_hook_follows_git_dash_c_to_the_repository(
     repository, tmp_path_factory
 ):
@@ -508,6 +515,34 @@ def test_the_guard_hook_is_silent_for_an_allowed_push_and_for_other_commands(
     spec_and_code(repository)
     assert guard_hook(repository, "git status") == {}
     assert guard_hook(repository, "git commit -m 'git push later'") == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "(git push)",
+        "if true; then git push; fi",
+        "true & git push",
+        "time git push",
+        "env git push",
+    ],
+)
+def test_the_guard_hook_judges_a_push_behind_shell_syntax(repository, command):
+    spec_and_code(repository)
+    denied = guard_hook(repository, command)["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+
+
+def test_the_guard_hook_judges_a_second_push_after_one_it_passes_over(
+    repository, tmp_path_factory
+):
+    spec_and_code(repository)
+    other = tmp_path_factory.mktemp("other")
+    git(other, "init", "-q", "-b", "main")
+    commit_files(other, {"README.md": "mine\n"}, "first")
+    assert guard_hook(repository, f"git -C {other} push") == {}
+    denied = guard_hook(repository, f"git -C {other} push; git push")
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 @pytest.fixture
@@ -555,6 +590,26 @@ def test_branch_check_without_asdlc_still_wants_a_branch_and_a_main(without_asdl
     assert (done.exit_code, "no branch 'nothing'" in done.stderr) == (3, True)
     git(without_asdlc, "branch", "-m", "main", "trunk")
     assert run("branch", "check", "--root", without_asdlc).exit_code == 4
+
+
+def test_branch_check_without_asdlc_lets_a_branch_with_no_commits_be(without_asdlc):
+    git(without_asdlc, "switch", "-q", "--orphan", "gh-pages")
+    done = run("branch", "check", "--root", without_asdlc)
+    assert (done.exit_code, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_branch_check_with_asdlc_reports_a_branch_with_no_commits(repository):
+    git(repository, "switch", "-q", "--orphan", "gh-pages")
+    done = run("branch", "check", "--root", repository)
+    assert (done.exit_code, "no branch 'gh-pages'" in done.stderr) == (3, True)
+
+
+@pytest.mark.parametrize("fixture", ["repository", "without_asdlc"])
+def test_branch_check_reports_a_named_branch_with_no_commits(request, fixture):
+    root = request.getfixturevalue(fixture)
+    git(root, "switch", "-q", "--orphan", "gh-pages")
+    done = run("branch", "check", "gh-pages", "--root", root)
+    assert (done.exit_code, "no branch 'gh-pages'" in done.stderr) == (3, True)
 
 
 def test_the_guard_still_judges_the_branch_that_brings_asdlc_in(without_asdlc):
@@ -1485,6 +1540,17 @@ def test_a_merge_is_refused_until_the_session_has_a_grant(
     assert "deny" in _merge_hook(_bash("gh pr merge 5", repository, session_id="s2"))
 
 
+def test_a_bare_push_is_refused_where_the_folder_pushes_to_main(
+    remote, tmp_path_factory, monkeypatch
+):
+    data = tmp_path_factory.mktemp("data")
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
+    git(remote, "config", "push.default", "upstream")
+    git(remote, "switch", "-q", "-c", "work", "--track", "origin/main")
+
+    assert "deny" in _merge_hook(_bash("git push", remote))
+
+
 def test_nothing_is_refused_where_main_has_no_intent(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "data"))
     git(tmp_path, "init", "-q", "-b", "main")
@@ -1682,6 +1748,7 @@ def _github_with_check_runs(remote: Path, total: int, given: int) -> None:
             "name": f"check-{n}",
             "conclusion": "failure" if n == 100 else "success",
             "started_at": "2026-01-01T00:00:00Z",
+            "check_suite": {"id": 9},
         }
         for n in range(given)
     ]

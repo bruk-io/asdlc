@@ -210,10 +210,27 @@ def test_a_diff_matches_its_plan_when_the_two_name_the_same_files(
 
 def test_first_pass_ci_judges_the_commit_that_was_ready_by_each_checks_first_run():
     built = pull(1, "task/a/01-x", events=(made(200, "first"), READY, made(500)))
-    checks = {"first": (("check", "success", 450), ("check", "failure", 410))}
+    checks = {"first": (("check", "success", 450, 1), ("check", "failure", 410, 1))}
 
     assert first_ready_commit(built) == "first"
     assert asked(built, checks=checks)["first-pass-ci"].value == 0
+
+
+@pytest.mark.parametrize(("failed_at", "passed_at"), [(410, 450), (450, 410)])
+def test_first_pass_ci_counts_a_failed_check_beside_its_namesake_in_another_suite(
+    failed_at, passed_at
+):
+    built = pull(1, "task/a/01-x", events=(made(200, "first"), READY))
+    runs = (("check", "success", passed_at, 1), ("check", "failure", failed_at, 2))
+
+    assert asked(built, checks={"first": runs})["first-pass-ci"].value == 0
+
+
+def test_first_pass_ci_keeps_a_passing_first_run_over_its_failing_rerun():
+    built = pull(1, "task/a/01-x", events=(made(200, "first"), READY))
+    runs = (("check", "failure", 450, 1), ("check", "success", 410, 1))
+
+    assert asked(built, checks={"first": runs})["first-pass-ci"].value == 1
 
 
 def head(*commits: Event) -> str:
@@ -258,8 +275,8 @@ def test_a_child_made_after_the_ready_time_is_not_judged():
 @pytest.mark.parametrize(
     ("runs", "value", "note"),
     [
-        ((("check", "success", 1),), 1, ""),
-        ((("check", "", 1),), None, "no build has finished checks"),
+        ((("check", "success", 1, 1),), 1, ""),
+        ((("check", "", 1, 1),), None, "no build has finished checks"),
         (None, None, "GitHub did not answer"),
     ],
 )
@@ -471,7 +488,7 @@ def counted(pulls, held=frozenset(), shallow: bool = False) -> dict:
         for m in measures(
             HISTORY,
             pulls,
-            {"s1": (("ci", "success", 310),)},
+            {"s1": (("ci", "success", 310, 1),)},
             {"claims": ["app.py"]},
             end=2000,
             shallow=shallow,

@@ -5,6 +5,7 @@ from asdlc.domain.guard import (
     closed,
     guard,
     prerequisite,
+    reports_missing,
     rule,
     undiffed,
     uses_asdlc,
@@ -368,3 +369,18 @@ def test_a_failed_diff_that_printed_nothing_is_still_told():
         "could not work out what 'spec/claims' changes against main: "
         "git printed nothing"
     )
+
+
+@pytest.mark.parametrize(
+    ("named", "used", "reported"),
+    [
+        (True, True, True),
+        (True, False, True),
+        (False, True, True),
+        (False, False, False),
+    ],
+)
+def test_a_missing_branch_is_reported_when_named_or_when_asdlc_is_used(
+    named, used, reported
+):
+    assert reports_missing(named, used) is reported
