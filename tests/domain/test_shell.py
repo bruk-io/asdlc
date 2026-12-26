@@ -70,6 +70,53 @@ def test_each_command_of_a_line_is_given_by_itself():
     ]
 
 
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "env -u GH_TOKEN",
+        "env --unset GH_TOKEN",
+        "env -iu GH_TOKEN",
+        "env -uFOOu",
+        "env -uC",
+        "env -i",
+        "env -i A=1",
+        "command -p",
+        "time -p",
+        "/usr/bin/env",
+        "nice",
+        "nice -n 5",
+        "nice --adjustment 5",
+        "/usr/bin/nice",
+    ],
+)
+def test_a_prefix_and_its_options_are_not_the_program(prefix):
+    assert words(f"{prefix} git push") == [("git", "push")]
+
+
+def test_what_comes_after_elif_is_a_command():
+    found = words("if false; then :; elif git push; then :; fi")
+
+    assert ("git", "push") in found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "command -v git push",
+        "command -V gh pr merge 1",
+        "command -pv git push",
+        "env -C /repo git push",
+        "env -C/repo git push",
+        "env -iC /repo git push",
+        "env -i -C /repo git push",
+        "env --chdir /repo git push",
+        "env --chdir=/repo git push",
+    ],
+)
+def test_what_a_prefix_leaves_unread_gives_no_git_or_gh(line):
+    assert not {part[0] for part in words(line)} & {"git", "gh"}
+
+
 def test_quoted_words_and_here_documents_are_not_commands():
     line = "git commit -m 'then; gh pr merge' && cat <<'EOF'\ngh pr merge 1\nEOF\nls"
 
