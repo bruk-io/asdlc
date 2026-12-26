@@ -15,45 +15,53 @@ The line is:
 
 bash 3.2 runs `gh pr merge 1` for it. zsh 5.9 does not.
 
-### R2: Without a grant, a merge or a push to `main` that the gate finds with backticks left unmarked is refused
+### R2: Without a grant, a merge or a push to `main` found with each open pair left out of the line is refused
 
-"Left unmarked" is the gate reading the line as it did before `gate-reads-backtick-commands`: no pair of backticks is followed by the shell's quoting or read as a command of its own. What the gate refuses today stays refused.
+A pair of backticks is open here when the shell runs it and the command it holds leaves a quote unclosed, once comments and the bodies of here-documents are left out. The line is read a second time with nothing such a pair holds left in the line around it. What the gate refuses today stays refused.
 
-### R3: A command that runs no merge and no push, and that the gate lets run today, is still not refused
+### R3: A line with no open pair, as R2 defines it, is judged as it is today
 
-Each of these runs without a grant, with the `\n` in the fifth a line break:
+So a comment in backticks stays a comment. Each of these runs without a grant, with the `\n` in the last a line break:
 
+- ``ls -l `# list first && gh pr merge 1 later` -a``
+- ``ls `# afterwards; gh pr merge 1` ``
+- ``ls `# run (gh pr merge 1) by hand` ``
+- ``ls `# don't; gh pr merge 1` ``
+- `` `#)gh pr merge 1` ``
 - ``echo '`gh pr merge 1`' ``
 - ``echo \`gh pr merge 1\` ``
 - ``echo "`git branch --show-current`" ``
 - ``ls # `gh pr merge 1` ``
-- ``cat <<'EOF'\n`gh pr merge 1`\nEOF``
 - ``echo "$(echo '`gh pr merge 1`')" ``
+- ``cat <<'EOF'\n`gh pr merge 1`\nEOF``
 
 ## Design
 
 What was run on `main` at ec8469e, with `gh` replaced by a stand-in that records that it ran:
 
-- The line of R1 is run by bash and is not refused. The gate as it was before pull request 586 refused it. This is the intent's example: the backticks around it in the intent are part of the line.
-- Reading that line without markers, with today's `_read` in `src/asdlc/domain/shell.py`, finds the merge.
-- Of about 2.3 million short lines built from quotes, backticks, `$(`, `#`, a backslash, braces and `gh pr merge 1`, 718 were refused before pull request 586 and are not refused today. Neither bash 3.2 nor zsh 5.9 ran `gh` for any of them. An example is `` `#)gh pr merge 1` ``. The lines were too short to hold the line of R1.
+- The line of R1 is run by bash and not by zsh, and is not refused. The gate as it was before pull request 586 refused it. This is the intent's example: the backticks around it in the intent are part of the line.
+- In that line the first pair holds one double quote. `_marked` puts it into the line it gives `_read`, where it is taken to open a quote that never closes, and the merge after it is not found.
+- Reading the line with no backtick marked finds the merge, but also takes the comment in ``ls `# afterwards; gh pr merge 1` `` for commands, which neither shell runs. So that reading is not used.
+- A trial of the reading below, with a simpler test for an open pair, refuses the line of R1 and none of the lines of R3.
+- In about 9 million random short lines, neither bash 3.2 nor zsh 5.9 ran `gh` for a line that the gate does not refuse today and that the trial, or the gate before pull request 586, refuses.
+- In lines built as a pair, a merge and a second pair, from 214 short fillings, the trial left unrefused no line that a shell ran and the gate before pull request 586 refused.
 - The intent's forms that only zsh has were not reproduced. The intent does not give them.
 
-The design adds a second reading and changes neither reading that exists:
+The design adds a second reading, used only for a line with an open pair:
 
-- `src/asdlc/domain/shell.py`: a new function gives the commands of a line with no backtick marked. It takes the two marker characters out of the line, as `_marked` does, and calls `_read` with nothing kept.
-- `src/asdlc/domain/merge.py`: the acts of a line are those of `parts`. When that reading has none, they are those of the unmarked reading. So a line refused today keeps its refusal and its reason, and a branch switch is never followed twice.
+- `src/asdlc/domain/shell.py`: a new function says whether a command leaves a quote unclosed, following the shell's quoting as `_marked` does, with `$'...'` and the fresh quoting inside `$(...)`, and leaving out comments and here-document bodies. A second reading reads as `parts` does, except that `_marked` puts nothing of an open pair into the line. The command kept for the pair is read as before. `parts` itself does not change.
+- `src/asdlc/domain/merge.py`: the acts of a line are those of `parts`. When that reading has none and the line has an open pair, they are those of the second reading. So a line refused today keeps its refusal and its reason.
 - `src/asdlc/cli.py`: `_merge_hook` asks `_where` for the folders of both readings and passes both to the decision.
 - `plugins/asdlc/scripts/run-gate` does not change.
-- `tests/domain/test_shell.py` and `tests/domain/test_merge.py` cover R1 to R3.
+- `tests/domain/test_shell.py` and `tests/domain/test_merge.py` cover R1 to R3, and which quotes count as unclosed.
 
-Restoring the earlier reading covers every line it caught, whatever its form, so no form has to be listed. `push_folders`, which the guard reads by, is not changed: the intent is about the merge gate.
+`push_folders`, which the guard reads by, is not changed: the intent is about the merge gate.
 
 ## How each constraint in the intent is met
 
 | Constraint | Met by |
 |---|---|
-| Ordinary commands that run no merge are not refused. | R3, for the commands it lists. Lines that run no merge are refused again, and no list shows that none of them is ordinary: see C2 |
+| Ordinary commands that run no merge are not refused. | R3. The only lines that can be newly refused leave a quote unclosed inside backticks, which this spec takes for a mistake and not an ordinary command. C2 puts that to the owner |
 
 ## Open questions from intent
 
@@ -69,14 +77,12 @@ Not answered by the intent or the code. `src/asdlc/domain/merge.py` says the hoo
 
 This draft is written as if the answer is yes, since the second reading is small and reuses code that is there. It is a proposal and not a decision. If the answer is no, R1 and R2 fall away, and the intent's outcome is met by a spec that says why the gate does not refuse these lines, or the intent is closed.
 
-### C2: Refusing again conflicts with leaving commands that run no merge alone
+### C2: Some lines that run no merge are newly refused
 - owner: Bruk Habtu
 
-The unmarked reading does not know what a backtick hides, so it also restores refusals on lines that run nothing, such as `` `#)gh pr merge 1` ``. The intent asks that ordinary commands that run no merge are not refused. `gate-reads-backtick-commands.R3`, which is in force, says a line is not refused for backticks that run nothing the gate refuses, and `gate-reads-backtick-commands.R2` that backticks the shell does not run add no refusal. A refusal from the unmarked reading comes from the text around the backticks, but a person can read either requirement as broken by it. This spec ends neither. The proposal is to accept these refusals: the ones looked at are mangled, and each was refused before pull request 586.
+A line with an open pair and a merge written outside the backticks can now be refused though neither shell runs it, such as `` `'`$(gh pr merge 1) ``. Each leaves a quote unclosed inside backticks, so the spec does not count it as an ordinary command. `gate-reads-backtick-commands.R2` and `gate-reads-backtick-commands.R3`, which are in force, are about backticks adding a refusal. Here the merge refused is written outside them, and backticks in quotes, behind a backslash, in a comment or in a here-document body make no pair. So both are kept. The proposal is to accept these refusals.
 
-The other way is to restore only the form of R1 by changing how `_marked` reads a comment or an unterminated quote inside a pair. That would add no refusal to the 718 lines, and would cover only the forms someone has found.
-
-### C3: A second reading is more reading for every command
+### C3: Only the forms that were found are restored
 - owner: Bruk Habtu
 
-A line with no act in it is read twice. The accepted intent `gate-is-slow-on-repeated-heredocs` is about the time the gate takes, and this adds to it for such lines.
+The second reading restores lines that an open pair hides. The intent also speaks of lines with a comment inside a pair and of forms only zsh has, without giving them. None that this reading misses was found, in trials that cannot show there is none. Reading every such line with no backtick marked would cover more, and would refuse ordinary comments in backticks, against the intent's constraint. The proposal is to keep the narrower reading.
