@@ -215,6 +215,10 @@ uv tool install git+https://github.com/bruk-io/asdlc
 asdlc hook new pre-push
 ```
 
+The guard leaves a repository that does not use asdlc alone, whether it runs from the Claude Code hook, the git hook or `asdlc branch check`. A repository does not use asdlc when its `main` holds nothing under `intent/`, and no commit reached from `HEAD`, a branch or a tag holds or has held an asdlc document or a file under `.asdlc/`. The git hook also lets a push through from a repository with no `main`.
+
+A hook file that an earlier version of asdlc wrote stays as it is until `asdlc hook new pre-push` is run again.
+
 ## Skills and evals
 
 A skill tells Claude how to run one stage. Each lands with eval cases that judge whether Claude does the job with it.
