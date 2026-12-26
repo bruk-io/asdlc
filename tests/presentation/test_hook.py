@@ -5,7 +5,7 @@ import json
 import pytest
 
 from asdlc.domain.merge import Act, Refusal, Why
-from asdlc.presentation.hook import merge_denial
+from asdlc.presentation.hook import merge_denial, unjudged_denial
 
 
 @pytest.mark.parametrize("why", list(Why))
@@ -30,3 +30,20 @@ def test_a_refusal_for_an_unknown_repository_also_says_it_was_not_looked_up(why)
         known["permissionDecisionReason"]
         + " asdlc could not find out whether the repository uses it."
     )
+
+
+def test_a_branch_that_could_not_be_judged_is_denied_with_the_reason():
+    out = json.loads(
+        unjudged_denial("could not work out the change: fatal: no merge base")
+    )
+
+    assert out == {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": (
+                "asdlc guard: the branch was not pushed, because asdlc "
+                "could not work out the change: fatal: no merge base"
+            ),
+        }
+    }

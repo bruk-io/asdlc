@@ -485,6 +485,19 @@ def guard_hook(cwd, command: str) -> dict:
     return json.loads(done.stdout) if done.stdout else {}
 
 
+def test_the_guard_hook_refuses_a_push_when_the_diff_fails(remote):
+    denied = guard_hook(cut_from_main(remote), "git push")["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+    reason = denied["permissionDecisionReason"]
+    assert "what 'spec/claims' changes against origin/main" in reason
+    assert "no merge base" in reason
+
+
+def test_the_guard_hook_allows_a_push_of_a_branch_that_changes_nothing(repository):
+    git(repository, "switch", "-q", "-c", "spec/claims")
+    assert guard_hook(repository, "git push origin spec/claims") == {}
+
+
 def test_the_guard_hook_refuses_a_push_the_guard_denies(repository):
     spec_and_code(repository)
     denied = guard_hook(repository, "git push origin spec/claims")["hookSpecificOutput"]
