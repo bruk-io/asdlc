@@ -892,6 +892,55 @@ def refs_and_changes(repository) -> tuple[str, str, str]:
     )
 
 
+CLAIMS_SPEC = {"intent/claims/spec.md": "---\nkind: spec\n---\n"}
+
+
+def on_change_branch(repository):
+    """Check out a new `change/claims`."""
+    git(repository, "switch", "-q", "-c", "change/claims")
+    return known_to_git(repository)
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["no branch", "branch there"])
+def test_plan_new_on_the_change_branch_writes_there_and_makes_no_branch(
+    repository, there
+):
+    commit_files(repository, CLAIMS_SPEC, "accepted")
+    if there:
+        git(repository, "branch", "plan/claims")
+    on_change_branch(repository)
+    refs = git(repository, "for-each-ref")
+
+    done = run("plan", "new", "claims", "--root", repository)
+
+    written = "intent/claims/plan.md"
+    assert (done.exit_code, done.stdout.strip()) == (0, written), done.output
+    assert (repository / written).is_file()
+    assert git(repository, "branch", "--show-current").strip() == "change/claims"
+    assert git(repository, "for-each-ref") == refs
+
+
+@pytest.mark.parametrize(
+    ("closed", "why"),
+    [(False, "intent/claims/spec.md"), (True, "is closed")],
+    ids=["no spec", "closed"],
+)
+def test_plan_new_on_the_change_branch_refuses_what_may_not_start(
+    repository, closed, why
+):
+    if closed:
+        commit_files(repository, CLAIMS_SPEC, "accepted")
+        close_claims(repository)
+    on_change_branch(repository)
+    before = refs_and_changes(repository)
+
+    done = run("plan", "new", "claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert why in done.stderr
+    assert refs_and_changes(repository) == before
+
+
 @pytest.mark.parametrize(
     "command",
     [

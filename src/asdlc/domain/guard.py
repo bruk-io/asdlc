@@ -134,6 +134,18 @@ def _closed_to(branch: str, on_main: frozenset[str]) -> str | None:
     return None
 
 
+def plan_branch(slug: str, task: str | None, current: str) -> str:
+    """Give the branch a plan is written on, with `current` checked out.
+
+    A small intent's plan is the first commit of its change branch, so there it
+    stays. A task's plan is written on the task's own branch from anywhere.
+    """
+    if task is not None:
+        return f"task/{slug}/{task}"
+    change = f"change/{slug}"
+    return change if current == change else f"plan/{slug}"
+
+
 def waiting(branch: str, on_main: frozenset[str]) -> str | None:
     """Say why a branch cannot start; None when it can."""
     ended = _closed_to(branch, on_main)
