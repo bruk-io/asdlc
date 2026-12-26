@@ -788,6 +788,31 @@ def test_a_substitution_in_single_quotes_is_given(marked):
         "echo x\r#\"\n'$(a)'",
         "cat <<EOF \"$(\n)\"\n'$(a)'\nEOF",
         "x=$(cat <<EOF\nEOF)\necho \"\nEOF\n)\n'$(a)'\"",
+        # Quoted, and run all the same.
+        "echo >&'$(a)'",
+        "echo >&2'$(a)'",
+        "echo 1>&'$(a)'",
+        "echo >& '$(a)'",
+        "a['$(a)']=1",
+        "a['$(a)']+=1",
+        "a=(['$(a)']=1)",
+        "a+=(x ['$(a)']=1)",
+        "declare a['$(a)']=1",
+        "echo $a['$(a)']",
+        "echo $#a['$(a)']",
+        "echo *(e:'$(a)':)",
+        "x=(*(e:'$(a)':))",
+        # zsh takes the `#` for part of a glob group, and the `"` after it quotes.
+        "echo a(#\")\ngit commit -m '$(m 1)' #\"",
+        "echo (a|#\")\ngit commit -m '$(m 1)' #\"",
+        "echo (a| #\")\ngit commit -m '$(m 1)' #\"",
+        "echo (a|\n#\")\ngit commit -m '$(m 1)' #\"",
+        "echo <->#\"\ngit commit -m '$(m 1)' #\"",
+        "echo a(b)#\"\ngit commit -m '$(m 1)' #\"",
+        # A subscript left open holds what follows, blanks and all.
+        'a[1 << b ]=1\necho "\nb\ngit commit -m \'$(m 1)\'" #"',
+        'x[i << n ]=1\ngit log --grep "\nn\ngit commit -m \'$(m 1)\'" #"',
+        'a[(1) << b ]=1\necho "\nb\ngit commit -m \'$(m 1)\'" #"',
     ],
 )
 def test_no_substitution_is_given(command):

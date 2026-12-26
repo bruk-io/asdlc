@@ -731,6 +731,16 @@ _SUBSTITUTION = re.compile(r"\$\(")
 _DELIMITER_NAME = re.compile(r"(['\"]?)[A-Za-z_][A-Za-z0-9_]*\1")
 # The only `${...}` whose quoting is certain: one that holds a name alone.
 _PLAIN_PARAMETER = re.compile(r"\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?])\}")
+# A word with a subscript, which the shell reads as arithmetic: what an
+# assignment sets, or in zsh what follows the `$` of a parameter.
+_SUBSCRIPTED = re.compile(r"\A[A-Za-z_]\w*\[|\$[\^=~#+]*(?:\w+|[@*#?$!-])\[")
+# An array with a subscript or a zsh glob qualifier among its elements.
+_SUBSCRIPT_OR_GLOB_IN_ARRAY = re.compile(
+    r"\A[A-Za-z_]\w*\+?=\(.*(?:\[|[^\s($<>;&|]\()", re.DOTALL
+)
+# What a `(` or a `)` of a zsh glob group, or what else comes right before a
+# `#`, can leave it part of a word and no comment.
+_BEFORE_NO_COMMENT_IN_ZSH = frozenset("()|<>")
 
 
 class _Found(NamedTuple):
@@ -845,6 +855,7 @@ def _read_commands(
     command = _Command(plain=not nested)
     heredocs: list[_Heredoc] = []
     redirect, descriptor, depth = "", "", 0
+    glob = 0  # the depth of the outermost open `(` that is written against a word
     while (at := _next(line, at, reading)) < len(line):
         if line[at] in " \t\r":
             at += 1
@@ -853,6 +864,10 @@ def _read_commands(
             stop = line.find("\n", at)
             stop = len(line) if stop < 0 else stop
             reading.spend(stop - at)
+            # zsh takes a `#` in or against a glob group for part of it.
+            if depth or line[at - 1 : at] in _BEFORE_NO_COMMENT_IN_ZSH:
+                if "'" in line[at:stop] or '"' in line[at:stop]:
+                    reading.unsure = True
             at = stop
             continue
         if line.startswith("((", at):
@@ -891,7 +906,11 @@ def _read_commands(
                 heredocs = []
             elif operator == "(":
                 depth += 1
+                before = line[end - 2 : end - 1] if end > 1 else ""
+                if before and before not in " \t\n;&|(<>":
+                    glob = glob or depth
             elif operator == ")" and depth:
+                glob = 0 if glob == depth else glob
                 depth -= 1
             elif operator == ")" and closer:
                 if heredocs:
@@ -900,8 +919,15 @@ def _read_commands(
             command = _Command(plain=not nested and operator in _PLAIN_AFTER)
             redirect, at = "", end
         else:
-            start = at
+            start, kept = at, len(reading.quoted)
             word, quoted, at = _read_word(line, at, reading)
+            single = len(reading.quoted) > kept  # a `$(` in single quotes
+            # The shell expands a `>&` target again, and a zsh glob qualifier
+            # can run what is quoted in it.
+            if single and (redirect == ">&" or glob):
+                reading.unsure = True
+            if _runs_a_subscript(line[start:at].replace("\\\n", ""), single):
+                reading.unsure = True
             if redirect in ("<<", "<<-"):
                 if not _DELIMITER_NAME.fullmatch(line, start, at):
                     reading.unsure = True
@@ -933,6 +959,18 @@ def _read_commands(
         raise ValueError("a `$(` that is not closed")
     _add_push(command, reading)
     return at
+
+
+def _runs_a_subscript(written: str, single: bool) -> bool:
+    """Say whether a word, as written, can lose the quoting in a subscript.
+
+    `single` says whether it holds a `$(` in single quotes, which the shell runs
+    in a subscript. A subscript left open holds blanks, `<<` and `#` that the
+    reading takes for its own.
+    """
+    if _SUBSCRIPTED.search(written):
+        return single or written.count("[") != written.count("]")
+    return single and _SUBSCRIPT_OR_GLOB_IN_ARRAY.match(written) is not None
 
 
 def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
