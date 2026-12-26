@@ -48,13 +48,15 @@ def replay(repository, tmp_path_factory):
         mode: str = "default",
         cost: float = 0.5,
         graded: str = "",
+        more: tuple[str, ...] = (),
+        may_change: tuple[str, ...] = ("done.txt",),
     ):
-        check = f"echo ran >> {seen}/checks; {check}"
+        checks = [f"echo ran >> {seen}/checks; {check}", *more]
         cases = repository / ".asdlc" / "evals"
         cases.mkdir(parents=True, exist_ok=True)
         (cases / "a.toml").write_text(
-            f'from = "{start}"\nprompt = "Do it"\nchecks = [{json.dumps(check)}]\n'
-            'may_change = ["done.txt"]\n'
+            f'from = "{start}"\nprompt = "Do it"\nchecks = {json.dumps(checks)}\n'
+            f"may_change = {json.dumps(may_change)}\n"
             + (f'graded_at = "{graded}"\ngrading = ["grade.sh"]\n' if graded else "")
         )
         program.write_text(
@@ -140,6 +142,31 @@ def test_a_case_whose_checks_pass_untouched_is_refused_and_nothing_is_run(replay
 
     assert (done.exit_code, done.stdout.count("refused")) == (1, 1)
     assert not (seen / "args").exists()
+
+
+def test_a_check_that_does_not_finish_untouched_refuses_the_case(replay, monkeypatch):
+    made, start_eval, seen = replay
+    made("echo x > done.txt", more=("exec sleep 60",))
+    monkeypatch.setattr("asdlc.cli._CHECK_SECONDS", 3)
+
+    done = start_eval()
+
+    assert (done.exit_code, verdict(done)) == (1, ["a", "refused", "$0.00"])
+    assert "`exec sleep 60` on the untouched copy: it ran for more than" in done.stdout
+    assert not (seen / "args").exists()
+
+
+def test_a_check_that_calls_a_script_the_run_creates_is_run_and_passes(replay):
+    made, start_eval, _ = replay
+    made(
+        "printf '#!/bin/sh\\nexit 0\\n' > made.sh; chmod +x made.sh",
+        "./made.sh",
+        may_change=("made.sh",),
+    )
+
+    done = start_eval()
+
+    assert (done.exit_code, verdict(done)[1]) == (0, "passed")
 
 
 def test_a_file_in_git_that_cannot_be_copied_ends_the_command_before_any_run(
@@ -281,6 +308,31 @@ def test_each_run_is_recorded_and_shown_and_measured(replay, repository):
     assert held["at"] >= int(held["suite"]) > 1_700_000_000
     assert shown.stdout.split("\t")[1:4] == ["100%", "1/1", "$0.50"]
     assert measured.stdout.startswith("a\t100%\t")
+
+
+def test_measure_counts_the_runs_a_refused_case_skipped(replay, repository):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    cases = repository / ".asdlc" / "evals"
+    start = git(repository, "rev-parse", "HEAD").strip()
+    (cases / "b.toml").write_text(
+        f'from = "{start}"\nprompt = "Do it"\nchecks = ["true"]\n'
+        'may_change = ["done.txt"]\n'
+    )
+
+    start_eval("--runs", "3")
+
+    def output(*command: str) -> list[list[str]]:
+        given = ["--root", str(repository)]
+        done = CliRunner().invoke(cli, [*command, *given])
+        return [line.split("\t") for line in done.stdout.splitlines()]
+
+    [suite] = output("eval", "show")
+    assert {"50%", "3/6"} <= set(suite)
+    [rate] = [f for f in output("measure", "list") if f[0] == "eval-pass-rate"]
+    assert {"50%", "6"} <= set(rate)
+    shown = output("measure", "show", "eval-pass-rate")
+    assert [f[1] for f in shown if f[0] == "not recorded"] == ["0%", "0%"]
 
 
 @pytest.mark.parametrize(("ignored", "warned"), [(False, True), (True, False)])

@@ -138,7 +138,6 @@ _RULE = re.compile(r":?-+:?")
 _REPLACES = re.compile(
     r"\s*[-*+]\s+replaces\s*:\s*`?(?:[\w-]+\.)?r\d+\b", re.IGNORECASE
 )
-_FENCE = re.compile(r"\s*(```|~~~)")
 # The run that opens or closes a fence, and the same with spaces or tabs before it.
 _RUN = re.compile(r"(`{3,}|~{3,})")
 _INDENTED_RUN = re.compile(r"[ \t]*(`{3,}|~{3,})")
@@ -328,20 +327,22 @@ def constraint_items(lines: Sequence[str]) -> tuple[str, ...]:
     """Give the list items among a section's lines, whatever marker each one has.
 
     A '- ' line is an item wherever it is. A '*', '+' or numbered line is one only
-    outside a code fence, which is closed only by the marker that opened it.
+    outside a code fence, as `fences` reads it, indented or not. A fence left open
+    hides nothing: its opening line and the lines after it are read as outside one.
     """
+    fenced, unclosed = fences(lines, indented=True)
+    if unclosed is not None:
+        # The open fence starts after the longest prefix that leaves none open.
+        start = len(lines) - 1
+        while fences(lines[:start], indented=True)[1] is not None:
+            start -= 1
+        fenced = frozenset(index for index in fenced if index < start)
     found: list[str] = []
-    fence: str | None = None
-    for line in lines:
-        if marker := _FENCE.match(line):
-            if fence is None:
-                fence = marker[1]
-            elif fence == marker[1]:
-                fence = None
+    for index, line in enumerate(lines):
         if line.startswith("- "):
             found.append(line[2:].strip())
         elif (
-            fence is None
+            index not in fenced
             and (other := _OTHER_MARKER.match(line))
             and not _STAR_BREAK.fullmatch(line)
         ):

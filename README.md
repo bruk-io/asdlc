@@ -100,7 +100,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
 | `asdlc policy list` | none | The policies in use, from `.asdlc/policies.md`: name, owner. A retired one is left out |
-| `asdlc requirement list` | none | The requirements in force. `--all` adds replaced and retired ones |
+| `asdlc requirement list` | none | The requirements in force, leaving out any that is not on `main`. `--all` adds replaced and retired ones, and lists one that is not on `main` as `not accepted` |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
@@ -236,6 +236,7 @@ Both run on your machine and need no CI.
 **Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
 
 - They are few, so each is printed with the number of changes behind it.
+- `eval-pass-rate` is over every run each `eval start` in the record was asked for. A run with no line counts as not passed, and `measure show` lists it as `not recorded`.
 - In a shallow clone, `time-to-intent`, `intent-churn`, `intent-to-spec`, `spec-rework`, `diff-matches-plan` and `repeated-mistakes` have no value: the history they are worked out from is cut off. When such a clone would leave out a pull request merged into another branch, every value worked out from pull requests is missing too, since its work may have reached `main` in the part that was cut off. asdlc does not fetch the rest of it.
 - A pull request merged into a branch other than `main` is counted as merged only when `main` holds the last commit of its branch or its merge commit, as of the run. Work in a stack that has not reached `main` is counted once it does.
 - The build measures count pull requests from `task/` and `change/` branches only.
@@ -247,7 +248,7 @@ Both run on your machine and need no CI.
 
 **Eval cases** are real tasks replayed, in `.asdlc/evals/<name>.toml`: `from` (a commit), `prompt`, `checks`, `may_change`, `grading` with `graded_at`, and `allow`, the commands a run may use besides the checks. `asdlc eval new` drafts one from a merged pull request; read it over before you rely on it. A drafted case starts where the branch's first commit was made. When main was merged into the branch, it starts at the newest commit of main the branch holds, and is graded from the branch's last commit; when there is no one such commit, no case is written. These are not the skill cases under `plugins/asdlc/evals/`, which `just eval` runs.
 
-`asdlc eval start` costs money. Its ceiling is $15 a time unless `--max-cost-usd` says otherwise: no run is given more than $4, and $1 is held back, because `claude` looks at its budget between turns only and a run can end a little over. A run passes when every check passes and nothing outside `may_change` changed. A case whose checks already pass untouched is refused. The command exits 1 when the share that passed is under `--threshold`, which is every run unless said otherwise. Each is recorded in `.asdlc/eval-results.jsonl`, which git should ignore. The record stays in the checkout it was made in.
+`asdlc eval start` costs money. Its ceiling is $15 a time unless `--max-cost-usd` says otherwise: no run is given more than $4, and $1 is held back, because `claude` looks at its budget between turns only and a run can end a little over. A run passes when every check passes and nothing outside `may_change` changed. Every check of a case is first run untouched. A case whose checks all pass there is refused, and so is one with a check that does not finish there within the time limit for a check, or that cannot be started. A check can bound itself in its own line, such as with `timeout` where the machine has it, so that it ends by itself and the case is run. The command exits 1 when the share that passed is under `--threshold`, which is every run unless said otherwise. Each is recorded in `.asdlc/eval-results.jsonl`, which git should ignore. The record stays in the checkout it was made in.
 
 **It is not a sandbox.** A run loads only the project's settings, with no MCP servers. Of your environment it gets `HOME`, `USER`, `PATH`, `TMPDIR` and `LANG` and nothing else, and its copy has no remote. But the checks, and any command in `allow`, execute code the run wrote, as you: it can read your files and use your logins. `docs/eval-isolation.md` says what was tried.
 
