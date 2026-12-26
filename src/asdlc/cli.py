@@ -54,7 +54,13 @@ from asdlc.domain.measures import (
     since,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
-from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
+from asdlc.domain.requirements import (
+    Requirement,
+    in_default_list,
+    lineage,
+    requirement_ids,
+    requirements,
+)
 from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
     Pull,
@@ -351,7 +357,14 @@ def _requirements(options: Options) -> tuple[Requirement, ...]:
     documents, found = _library(options)
     _warn_of(found)
     finished = done(tasks(documents, merged=_merged(options)))
-    return requirements(documents, finished, _changed(options))
+    accepted = None
+    if _main(options) is not None:
+        # Of main's findings, which are not the checkout's, only the documents
+        # that cannot be read are named, where the reader says which ref it read.
+        on_main, broken, ref = _remote_library(options)
+        _name_unreadable(broken, ref)
+        accepted = requirement_ids(on_main)
+    return requirements(documents, finished, _changed(options), accepted)
 
 
 def _split(target: str) -> tuple[str, str | None]:
@@ -1941,11 +1954,7 @@ def requirement() -> None:
 def requirement_list(options: Options, everything: bool) -> None:
     """List the requirements in force: id, state, title."""
     _refuse_root(options)
-    rows = [
-        row
-        for row in _requirements(options)
-        if everything or row.standing is Standing.IN_FORCE
-    ]
+    rows = [row for row in _requirements(options) if everything or in_default_list(row)]
     _emit(
         output.listing(
             rows,
