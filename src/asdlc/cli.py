@@ -1795,9 +1795,11 @@ def _merge_in(options: Options, root: Path, branch: str, ref: str, name: str) ->
 def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
     """Refuse a branch that changes nothing, or a file the guard denies.
 
-    Give the files the guard marks.
+    A diff that failed is refused too. Give the files the guard marks.
     """
-    changed, _ = git.changed_since(root, git.REMOTE_MAIN)
+    changed, said = git.changed_since(root, git.REMOTE_MAIN)
+    if said is not None:
+        raise _fail(undiffed(branch, git.REMOTE_MAIN, said), FAILED)
     if not changed:
         raise _fail(f"'{branch}' changes no file, so there is nothing to stop", FAILED)
     found = guard(branch, changed, git.documents_on(root, git.REMOTE_MAIN))
@@ -1956,7 +1958,9 @@ def task_stop(options: Options, id: str, message: str) -> None:
     made, broken = _faults(root, decided.task, expected)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
     commit = git.head(root)
-    changed_files, _ = git.changed_since(root, git.REMOTE_MAIN)
+    changed_files, said = git.changed_since(root, git.REMOTE_MAIN)
+    if said is not None:
+        raise _fail(undiffed(branch, git.REMOTE_MAIN, said), FAILED)
     task_ = decided.task
     if build.plan_only(task_.size, made, changed_files, task_.slug, task_.name):
         _push(root, branch, commit, expected)
