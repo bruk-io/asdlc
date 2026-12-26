@@ -14,7 +14,7 @@ A push that `push_folder` finds, and that the shell runs, is still judged, a her
 
 ### R2: A `cd` that ends with its subshell does not move a later push
 
-A `cd` inside parentheses, in a pipeline or in a background job. A push inside the same parentheses is judged where the `cd` led.
+A `cd` inside parentheses, in a pipeline, in a background job or in the body of a function. A push inside the same parentheses is judged where the `cd` led.
 
 ### R3: When one line that changes folder pushes more than once, every push is judged
 
@@ -37,7 +37,7 @@ Whether it is judged at all, the checkout it is judged in and the verdict are wh
 This starts from the code `push-behind-shell-syntax-seen` leaves. There `push_folder` in `src/asdlc/domain/shell.py` reads as it did before, a second reading beside it finds commands as `parts` does and gives every push without following `cd`, the guard judges every folder either of them gives, and the guard's handler in `plugins/asdlc/hooks/hooks.json` has no `if` filter.
 
 - The second reading follows `cd`: each push runs in the folder the `cd`s before it and its own `git -C` add up to (R1, R3). A `cd` in parentheses, a `$(...)`, a here-document given to a shell, a pipeline or a background job does not move what follows it (R2). It marks a folder that cannot be worked out (R4).
-- The answer `push_folder` gives does not follow `cd`. It is dropped only when the second reading gives at least as many pushes with that same `git -C` folder as the line holds by `push_folder`'s way of splitting it. Those are then judged where the second reading says (R1). In any other case it is judged as now, so a push that only `push_folder` sees is not lost (C7).
+- The answer `push_folder` gives does not follow `cd`. It is dropped only when the second reading has read, at the same place in the line, every push with that same `git -C` folder that `push_folder`'s way of splitting the line finds. Those are then judged where the second reading says (R1). In any other case it is judged as now, so a push that only `push_folder` sees is not lost (C7).
 - `parts` answers as it does today, so the merge gate does not change.
 - `src/asdlc/cli.py`: the guard hook refuses a push of the second reading whose folder is marked or is not there (R4), a plain push with `git -C` among them. It judges the rest as it judges each folder now.
 - `src/asdlc/presentation/hook.py` words the refusal of R5 (new function).
@@ -79,7 +79,7 @@ The outcome says "judged on what it pushes". The guard judges the branch checked
 ### C4: Some ways of changing where a push runs are not read
 - owner: Bruk Habtu
 
-`env -C`, `git --git-dir` or `--work-tree`, `bash -c`, an alias, a function or a script can push from a folder the reading does not see. A `cd` is taken to have run: `cd x || git push`, `false && cd x; git push` and `if false; then cd x; fi; git push` push from the session's own folder and are read as pushing from `x`. So the outcome does not hold for these.
+`env -C`, `git --git-dir` or `--work-tree`, `bash -c`, an alias, a function or a script can push from a folder the reading does not see. A `cd` outside a function's body is taken to have run: `cd x || git push`, `false && cd x; git push` and `if false; then cd x; fi; git push` push from the session's own folder and are read as pushing from `x`. So the outcome does not hold for these.
 
 **Decided 2026-12-25 by an agent in the owner's place:** accept it as the limit of reading a command.
 
@@ -110,6 +110,6 @@ Not taken: working out what a variable or the folder stack holds.
 
 **Decided 2026-12-25 by an agent in the owner's place:** R1 replaces `push-behind-shell-syntax-seen.R4` and keeps the rest of its promise. The answer of today's reading is dropped only as the design says.
 
-Reason: the intent's outcome is that a push that changes folder first is judged on what it pushes. Counting the pushes of each `git -C` folder keeps a push that the second reading misses.
+Reason: the intent's outcome is that a push that changes folder first is judged on what it pushes. Matching each push by its place keeps a push that the second reading misses.
 
-Not taken: judging today's folder as well, which keeps the refusal for what another checkout holds; and dropping it on any line with a `cd`, which loses a push that only today's reading sees. The count does not tell two pushes apart, so a line where the second reading misses one push and finds another that today's splitting does not can still lose it.
+Not taken: judging today's folder as well, which keeps the refusal for what another checkout holds; dropping it on any line with a `cd`, which loses a push that only today's reading sees; and comparing how many pushes each reading finds, which loses the session folder's push in `(cd x && git push); cat <<'EOF' | bash` with `git push` in the body.
