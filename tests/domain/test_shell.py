@@ -781,6 +781,7 @@ def test_what_the_words_of_a_push_name(words, found):
         "echo \"$(echo '^$(a)')\"",
         "echo $(echo '^$(a)')",
         "echo \"$(git commit -m '^$(a)')\"",
+        'cd "$(dirname "$0")" && git commit -m \'^$(a)\'',
         "echo ${HOME} \"${x}\" '^$(a)'",
         "echo \\` '^$(a) `b`'",
     ],
@@ -808,6 +809,8 @@ def test_a_substitution_in_single_quotes_is_given(marked):
         "cat <<'EOF'\n'$(a)'\n",
         "bash <<EOF\necho '$(a)'\nEOF",
         # Quoting that is not certain.
+        'echo "$(echo "a b")" \'$(a)\'',
+        'echo "$(echo "x;" \'$(a)\')"',
         "echo '$(a)' 'open",
         "echo '$(a)' \"open",
         "echo '$(a)' $(open",
@@ -1446,3 +1449,26 @@ def test_a_push_after_a_case_in_a_substitution_is_judged(line):
 )
 def test_a_push_the_first_reading_misses_beside_one_it_finds_is_judged(line):
     assert push_folders(line) == ("", "d")
+
+
+@pytest.mark.parametrize(
+    ("line", "given"),
+    [
+        ("git commit -m '$(a)'", [("git", "commit", "-m", "$(a)")]),
+        ("echo '$(a)'", [("a",), ("echo", "$(a)")]),
+        # The character that marks is in the line, so nothing is marked.
+        (
+            "git commit -m '\ue000(b) $(a)'",
+            [("a",), ("git", "commit", "-m", "\ue000(b) $(a)")],
+        ),
+    ],
+)
+def test_the_words_of_a_part_hold_no_mark(line, given):
+    assert words(line) == given
+
+
+@pytest.mark.parametrize(
+    "line", ["cd '$(a)' && git push", "git -C '$(a)' push", "git -C '$(a)' commit"]
+)
+def test_a_folder_in_single_quotes_is_named_as_written(line):
+    assert parts(line)[-1].folder == "$(a)"

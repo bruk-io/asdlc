@@ -333,3 +333,79 @@ def test_a_grant_covers_backticks_for_the_main_agent_alone(line, done):
 def test_a_push_in_a_folder_with_no_checkout_is_not_judged():
     found = parts("git status && cd /other && git push origin main")
     assert line_acts(found, {"": Checkout("/r", "task/x", "")}) == ()
+
+
+MENTION = "never $(gh pr merge 5)"
+GH_WRITES = [
+    f"gh {noun} {verb}"
+    for noun, verbs in (
+        ("pr", ("create", "edit", "comment", "review")),
+        ("issue", ("create", "edit", "comment")),
+    )
+    for verb in verbs
+]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "gh pr create --body 'Do not run $(gh pr merge 5) yourself'",
+        "git commit -m 'never $(git push origin main)'",
+        f"git commit -am '{MENTION}'",
+        f"git commit --message='{MENTION}'",
+        f"git commit --message '{MENTION}'",
+        f"git commit -m'{MENTION}'",
+        f"git commit -am'{MENTION}'",
+        f"git -C sub -c a=b commit --amend -m '{MENTION}'",
+        f"timeout 5 git commit -m '{MENTION}'",
+        *(
+            f"{command} {option} '{MENTION}'"
+            for command in GH_WRITES
+            for option in ("--body", "--title", "-b", "-t")
+        ),
+        f"gh pr create --body='{MENTION}'",
+        f"gh pr create --title='{MENTION}'",
+        "echo \"$(git commit -m '$(gh pr merge 5)')\"",
+    ],
+)
+def test_single_quoted_text_of_a_message_needs_no_grant(line):
+    assert acts(line) == set()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "echo $(gh pr merge 5)",
+        'echo "$(gh pr merge 5)"',
+        "echo \"'$(gh pr merge 5)'\"",
+        "git commit -m \"'$(gh pr merge 5)'\"",
+        "git commit -m \\'$(gh pr merge 5)\\'",
+        "git commit -m x # '\ngit commit -m $(gh pr merge 5) # '",
+        "cat <<EOF\n'\nEOF\ngit commit -m \"$(gh pr merge 5)\" # '",
+        "git commit -m $'it\\'s' -m \"$(gh pr merge 5)\" -m '",
+        "bash -c 'x=$(gh pr merge 5)'",
+        "\"$BASH\" -c 'x=$(gh pr merge 5)'",
+        "eval '$(gh pr merge 5)'",
+        "eval \"$(echo '$(gh pr merge 5)')\"",
+        "bash -c \"$(echo 'x=$(gh pr merge 5)')\"",
+        "ssh host 'x=$(gh pr merge 5)'",
+        "echo '$(gh pr merge 5)' | sh",
+        "gh pr create --label '$(gh pr merge 5)'",
+        "git commit -m '$('\"$(gh pr merge 5)\"')'",
+        "git commit -m 'costs $('\"$(gh pr merge 5)\"",
+        "gh pr create --body 'costs $('\"$(gh pr merge 5)\"",
+        "git commit -F '$(gh pr merge 5)'",
+        # Split apart by the words, though `bash` runs what `echo` writes.
+        'bash -c "$(echo "x; git commit -m " \'$(gh pr merge 5)\')"',
+        "git commit -m x -- '$(gh pr merge 5)'",
+        "git tag -m '$(gh pr merge 5)' v1",
+        "/bin/bash -c \"git commit -m '$(gh pr merge 5)'\"",
+        "bash -c \"`echo git` commit -m '$(gh pr merge 5)'\"",
+    ],
+)
+def test_a_substitution_that_may_run_still_needs_a_grant(line):
+    assert acts(line) == {Act.MERGE}
+
+
+def test_a_trap_that_pushes_in_single_quotes_needs_a_grant():
+    assert acts("trap 'x=$(git push origin main)' EXIT") == {Act.PUSH}

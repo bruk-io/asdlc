@@ -19,6 +19,26 @@ _MARKER_ENDS = str.maketrans("", "", "\x01\x02")
 _ESCAPED_IN_BACKTICKS = re.compile(r"\\([`\\$])")
 # Between double quotes the shell takes the backslash off a double quote too.
 _ESCAPED_IN_QUOTED_BACKTICKS = re.compile(r'\\([`\\$"])')
+# What `parts` puts in place of the `$` of a `$(` that stands in single quotes.
+_QUOTED_MARK = "\ue000"
+# The options of `git commit` that take no value, then `m`, which takes one.
+_MESSAGE = r"-[aeinopqsvz]*m"
+# The word before a message, and a word that holds the message itself.
+_BEFORE_A_MESSAGE = re.compile(rf"--message|{_MESSAGE}")
+_HOLDS_A_MESSAGE = re.compile(rf"(?:--message=|{_MESSAGE}).*", re.DOTALL)
+# The same for the title and the body that `gh` takes.
+_BEFORE_A_TEXT = re.compile(r"--title|--body|-[tb]")
+_HOLDS_A_TEXT = re.compile(r"(?:--title=|--body=|-[tb]).+", re.DOTALL)
+# The `gh` commands whose title and body are only text.
+_WRITES_TEXT = frozenset(
+    {("pr", verb) for verb in ("create", "edit", "comment", "review")}
+    | {("issue", verb) for verb in ("create", "edit", "comment")}
+)
+# A command with one of these words may run the text it is given.
+_RUNS_TEXT = frozenset(
+    {"bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "trap"}
+    | {"$SHELL", "${SHELL}", "$BASH", "${BASH}"}
+)
 # What ends a word, so that a `#` after it starts a comment.
 _BEFORE_A_COMMENT = frozenset(" \t\r\n;&|()<>")
 # A command that runs another: its options that take a value, and how many
@@ -166,17 +186,75 @@ def _commands(command: str) -> list[list[str] | str]:
     return found
 
 
-def _substituted(word: str) -> list[str]:
-    """Give the command inside each `$(...)` of a word the shell kept whole."""
-    inside, at = [], word.find("$(")
-    while at >= 0:
+def _substituted(word: str, mark: str = "", text: bool = False) -> list[str]:
+    """Give the command inside each `$(...)` of a word the shell kept whole.
+
+    `mark` stands for the `$` of one in single quotes, and is empty when the line
+    has none. In a word that is only text, such a one is not read, but what is
+    inside it is still searched: the shell runs a `$(...)` joined into it. In any
+    other word it is read, and every mark in it is turned back.
+    """
+    opening = re.compile(rf"[${mark}]\(")
+    inside: list[str] = []
+    found = opening.search(word)
+    while found:
+        at = found.start()
+        marked = word[at] != "$"
+        if marked and text:
+            found = opening.search(word, at + 1)
+            continue
         depth, end = 1, at + 2
         while end < len(word) and depth:
             depth += {"(": 1, ")": -1}.get(word[end], 0)
             end += 1
-        inside.append(word[at + 2 : end - 1 if not depth else end])
-        at = word.find("$(", end)
+        held = word[at + 2 : end - 1 if not depth else end]
+        inside.append(held.replace(mark, "$") if marked else held)
+        found = opening.search(word, end)
     return inside
+
+
+def _git_options(words: Sequence[str]) -> tuple[int, list[str]]:
+    """Read git's own options: where the verb is, and each folder `-C` names."""
+    at, folders = 1, []
+    while at < len(words) and words[at].startswith("-"):
+        if words[at] == "-C" and at + 1 < len(words):
+            folders.append(words[at + 1])
+        at += 2 if words[at] in ("-C", *_GIT_OPTIONS_WITH_A_VALUE) else 1
+    return at, folders
+
+
+def _values(words: Sequence[str]) -> set[int]:
+    """Give where a command has words that are only text.
+
+    Those are the message of `git commit`, and the title and body of a `gh`
+    command that writes a pull request or an issue.
+    """
+    if words[:1] == ["git"]:
+        verb, _ = _git_options(words)
+        if words[verb : verb + 1] != ["commit"]:
+            return set()
+        at, before, holds = verb + 1, _BEFORE_A_MESSAGE, _HOLDS_A_MESSAGE
+    elif words[:1] == ["gh"] and tuple(words[1:3]) in _WRITES_TEXT:
+        at, before, holds = 3, _BEFORE_A_TEXT, _HOLDS_A_TEXT
+    else:
+        return set()
+    values: set[int] = set()
+    while at < len(words) and words[at] != "--":
+        if before.fullmatch(words[at]):
+            at += 1
+            values.add(at)
+        elif holds.fullmatch(words[at]):
+            values.add(at)
+        at += 1
+    return values
+
+
+def _runs_text(words: Sequence[str]) -> bool:
+    """Say whether a command names a shell, `eval` or `trap`."""
+    return any(
+        word.strip("\"'").rpartition("/")[2].strip("\"'") in _RUNS_TEXT
+        for word in words
+    )
 
 
 def _takes_the_next_word(wrapper: str, option: str) -> bool:
@@ -455,13 +533,25 @@ def _marked(command: str) -> tuple[str, tuple[str, ...]]:
 def parts(command: str, folder: str = "") -> tuple[Part, ...]:
     """Give each command in a line, with the folder it runs in.
 
-    That includes the commands inside its `$(...)` and its backticks.
+    That includes the commands inside its `$(...)` and its backticks, but not
+    what single quotes keep as text in a message, a title or a body.
     """
+    given = frozenset() if _QUOTED_MARK in command else single_quoted(command)
+    if not given:
+        return _parts(command, folder, "")
+    marked = list(command)
+    for at in given:
+        marked[at] = _QUOTED_MARK
+    return _parts("".join(marked), folder, _QUOTED_MARK)
+
+
+def _parts(command: str, folder: str, mark: str) -> tuple[Part, ...]:
+    """Give the commands of a line that has its marks for single quotes."""
     line, kept = _marked(command)
-    return _read(line, folder, kept)
+    return _read(line, folder, kept, mark)
 
 
-def _read(line: str, folder: str, kept: tuple[str, ...]) -> tuple[Part, ...]:
+def _read(line: str, folder: str, kept: tuple[str, ...], mark: str) -> tuple[Part, ...]:
     """Give the commands of a marked line, and those kept for its markers."""
     found: list[Part] = []
     outside: list[str] = []  # the folder each open subshell goes back to
@@ -472,36 +562,40 @@ def _read(line: str, folder: str, kept: tuple[str, ...]) -> tuple[Part, ...]:
             elif outside:
                 folder = outside.pop()
             continue
-        for word in words:
-            inside = _substituted(word)
-            for inner in inside:
-                found.extend(_read(inner, folder, kept))
-            # A marker inside a `$(...)` has been read with it, just above.
-            done = {number for inner in inside for number in _MARKER.findall(inner)}
-            for number in _MARKER.findall(word):
-                if number not in done:
-                    found.extend(parts(kept[int(number)], folder))
         # A word that held only markers is the file a redirection names.
-        words = _unwrapped(
-            [
-                bare
-                for word in words
-                if (bare := _MARKER.sub("", word)) or not _MARKER.search(word)
-            ]
-        )
-        if not words:
+        bare = [
+            (number, left)
+            for number, word in enumerate(words)
+            if (left := _MARKER.sub("", word)) or not _MARKER.search(word)
+        ]
+        run = _unwrapped([word for _, word in bare])
+        text: set[int] = set()  # where the words that are only text are
+        if mark and _runs_text([word for _, word in bare]):
+            words = [word.replace(mark, "$") for word in words]
+        elif mark:
+            dropped = len(bare) - len(run)
+            text = {bare[dropped + at][0] for at in _values(run) if at < len(run)}
+        for number, word in enumerate(words):
+            inside = _substituted(word, mark, number in text)
+            for inner in inside:
+                found.extend(_read(inner, folder, kept, mark))
+            # A marker inside a `$(...)` has been read with it, just above.
+            done = {marker for inner in inside for marker in _MARKER.findall(inner)}
+            for marker in _MARKER.findall(word):
+                if marker not in done:
+                    found.extend(_parts(kept[int(marker)], folder, ""))
+        if mark:
+            run = [word.replace(mark, "$") for word in run]
+        if not run:
             continue
-        if words[0] == "cd" and len(words) > 1:
-            folder = _joined(folder, words[-1])
+        if run[0] == "cd" and len(run) > 1:
+            folder = _joined(folder, run[-1])
             continue
         here = folder
-        if words[0] == "git":
-            at = 1
-            while at < len(words) and words[at].startswith("-"):
-                if words[at] == "-C" and at + 1 < len(words):
-                    here = _joined(here, words[at + 1])
-                at += 2 if words[at] in ("-C", *_GIT_OPTIONS_WITH_A_VALUE) else 1
-        found.append(Part(tuple(words), here))
+        if run[0] == "git":
+            for named in _git_options(run)[1]:
+                here = _joined(here, named)
+        found.append(Part(tuple(run), here))
     return tuple(found)
 
 
@@ -1449,6 +1543,8 @@ _SIMPLE = re.compile(
 _SIMPLE_IN_DOUBLE = re.compile(
     rf"""(?P<double>")|(?P<open>\$\()|\\.|{_NAME}|[^"\\$`]+""", re.DOTALL
 )
+# What ends or starts a word, or quoting, where a reading loses its place.
+_LOSES_A_PLACE = re.compile(r"""[\s;&|()<>'#\\]""")
 # A shell may drop these, or read them its own way.
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -1460,11 +1556,16 @@ def single_quoted(command: str) -> frozenset[int]:
     and `;`, `&&`, `||`, `|` or a new line between commands. Give nothing for
     any other line, so that no `$(` the shell runs is ever given. It does not
     use the reading of `pushes`, which guesses at the forms left out here.
+
+    Give nothing too when double quotes inside a `$(...)` that is in double
+    quotes hold a blank, an operator or a quote: the words of `parts` are split
+    there, so a command could be read apart from the one that runs its text.
     """
     if _CONTROL.search(command):
         return frozenset()
     given: list[int] = []
     open_: list[str] = []  # the `"` and `$(` not yet closed, the last one last
+    began: list[int] = []  # where the inside of each open `"` starts
     at = 0
     while at < len(command):
         quoted = bool(open_) and open_[-1] == '"'
@@ -1477,8 +1578,12 @@ def single_quoted(command: str) -> frozenset[int]:
                 given.extend(match.start() for match in found)
             case "double" if quoted:
                 open_.pop()
+                start = began.pop()
+                if began and _LOSES_A_PLACE.search(command, start, at):
+                    return frozenset()
             case "double":
                 open_.append('"')
+                began.append(token.end())
             case "open":
                 open_.append("$(")
             case "close" if open_:
