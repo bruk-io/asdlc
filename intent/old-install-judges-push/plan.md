@@ -23,7 +23,7 @@ In `plugins/asdlc/scripts/command`, add `command current` beside `command folder
 
 In `plugins/asdlc/scripts/install`, make the marker of a checkout hold a sum of what was installed. An installed plugin's marker stays as it is.
 
-- Add a shell function that takes a folder and prints one `cksum` over the `cksum` of each file among `pyproject.toml`, `README.md` and those under `src/`, by relative path in `LC_ALL=C` order. It leaves out `__pycache__`, which running the checkout writes into `src/`.
+- Add a shell function that takes a folder and prints one `cksum` over the `cksum` of each file among `pyproject.toml`, `README.md` and those under `src/`, by relative path in `LC_ALL=C` order. It leaves out whatever is under a `__pycache__` or `*.egg-info` folder, on both sides of the comparison. Running the checkout writes the first into `src/`, and building it writes `src/asdlc.egg-info` into the copy that was built.
 - After `install_own` has installed a checkout, write into `$own/installed` the sum of `$data/source`, the copy that was built. For an installed plugin keep the `touch`.
 - For a checkout, outside `restore`, remove `$own/installed` when it does not hold the sum of `$checkout` as it is now. Do this before the loop that takes the lock, so that a start which gives up on a held lock leaves no stale marker either. A marker with no sum, as `main` writes today, is removed by this.
 - When a checkout's install fails and `$venv` is `runnable`, keep that environment and report it with `earlier "$venv"`, marker or no marker. Without this, removing the marker would send the failure to the branch that copies another folder's command over this folder's own, which would change what lint, grant and revoke run.
@@ -32,6 +32,7 @@ In `tests/test_install.py`, with `checkout_of` and the stand-in `uv`:
 
 - a failed reinstall after a file under `src/` changed leaves no marker and keeps the folder's own command, also when a newer command from another folder is there;
 - a failed reinstall with unchanged source keeps the marker, also after a `__pycache__` file appeared under `src/`;
+- with the stand-in `uv` made to write `src/asdlc.egg-info` into the source it installs from, as a real build does, a failed reinstall with unchanged source keeps the marker, and still does when the checkout's own `src/asdlc.egg-info` appeared or changed since the install;
 - a start that gives up on a held lock removes the marker when the source changed and keeps it when not;
 - `command current` succeeds for a marked folder, and fails for one that has no marker, whose Python is gone, or that has only another folder's command.
 
@@ -40,7 +41,7 @@ In `tests/test_install.py`, with `checkout_of` and the stand-in `uv`:
 
 In `plugins/asdlc/scripts/run-gate`, before the lines that choose the command and call `asdlc hook run "$1"`, for both `merge` and `guard`:
 
-1. Take the Bash command out of the input. If `main` by then has the reader of `tool_name` and `tool_input.command` that the plan of `broken-install-refuses-only-pushes` adds, use it. Otherwise read the `command` string with POSIX tools, to its closing quote past any `\"`, with no `jq` and no Python. Turn `\"` into `"`, and `\n` and `\t` into spaces. When a `Bash` call's command cannot be read, look at the whole input. A call to another tool has no command and is not checked here.
+1. Take the Bash command out of the input. If `main` by then has the reader of `tool_name` and `tool_input.command` that the plan of `broken-install-refuses-only-pushes` adds, use it. Otherwise read the `command` string with POSIX tools, to its closing quote past any `\"`, with no `jq` and no Python. Whichever reader is used, its text still holds the JSON escapes, so before the match turn `\"` into `"`, and `\n` and `\t` into spaces. When a `Bash` call's command cannot be read, look at the whole input. A call to another tool has no command and is not checked here.
 2. Look for `git` as a word, then its options, then `push` as a word. An option's argument may be quoted, as in `git -C "a folder" push`, and `-C`, `-c`, `--git-dir`, `--work-tree` and `--namespace` take one. So `git stash push` does not match, and `echo "git push"` does.
 3. When it matches and `"${0%/*}/command" current` fails, ask of the call's `cwd`, and of each folder a `git -C` in the command names, whether it is in a repository that uses asdlc. Resolve a relative `-C` against `cwd`, several in one `git` call one after the other, and a leading `~/` against `$HOME`.
 4. When any of them uses asdlc, write the reason on stderr and exit 2, without calling asdlc. The reason says that the push was refused because the installed `asdlc` command is not the current one of this plugin folder, and to start a new session with uv installed and the network up, or to push by hand in a terminal (R4).
