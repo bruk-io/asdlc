@@ -33,6 +33,7 @@ from asdlc.domain.build import (
     start,
     start_subject,
     stop,
+    uncovered,
     unmerged,
     unopened,
     untaken,
@@ -1023,6 +1024,52 @@ def test_a_merge_in_progress_is_answered_before_a_checkout_git_cannot_read(decis
     decided = decision(on=BRANCH, merging=True, conflicts=("a.py",), unreadable=SAID)
     refused(decided, "a merge is in progress")
     assert decided.files == ("a.py",)
+
+
+FULL = "+refs/heads/*:refs/remotes/origin/*"
+MAIN_ONLY = "+refs/heads/main:refs/remotes/origin/main"
+HELD = ("main", "task/claims/02-panel", "task/claims/01-endpoint")
+BOTH = ("task/claims/01-endpoint", "task/claims/02-panel")
+
+
+@pytest.mark.parametrize(
+    ("refspecs", "alone"),
+    [
+        ((FULL,), ()),
+        ((MAIN_ONLY,), BOTH),
+        (
+            (
+                MAIN_ONLY,
+                "+refs/heads/task/claims/01-*:refs/remotes/origin/task/claims/01-*",
+            ),
+            ("task/claims/02-panel",),
+        ),
+        (
+            ("task/claims/01-endpoint:refs/remotes/origin/task/claims/01-endpoint",),
+            ("task/claims/02-panel",),
+        ),
+        ((FULL, "^refs/heads/task/claims/02-panel"), ("task/claims/02-panel",)),
+        ((FULL, "^refs/heads/task/*"), BOTH),
+        (("+refs/heads/*:refs/remotes/upstream/*",), BOTH),
+        (("refs/heads/task/claims/01-endpoint",), BOTH),
+    ],
+    ids=[
+        "full clone",
+        "single branch",
+        "a pattern that covers some",
+        "a short source",
+        "a negative one",
+        "a negative pattern",
+        "fetched to another place",
+        "no destination",
+    ],
+)
+def test_the_task_branches_no_fetch_refspec_covers(refspecs, alone):
+    assert uncovered(HELD, refspecs) == alone
+
+
+def test_a_branch_that_is_not_a_tasks_is_never_given():
+    assert uncovered(("main", "spec/claims", "x/task/a/01-b"), (MAIN_ONLY,)) == ()
 
 
 def decide_each(**changes: object):
