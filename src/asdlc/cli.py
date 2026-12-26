@@ -591,13 +591,14 @@ def _carry_out(root: Path, start: build.Start) -> str:
             "so git has to know who is committing: set user.name and user.email",
             FAILED,
         )
-    pushed = git.push_claim(root, task.branch)
-    flag = build.answer(pushed.out, task.branch)
-    if flag != "*":
+    pushed = git.push_claim(root, task.branch, start.expected)
+    if not build.claimed(pushed.out, task.branch, start.expected):
+        flag = build.answer(pushed.out, task.branch)
         if pushed.err.strip():
             click.echo(pushed.err.strip(), err=True)
         pulls, held = _after_losing(root, flag, task.branch)
-        raise _fail(build.lost_claim(task.id, flag, pulls, held), FAILED)
+        reason = build.lost_claim(task.id, flag, pulls, held, start.expected)
+        raise _fail(reason, FAILED)
     opened = github.open_draft(
         root, task.branch, pull.title(task), pull.description(task)
     )
