@@ -465,6 +465,13 @@ def test_the_guard_hook_refuses_a_push_the_guard_denies(repository):
     assert "- app.py: this branch adds a spec" in denied["permissionDecisionReason"]
 
 
+def test_the_guard_hook_lets_a_marked_change_be_pushed(repository):
+    git(repository, "switch", "-qc", "archive/claims")
+    git(repository, "rm", "-q", "intent/claims/intent.md")
+    git(repository, "commit", "-qm", "Archive the claims intent")
+    assert guard_hook(repository, "git push origin archive/claims") == {}
+
+
 def test_the_guard_hook_follows_git_dash_c_to_the_repository(
     repository, tmp_path_factory
 ):
