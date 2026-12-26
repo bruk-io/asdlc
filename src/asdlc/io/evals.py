@@ -18,6 +18,7 @@ _TODAYS = ("CLAUDE.md", ".claude")
 _WAIT = 0.2
 _CHUNK = 1 << 20
 _LOOKUP_SECONDS = 60
+_LISTING_SECONDS = 10
 _SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -348,6 +349,69 @@ def _end(started: subprocess.Popen) -> None:
     started.wait()
 
 
+def _signalled(pid: int, number: signal.Signals) -> None:
+    """Signal a process, unless it has gone or may not be signalled."""
+    try:
+        os.kill(pid, number)
+    except ProcessLookupError, PermissionError:
+        pass
+
+
+def _processes() -> str | None:
+    """Give every process with its parent, as `ps` prints them; None when it cannot."""
+    try:
+        done = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid="],
+            capture_output=True,
+            text=True,
+            timeout=_LISTING_SECONDS,
+            # A second Ctrl-C at the terminal must not kill it.
+            start_new_session=True,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _kill_descendants(
+    pid: int, descendants: Callable[[str, int], tuple[int, ...]]
+) -> None:
+    """Stop a program, and kill every process that descends from it.
+
+    Each is stopped before the next listing, so that it starts nothing more, and
+    they are listed until a listing shows no new one. The program is left stopped.
+    """
+    _signalled(pid, signal.SIGSTOP)
+    tried: dict[int, None] = {}
+    while (listing := _processes()) is not None:
+        new = [found for found in descendants(listing, pid) if found not in tried]
+        if not new:
+            break
+        for found in new:
+            _signalled(found, signal.SIGSTOP)
+            tried[found] = None
+    # Children first: a stopped group whose parents have gone is sent SIGCONT.
+    for found in reversed(tried):
+        _signalled(found, signal.SIGKILL)
+
+
+def _stop(
+    started: subprocess.Popen, descendants: Callable[[str, int], tuple[int, ...]]
+) -> None:
+    """Kill a program, what descends from it and what is left in its group.
+
+    Its descendants are looked for only while it has not been waited for, as
+    until then its pid is its own.
+    """
+    if started.returncode is not None:
+        _end(started)
+        return
+    # Held: a signal must not leave some of them stopped and not killed.
+    with held():
+        _kill_descendants(started.pid, descendants)
+        _end(started)
+
+
 def run(
     argv: Sequence[str],
     folder: Path,
@@ -355,13 +419,16 @@ def run(
     limit: float,
     refused: Callable[[str], str | None] = lambda line: None,
     up: Callable[[], None] = lambda: None,
+    descendants: Callable[[str, int], tuple[int, ...]] = lambda listing, pid: (),
 ) -> tuple[int | None, tuple[str, ...], str]:
     """Run a program in a folder, and kill what it leaves running.
 
     Give its exit status, the lines it printed, stdout and stderr together, and
     why it was stopped: empty when it ended by itself. It is stopped after
     `limit` seconds, and as soon as `refused` gives a reason for a line. `up` is
-    called once the program has started. Output goes to a file, so a child left
+    called once the program has started. `descendants` is handed what `ps` printed
+    and the program's pid, and what it gives is killed when the program is
+    stopped or interrupted. Output goes to a file, so a child left
     holding it cannot keep this waiting. When it is interrupted, the program is
     killed and `refused` is handed the lines it had not been, before the
     `KeyboardInterrupt` goes on.
@@ -412,10 +479,10 @@ def run(
                     time.sleep(_WAIT)
             finally:
                 if started is not None:
-                    _end(started)
+                    _stop(started, descendants)
         except KeyboardInterrupt:
             if started is not None:
-                _end(started)
+                _stop(started, descendants)
                 for line in _printed(out.fileno())[len(lines) :]:
                     refused(line)
             raise

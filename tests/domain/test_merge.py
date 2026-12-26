@@ -281,3 +281,8 @@ def test_backticks_that_run_nothing_refused_need_no_grant(line):
 def test_a_grant_covers_backticks_for_the_main_agent_alone(line, done):
     assert refusal(tuple(along(line)), True, "") is None
     assert refusal(tuple(along(line)), True, "a1") == Refusal(done, Why.SUBAGENT)
+
+
+def test_a_push_in_a_folder_with_no_checkout_is_not_judged():
+    found = parts("git status && cd /other && git push origin main")
+    assert line_acts(found, {"": Checkout("/r", "task/x", "")}) == ()

@@ -2,7 +2,19 @@ import time
 
 import pytest
 
-from asdlc.domain.shell import Part, parts, programs, push_folder, push_folders
+from asdlc.domain.shell import (
+    Part,
+    Push,
+    PushSplit,
+    PushWords,
+    parts,
+    programs,
+    push_folder,
+    push_folders,
+    pushes,
+    read_push,
+    split_push,
+)
 
 
 @pytest.mark.parametrize(
@@ -620,3 +632,86 @@ def test_a_long_line_is_read_in_linear_time(line):
 
 def test_the_characters_that_mark_a_backtick_are_taken_out_of_a_line():
     assert words("echo a\x010\x02b `id`") == [("id",), ("echo", "a0b", "`id`")]
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("git push", [("", ())]),
+        ("git push origin spec/a", [("", ("origin", "spec/a"))]),
+        ("git -C /repo push -u origin HEAD", [("/repo", ("-u", "origin", "HEAD"))]),
+        ("git push origin 'a b' 2>&1 | tail", [("", ("origin", "a b"))]),
+        ("true && \\\n  git push origin spec/a # later", [("", ("origin", "spec/a"))]),
+        ("(git push origin a)", [("", ("origin", "a"))]),
+        ("bash <<EOF\ngit push origin a\nEOF", [("", ("origin", "a"))]),
+        (
+            "git push origin a; git push origin b",
+            [("", ("origin", "a")), ("", ("origin", "b"))],
+        ),
+        ("git -C a push x; git -C b push y", [("a", ("x",)), ("b", ("y",))]),
+        ("echo '; git push x;' && git push origin a", [("", ("origin", "a"))]),
+    ],
+)
+def test_each_push_is_given_with_its_folder_and_words(line, found):
+    assert pushes(line) == tuple(Push(*push) for push in found)
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        (r"echo \; git push", [Push("", None)]),
+        ("git push origin a; echo " + "(" * 1000, [Push("", None)]),
+        # Today's reading takes the quoted text for a push, in another folder.
+        ("echo 'x; git -C c push; y' && git push origin a", [Push("c", None)]),
+        (
+            "echo 'x; git -C c push; y' && git push origin a; git push origin b",
+            [Push("c", None), Push("", ("origin", "a")), Push("", ("origin", "b"))],
+        ),
+    ],
+)
+def test_a_push_only_todays_reading_finds_has_no_words(line, found):
+    assert pushes(line) == tuple(found)
+
+
+@pytest.mark.parametrize("line", ["git status", "git push -o 'a;b'"])
+def test_a_line_with_no_push_to_judge_gives_none(line):
+    assert pushes(line) == ()
+
+
+def test_options_are_split_from_the_rest_with_their_values():
+    words = ("-f", "-o", "ci.skip", "--exec", "x", "origin", "--repo", "up", "a")
+
+    assert split_push(words) == PushSplit(("-f",), ("origin", "a"), "up")
+
+
+def named(remote="", refspecs=(), delete=False, tags=False, every_branch=False):
+    return PushWords(remote, refspecs, delete, tags, every_branch)
+
+
+@pytest.mark.parametrize(
+    ("words", "found"),
+    [
+        ("", named()),
+        ("origin", named("origin")),
+        ("--repo up", named("up")),
+        ("--repo=up", named("up")),
+        ("--repo=up origin a", named("origin", ("a",))),
+        ("origin a b:c :old", named("origin", ("a", "b:c", ":old"))),
+        ("origin +a +b:c +:", named("origin", ("a", "b:c", ":"))),
+        ("origin tag v1 a", named("origin", ("refs/tags/v1:refs/tags/v1", "a"))),
+        ("origin tag", named("origin", ("tag",))),
+        ("--delete origin old", named("origin", ("old",), delete=True)),
+        ("-d origin old", named("origin", ("old",), delete=True)),
+        ("-fd origin old", named("origin", ("old",), delete=True)),
+        ("-od origin a", named("origin", ("a",))),
+        ("--tags origin", named("origin", tags=True)),
+        ("--all origin", named("origin", every_branch=True)),
+        ("--branches origin", named("origin", every_branch=True)),
+        ("--mirror", named(every_branch=True)),
+        ("-o ci.skip origin a", named("origin", ("a",))),
+        ("--dry-run origin a", named("origin", ("a",))),
+        ("-n origin a", named("origin", ("a",))),
+    ],
+)
+def test_what_the_words_of_a_push_name(words, found):
+    assert read_push(words.split()) == found

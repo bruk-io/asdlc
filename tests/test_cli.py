@@ -517,6 +517,48 @@ def test_the_guard_hook_is_silent_for_an_allowed_push_and_for_other_commands(
     assert guard_hook(repository, "git commit -m 'git push later'") == {}
 
 
+NOTE = "intent/claims/noté.md"
+
+
+def note_and_code_on_a_task(repository):
+    task = "intent/claims/tasks/01-endpoint/task.md"
+    commit_files(repository, {task: task_text(1, "R1", 2, "the endpoint")}, "task")
+    git(repository, "switch", "-q", "-c", "task/claims/01-endpoint")
+    commit_files(repository, {NOTE: "a note\n", "app.py": "ok = True\n"}, "build")
+    return repository
+
+
+def test_branch_check_judges_a_document_whose_name_is_not_ascii(repository):
+    done = run("branch", "check", "--root", note_and_code_on_a_task(repository))
+
+    assert done.exit_code == 1, done.output
+    verdict, path, _ = done.stdout.strip().split("\t")
+    assert (verdict, path) == ("deny", NOTE)
+
+
+def test_the_guard_hook_judges_a_document_whose_name_is_not_ascii(repository):
+    note_and_code_on_a_task(repository)
+
+    pushed = guard_hook(repository, "git push origin task/claims/01-endpoint")
+
+    denied = pushed["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+    assert f"- {NOTE}: " in denied["permissionDecisionReason"]
+
+
+def test_archiving_a_document_whose_name_is_not_ascii_is_marked(repository):
+    commit_files(repository, {NOTE: "a note\n"}, "note")
+    git(repository, "switch", "-q", "-c", "archive/claims")
+    git(repository, "rm", "-q", NOTE)
+    git(repository, "commit", "-q", "-m", "archive")
+
+    done = run("branch", "check", "--root", repository)
+
+    assert done.exit_code == 0, done.output
+    verdict, path, _ = done.stdout.strip().split("\t")
+    assert (verdict, path) == ("mark", NOTE)
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -972,6 +1014,55 @@ def refs_and_changes(repository) -> tuple[str, str, str]:
         git(repository, "branch", "--show-current"),
         git(repository, "status", "--porcelain", "--untracked-files=all"),
     )
+
+
+CLAIMS_SPEC = {"intent/claims/spec.md": "---\nkind: spec\n---\n"}
+
+
+def on_change_branch(repository):
+    """Check out a new `change/claims`."""
+    git(repository, "switch", "-q", "-c", "change/claims")
+    return known_to_git(repository)
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["no branch", "branch there"])
+def test_plan_new_on_the_change_branch_writes_there_and_makes_no_branch(
+    repository, there
+):
+    commit_files(repository, CLAIMS_SPEC, "accepted")
+    if there:
+        git(repository, "branch", "plan/claims")
+    on_change_branch(repository)
+    refs = git(repository, "for-each-ref")
+
+    done = run("plan", "new", "claims", "--root", repository)
+
+    written = "intent/claims/plan.md"
+    assert (done.exit_code, done.stdout.strip()) == (0, written), done.output
+    assert (repository / written).is_file()
+    assert git(repository, "branch", "--show-current").strip() == "change/claims"
+    assert git(repository, "for-each-ref") == refs
+
+
+@pytest.mark.parametrize(
+    ("closed", "why"),
+    [(False, "intent/claims/spec.md"), (True, "is closed")],
+    ids=["no spec", "closed"],
+)
+def test_plan_new_on_the_change_branch_refuses_what_may_not_start(
+    repository, closed, why
+):
+    if closed:
+        commit_files(repository, CLAIMS_SPEC, "accepted")
+        close_claims(repository)
+    on_change_branch(repository)
+    before = refs_and_changes(repository)
+
+    done = run("plan", "new", "claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert why in done.stderr
+    assert refs_and_changes(repository) == before
 
 
 @pytest.mark.parametrize(
