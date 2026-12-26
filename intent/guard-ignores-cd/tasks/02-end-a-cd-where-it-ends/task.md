@@ -9,7 +9,7 @@ size: 5
 
 ## What to build
 
-The rest of step 1 of `intent/guard-ignores-cd/plan.md`: what a `cd` does not move. It builds on the `folder`, `written`, `unknown` and `moved` that task `01-say-where-each-push-runs` gives each push of the second reading (`_read_commands` and `_add_push` in `src/asdlc/domain/shell.py`, as `main` has them). It is a 5 because it follows the shell's scoping through several constructs that nest, and a mistake later judges a push in the wrong checkout.
+The rest of step 1 of `intent/guard-ignores-cd/plan.md`: what a `cd` does not move. It builds on the `folder`, `written`, `unknown` and `moved` that task `01-say-where-each-push-runs` gives each push of the second reading, as `read_pushes` returns them in `Push` records (`src/asdlc/domain/shell.py`, as `main` has it). It is a 5 because it follows the shell's scoping through several constructs that nest, and a mistake later judges a push in the wrong checkout.
 
 - A `cd` inside parentheses, a `$(...)`, a here-document given to a shell or the body of a function ends with it. A push inside the same one runs where the `cd` led.
 - A `cd` in any command of a pipeline moves nothing after the pipeline.
@@ -22,7 +22,7 @@ A `cd` is otherwise taken to have run, as in `cd x || git push` (the spec's C4).
 
 ## Done when
 
-- `tests/domain/test_shell.py` shows a case for each of the six points above.
+- `tests/domain/test_shell.py` shows, through `read_pushes`, a case for each of the six points above.
 - Tests show that `{ cd x; ls; } | cat; git push`, `{ cd x; ls; } & git push` and `f() { cd x; }; git push` all run where the line started.
 - Tests show that a push inside parentheses runs where the `cd` inside them led.
 - The tests that were there before pass unchanged.

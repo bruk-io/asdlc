@@ -9,7 +9,7 @@ size: 5
 
 ## What to build
 
-Step 2 of `intent/guard-ignores-cd/plan.md`. It uses the `folder`, `written`, `unknown`, `moved` and `at` of each push of the second reading, built by tasks `01-say-where-each-push-runs` and `02-end-a-cd-where-it-ends`. It is a 5 because it has several moving parts, the reader, the hook and the words of a refusal, and it is where `push_folder`'s answer can be dropped, so a mistake lets a push go unjudged.
+Step 2 of `intent/guard-ignores-cd/plan.md`. It uses the `folder`, `written`, `unknown`, `moved` and `at` of each push of the second reading, as `read_pushes` returns them, built by tasks `01-say-where-each-push-runs` and `02-end-a-cd-where-it-ends`. It is a 5 because it has several moving parts, the reader, the hook and the words of a refusal, and it is where `push_folder`'s answer can be dropped, so a mistake lets a push go unjudged.
 
 - In `src/asdlc/domain/shell.py`, `push_folders` returns one record for each thing the hook must look at: `folder`, `written`, `unknown`, and `judged`, false when the folder is only to be checked for R4.
   - A push of the second reading is judged, in its `folder`.
@@ -24,6 +24,7 @@ Other accepted work changes `_guard_hook` too, among it `guard-refuses-when-diff
 
 - `push_folders` returns the records above, and `_guard_hook` judges each `judged` one (R1, R2, R3).
 - `tests/domain/test_shell.py` shows that `cd x && git push` and `cd x && git commit -m "$(date)" && git push` give `x` alone.
+- The lines of the `push_folders` tests that `push-behind-shell-syntax-seen` added for plain pushes, the five forms and here-documents still give the same folders: those of each line's `judged` records, each taken once, are the ones its test expected before.
 - Tests there show that `(cd x && git push); cat <<'EOF' | bash`, with `git push` on its own line in the body, gives both `x` and the line's own folder, and so does `git commit -m "a` new line `git push"; cd x && git push`.
 - `tests/presentation/test_hook.py` shows the reason holds the folder as written and `git -C <absolute path> push` (R5).
 - `tests/test_cli.py`, with `guard_hook`, shows a denial for a `cd` into a second checkout, and for a line that changes folder with two pushes of which only the second is denied (R1, R3).

@@ -12,9 +12,9 @@ The first part of step 1 of `intent/guard-ignores-cd/plan.md`: where each push r
 
 It starts from the code of `intent/push-behind-shell-syntax-seen`, so both of that intent's tasks are on `main` before this is built. All names here are in `src/asdlc/domain/shell.py`. `push_folders`, `_read_commands`, `_read_word`, `_add_push` and `_Push` were taken from pull request 530, which was open when this was cut: read them as `main` has them.
 
-Only the second reading changes. `parts` and `push_folder` answer as before, and so does `push_folders`, apart from a push the last point below makes readable.
+Only the second reading changes. `parts` and `push_folder` answer as before, and so does `push_folders`, apart from a push that the rule on `$(...)` and backquotes, in the paragraph after the list below, makes readable.
 
-For each push the second reading gives, besides its own `git -C` and whether it is plain, add:
+Add a public function, `read_pushes(command: str) -> tuple[Push, ...]`, that gives every push of the second reading, a lone plain one included, and never raises. `push_folders` takes the second reading from it. `Push` is `_Push` made public. It holds `dash_c`, the push's own `git -C` (what `_Push` calls `folder`), and `plain`, and to these add:
 
 - `folder`, where it runs: what the `cd`s before the push and then its own `git -C` add up to. A relative folder is taken from the one before it. A `cd` with no folder goes to `~`.
 - `written`, the folder as the last `cd`, `pushd`, `popd` or `git -C` wrote it (`popd` itself, which names none).
@@ -26,8 +26,8 @@ An unquoted `$(...)` or backquoted command after `cd` or `git -C`, spaces and op
 
 ## Done when
 
-- Each push of the second reading has `folder`, `written`, `unknown`, `moved` and `at` as above.
-- `tests/domain/test_shell.py` shows the folder for `cd` followed by `&&`, `;` and a new line, a relative folder, `~`, `cd` alone and `git -C` after `cd`.
+- `read_pushes` gives each push of the second reading with `dash_c`, `plain`, `folder`, `written`, `unknown`, `moved` and `at` as above.
+- `tests/domain/test_shell.py` shows, through `read_pushes`, the folder for `cd` followed by `&&`, `;` and a new line, a relative folder, `~`, `cd` alone and `git -C` after `cd`.
 - Tests show each unknown folder, a relative folder after an unknown one, and a later absolute `cd` that is known again.
 - Tests show `at` for a push after `cd`, on a later line and in a here-document.
 - A test shows `` git -C `git rev-parse --show-toplevel` push `` is a push with an unknown folder.
