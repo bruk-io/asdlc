@@ -19,8 +19,17 @@
 #
 # A start replaces what is at that name only when it is a session's copy, marked or
 # made by an earlier version of this script. Anything else there is left, and the
-# new copy stays in the folder it was built in, asdlc-<session id>.new.XXXXXX. A
-# start removes no other session's copy.
+# new copy stays in the folder it was built in, asdlc-<session id>.new.XXXXXX.
+#
+# A start, restore too, then removes the session copies under $TMPDIR that no open
+# session uses, unless another start holds the lock:
+#
+#   - a marked one with this start's host and namespace, that was made before the
+#     last restart, or whose processes are all numbers of processes that have
+#     exited;
+#   - an unmarked one that was made before the last restart.
+#
+# Where it cannot tell, it keeps the copy. It removes nothing else there.
 #
 # The environment is built on uv's own Python and is relocatable, so it runs from
 # where it is moved or copied to. An eval run cannot start the machine's Python,
@@ -75,15 +84,77 @@ is_session_copy() {
         [ -f "$1/venv/pyvenv.cfg" ]
 }
 
+# The marker's lines for where its processes run: none where there is no /proc.
+origin() {
+    if [ -e /proc/self/ns/pid ]; then
+        echo "host $(uname -n)"
+        echo "namespace $(readlink /proc/self/ns/pid)"
+    fi
+}
+
+# Whether process $1 is running, or that cannot be told. `kill -0` alone also fails
+# for a process of another user's.
+running() {
+    kill -0 "$1" 2>/dev/null || [ -e "/proc/$1" ] || ps -p "$1" >/dev/null 2>&1 ||
+        { [ ! -e /proc/self ] && ! ps -p "$$" >/dev/null 2>&1; }
+}
+
+# Whether $1, a marker's process, is a number of a process that has exited.
+exited() {
+    case "$1" in
+    '' | *[!0-9]*) return 1 ;;
+    esac
+    ! running "$1"
+}
+
+# The minutes since the last restart, rounded up, and one more, so that rounding
+# keeps a copy. Nothing when the time of that restart cannot be read.
+minutes_up() {
+    booted="$(awk '$1 == "btime" { print $2 }' /proc/stat 2>/dev/null)"
+    [ -n "$booted" ] ||
+        booted="$(PATH="$PATH:/usr/sbin" sysctl -n kern.boottime 2>/dev/null |
+            sed -n 's/^{ *sec = \([0-9][0-9]*\).*/\1/p')"
+    now="$(date +%s)"
+    case "$booted" in
+    '' | *[!0-9]*) return ;;
+    esac
+    [ "$now" -lt "$booted" ] || echo $(((now - booted + 59) / 60 + 1))
+}
+
+# Whether the folder $1 was made before the last restart.
+before_restart() {
+    [ -n "$up" ] && [ -n "$(find "$1" -maxdepth 0 -mmin "+$up" 2>/dev/null)" ]
+}
+
+# Whether no open session uses the session copy $1.
+unused() {
+    if [ ! -f "$1/.asdlc-copy" ]; then
+        before_restart "$1"
+        return
+    fi
+    [ "$(grep -E '^(host|namespace) ' "$1/.asdlc-copy")" = "$(origin)" ] || return 1
+    ! before_restart "$1" || return 0
+    used="$(sed -n 's/^process //p' "$1/.asdlc-copy")"
+    [ -n "$used" ] || return 1
+    for process in $used; do
+        exited "$process" || return 1
+    done
+}
+
 # The marker of the copy named $1, which may be replacing the one at $2.
 marker() {
     echo "$1"
     {
         if is_session_copy "$2"; then
-            if [ -f "$2/.asdlc-copy" ]; then
-                grep '^process ' "$2/.asdlc-copy"
-            else
+            if [ ! -f "$2/.asdlc-copy" ]; then
+                before_restart "$2" || echo "process unknown"
+            elif [ "$(grep -E '^(host|namespace) ' "$2/.asdlc-copy")" != "$(origin)" ]; then
+                # Whether those processes have exited cannot be told from here.
                 echo "process unknown"
+            else
+                sed -n 's/^process //p' "$2/.asdlc-copy" | while read -r process; do
+                    exited "$process" || echo "process $process"
+                done
             fi
         fi
         case "${CLAUDE_PID:-}" in
@@ -91,10 +162,7 @@ marker() {
         *) echo "process $CLAUDE_PID" ;;
         esac
     } | sort -u
-    if [ -e /proc/self/ns/pid ]; then
-        echo "host $(uname -n)"
-        echo "namespace $(readlink /proc/self/ns/pid)"
-    fi
+    origin
 }
 
 mode="${1:-}"
@@ -329,6 +397,7 @@ temp="${TMPDIR:-/tmp}"
 temp="${temp%/}"
 name="asdlc-${session:-$$}"
 copy="$temp/$name"
+up="$(minutes_up)"
 
 # Built under a name of its own, so that nothing has to be removed to make room.
 # The marker goes in first: a half-built folder then says what it is.
@@ -351,6 +420,15 @@ fi
 
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
     echo "export PATH=\"$copy/bin:\$PATH\"" >>"$CLAUDE_ENV_FILE"
+fi
+
+# The copies that no open session uses. Only inside the lock, so that no other
+# start of this install is replacing one.
+if [ -z "$held" ]; then
+    for other in "$temp"/asdlc-*; do
+        [ "$other" != "$copy" ] && is_session_copy "$other" && unused "$other" &&
+            rm -rf "$other" 2>/dev/null
+    done
 fi
 
 # Other folders' environments that no session has started from for 30 days. Only
