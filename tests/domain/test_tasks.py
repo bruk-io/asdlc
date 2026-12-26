@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from asdlc.domain.lint import library
@@ -62,12 +64,13 @@ def states(**facts: frozenset[str]) -> dict[str, State]:
     ],
 )
 def test_a_merge_commit_names_the_branch_it_merged(subject, branch):
-    assert merged_branches([subject]) == {branch}
+    assert merged_branches([(subject, ("app.py",))]) == {branch}
 
 
 def test_other_subjects_name_no_branch():
     subjects = ["Add the endpoint", "Merge remote-tracking branch 'origin/main'", ""]
-    assert merged_branches(subjects) == frozenset()
+    merges = [(subject, ("app.py",)) for subject in subjects]
+    assert merged_branches(merges) == frozenset()
 
 
 def test_a_task_carries_what_its_document_declares():
@@ -123,16 +126,82 @@ def test_a_draft_claims_its_task_and_a_ready_pull_request_puts_it_in_review():
     nothing: frozenset[str] = frozenset()
 
     def first(*facts):
-        task = stated(documents(), *facts)[0]
+        task = stated(documents(), *facts, nothing)[0]
         return task.state, task.pull_request
 
     assert first(nothing, (), ()) == (State.READY, "")
     assert first(frozenset({"task/claims/01-a"}), (), ()) == (State.CLAIMED, "")
     assert first(nothing, (draft,), ()) == (State.CLAIMED, link)
     assert first(nothing, (ready,), ()) == (State.IN_REVIEW, link)
-    merged = ("Merge pull request #7 from owner/task/claims/01-a",)
+    merged = (("Merge pull request #7 from owner/task/claims/01-a", ("app.py",)),)
     assert first(nothing, (), merged) == (State.DONE, "")
-    assert stated(documents(), nothing, (), merged)[1].state is State.READY
+    assert stated(documents(), nothing, (), merged, nothing)[1].state is State.READY
+
+
+A_BRANCH = "task/claims/01-a"
+A_MERGE = "Merge pull request #7 from owner/task/claims/01-a"
+A_PLAN = "intent/claims/tasks/01-a/plan.md"
+
+
+def read_with(merges, branches=(), spent=(), size="3"):
+    """Give the states of the two tasks, the first one's size being `size`."""
+    sized = [
+        replace(one, meta={**one.meta, "size": size}) if one.task == "01-a" else one
+        for one in documents()
+    ]
+    found = stated(sized, frozenset(branches), (), merges, frozenset(spent))
+    return {task.name: task.state for task in found}
+
+
+@pytest.mark.parametrize("folder", ["", "examples/one/"], ids=["top", "below"])
+@pytest.mark.parametrize("size", ["1", "2", "3", "5", "8"])
+def test_a_merge_of_a_tasks_plan_alone_leaves_it_not_done(folder, size):
+    merges = [(A_MERGE, (folder + A_PLAN,))]
+    assert read_with(merges, size=size) == {"01-a": State.READY, "02-b": State.WAITING}
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        (),
+        ("app.py",),
+        ("app.py", A_PLAN),
+        ("intent/claims/plan.md",),
+        ("intent/claims/tasks/02-b/plan.md",),
+        (f"my{A_PLAN}",),
+    ],
+)
+def test_a_merge_of_anything_but_the_plan_alone_finishes_the_task(files):
+    assert read_with([(A_MERGE, files)])["01-a"] is State.DONE
+
+
+def test_a_later_merge_with_code_finishes_a_task_whose_plan_was_merged_alone():
+    merges = [(A_MERGE, ("app.py",)), (A_MERGE, (A_PLAN,))]
+    for given in (merges, merges[::-1]):
+        done_ = read_with(given, branches=[A_BRANCH], spent=[A_BRANCH])
+        assert done_["01-a"] is State.DONE
+
+
+def test_after_a_plan_alone_a_task_is_ready_with_its_branch_gone_or_kept():
+    merges = [(A_MERGE, (A_PLAN,))]
+    assert read_with(merges)["01-a"] is State.READY
+    kept = read_with(merges, branches=[A_BRANCH], spent=[A_BRANCH])
+    assert kept["01-a"] is State.READY
+    # A ref of it holds a commit that main lacks.
+    assert read_with(merges, branches=[A_BRANCH])["01-a"] is State.CLAIMED
+
+
+def test_a_branch_with_no_plan_merge_is_claimed_though_it_holds_nothing_more():
+    kept = read_with([], branches=[A_BRANCH], spent=[A_BRANCH])
+    assert kept["01-a"] is State.CLAIMED
+
+
+def test_after_a_plan_alone_a_task_still_waits_for_what_is_not_done():
+    branch = "task/claims/02-b"
+    subject = f"Merge branch '{branch}'"
+    merges = [(subject, ("intent/claims/tasks/02-b/plan.md",))]
+    waiting = read_with(merges, branches=[branch], spent=[branch])
+    assert waiting["02-b"] is State.WAITING
 
 
 def test_a_claimed_task_is_claimed_even_while_it_waits():

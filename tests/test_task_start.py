@@ -141,7 +141,9 @@ def test_a_start_reads_the_remote_as_last_fetched_and_the_checkout_it_is_in(remo
     on_main = [path for path in ACCEPTED if path.endswith(".md")] + [LATE_FILE]
     assert [path for path, _ in found.texts] == sorted(on_main)
     assert found.branches == {"main", "tasks/claims", ELSEWHERE}
-    assert found.merges == (MERGED,)
+    assert found.merges == ((MERGED, ("panel.py",)),)
+    assert found.spent >= {"main", ELSEWHERE}
+    assert found.tip is None
     assert found.on == "elsewhere"
     assert found.held == {PANEL_BRANCH: str(tree)}
     assert found.left == (Commit(left, SUBJECT, ()),)
@@ -182,6 +184,8 @@ def test_with_no_remote_a_start_reads_that_there_is_nothing_there(repository):
         unreadable_documents=(),
         branches=frozenset(),
         merges=(),
+        spent=frozenset(),
+        tip=None,
         cut=False,
         on="main",
         held={},
