@@ -99,6 +99,14 @@ def test_a_constraint_with_any_list_marker_needs_a_row(marker):
     assert found(new__intent=untouched, new__spec=SPEC) == []
 
 
+def test_a_constraint_after_a_long_fence_needs_a_row():
+    fence = "````\n```\n````\n"
+    intent = INTENT + f"## Constraints\n{fence}* No new login.\n"
+    head = "## How each constraint in the intent is met\n"
+    head += "| Constraint | Met by |\n|---|---|\n"
+    assert found(new__intent=intent, new__spec=SPEC + head) == ["constraints"]
+
+
 def test_a_thematic_break_is_not_a_constraint():
     intent = INTENT + "## Constraints\n* * *\n"
     assert found(new__intent=intent, new__spec=SPEC) == []
