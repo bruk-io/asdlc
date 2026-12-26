@@ -53,24 +53,54 @@ The intent has none.
 ### C1: Backticks in the body of an unquoted here-document are still not judged
 - owner: Bruk Habtu
 
-The shell runs backticks in the body of a here-document whose delimiter is not quoted or escaped. `parts` drops such a body when the delimiter is a name, so a merge written there gets past the gate, as one in `$(...)` does. None of the intent's three commands has this form, and R1 leaves it out. I propose leaving it to an intent of its own, for both kinds of substitution.
+The shell runs backticks in the body of a here-document whose delimiter is not quoted or escaped. `parts` drops such a body when the delimiter is a name, so a merge written there gets past the gate, as one in `$(...)` does. None of the intent's three commands has this form, and R1 leaves it out.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave it out, for an intent of its own that takes both kinds of substitution.
+
+Reason: the intent's three commands do not have this form, and the body is missed for `$(...)` today too.
+
+Not taken: widening R1 to here-document bodies.
 
 ### C2: A push whose branch comes from backticks can still move `main`
 - owner: Bruk Habtu
 
-With `main` checked out, `$(git branch --show-current)` as a refspec is taken for `main`, because `_names_main` in `merge.py` looks for a `$`. ``git push origin `git branch --show-current` `` is not refused, since no word of it names `main`; this was run on `main` at 64be351. This spec reads the command inside the backticks and leaves the words around it alone. I propose an intent of its own.
+With `main` checked out, `$(git branch --show-current)` as a refspec is taken for `main`, because `_names_main` in `merge.py` looks for a `$`. ``git push origin `git branch --show-current` `` is not refused, since no word of it names `main`; this was run on `main` at 64be351. This spec reads the command inside the backticks and leaves the words around it alone.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave it out, for an intent of its own.
+
+Reason: it is about the words around the backticks, which are judged today as this spec leaves them.
+
+Not taken: refusing here every push whose branch comes from backticks.
 
 ### C3: A failed install refuses commands that merge and push nothing
 - owner: Bruk Habtu
 
-`plugins/asdlc/scripts/run-gate` refuses, in a repository that uses asdlc, any command whose payload holds `merge`, `push` or `git/refs` when the hook cannot run. That conflicts with the second constraint as written, and `unaccepted-work-on-main.R10` asks that a command be refused when the hook fails. This work adds no such refusal. I propose leaving it to `broken-install-refuses-only-pushes`.
+`plugins/asdlc/scripts/run-gate` refuses, in a repository that uses asdlc, any command whose payload holds `merge`, `push` or `git/refs` when the hook cannot run. That conflicts with the second constraint as written, and `unaccepted-work-on-main.R10` asks that a command be refused when the hook fails. This work adds no such refusal.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave it to `broken-install-refuses-only-pushes`.
+
+Reason: this work adds no refusal, and that intent is about this script.
+
+Not taken: changing `run-gate` here.
 
 ### C4: Other work reads the same function
 - owner: Bruk Habtu
 
-The accepted spec of `push-behind-shell-syntax-seen` says `parts` reads for the merge gate as it does today, gives the guard a reading that finds commands as `parts` does, and lists backticks as not judged. Its plan is open in pull request 270. Built after this, its reading may judge a push in backticks too, which its requirements do not forbid. The intents `gate-ignores-quoted-substitution` and `gate-reads-past-command-prefixes` also concern what `parts` reads. I propose that this work changes only what the merge gate reads, and that whichever is built second takes in the other's reading.
+The accepted spec of `push-behind-shell-syntax-seen` says `parts` reads for the merge gate as it does today, gives the guard a reading that finds commands as `parts` does, and lists backticks as not judged. Its plan is open in pull request 270. Built after this, its reading may judge a push in backticks too, which its requirements do not forbid. The intents `gate-ignores-quoted-substitution` and `gate-reads-past-command-prefixes` also concern what `parts` reads.
+
+**Decided 2026-12-25 by an agent in the owner's place:** this work changes only what the merge gate reads, and whichever is built second takes in the other's reading.
+
+Reason: the guard judging a push in backticks refuses nothing its requirements allow by name.
+
+Not taken: making this work wait for that one.
 
 ### C5: Some here-document bodies are read as commands
 - owner: Bruk Habtu
 
-`_as_read` keeps the body of a here-document whose delimiter is escaped, or holds more than a name, such as `<<\EOF` or `<<'END-1'`, and `parts` splits it into commands. So ``cat <<\EOF\n`true && gh pr merge 1`\nEOF``, with each `\n` a line break, is refused today, though the shell runs nothing in that body. This work adds no refusal there and takes none away. I propose an intent of its own.
+`_as_read` keeps the body of a here-document whose delimiter is escaped, or holds more than a name, such as `<<\EOF` or `<<'END-1'`, and `parts` splits it into commands. So ``cat <<\EOF\n`true && gh pr merge 1`\nEOF``, with each `\n` a line break, is refused today, though the shell runs nothing in that body. This work adds no refusal there and takes none away.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave it as it is, for an intent of its own.
+
+Reason: this work adds no refusal there and takes none away.
+
+Not taken: changing how those bodies are read as part of this work.
