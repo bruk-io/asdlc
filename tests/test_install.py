@@ -1171,3 +1171,55 @@ def test_the_install_runs_on_startup_resume_and_fork_and_not_on_clear_or_compact
     }
 
     assert runs == {"startup|resume|fork": 'install"', "clear": 'install" restore'}
+
+
+@pytest.mark.parametrize(
+    "name", [".DS_Store", "asdlc/.cli.py.swp", "asdlc/cli.py~", "asdlc/#cli.py#"]
+)
+def test_what_a_browser_or_an_editor_leaves_does_not_count_as_a_change(
+    tmp_path, stand_in, name
+):
+    plugin, own = checkout(tmp_path, stand_in)
+    (tmp_path / "checkout" / "src" / name).write_text("left behind")
+    break_uv(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert is_current(plugin, tmp_path)
+
+
+def test_a_checkouts_marker_is_never_there_without_its_sum(tmp_path, stand_in):
+    """A `cksum` that looks for the marker while the sum is being worked out."""
+    plugin = checkout_of(tmp_path / "checkout")
+    own = folder_of(plugin, tmp_path)
+    seen = tmp_path / "seen"
+    program(
+        tmp_path / "stand-in" / "cksum",
+        f'#!/bin/sh\n[ ! -f "{own}/installed" ] || [ -s "{own}/installed" ] ||\n'
+        f'    echo empty >>"{seen}"\nexec /usr/bin/cksum "$@"\n',
+    )
+
+    install(plugin, tmp_path, stand_in)
+
+    assert (own / "installed").read_text()
+    assert not seen.exists()
+
+
+def test_a_marker_written_while_a_start_waited_is_removed_when_stale(
+    tmp_path, stand_in
+):
+    """The start that holds the lock marks an older source, then lets the lock go."""
+    plugin, own = checkout(tmp_path, stand_in)
+    old = (own / "installed").read_text()
+    (own / "installed").unlink()
+    change(tmp_path, "src/asdlc/cli.py")
+    lock = hold_the_lock(tmp_path)
+    program(
+        tmp_path / "stand-in" / "sleep",
+        f'#!/bin/sh\nprintf \'{old.strip()}\\n\' >"{own}/installed"\nrm -rf "{lock}"\n',
+    )
+    break_uv(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert not (own / "installed").exists()

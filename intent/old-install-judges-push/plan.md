@@ -50,6 +50,8 @@ Otherwise the script goes on as it does today.
 
 Move the loop over `origin/main` and `main` into a shell function that both this check and the fallback use. For this check it lists with `git ls-tree --full-tree`: without it, `ls-tree` run from a subfolder finds no `intent` and a push from there would get through. The fallback keeps the listing it has, so that nothing changes for a command with no push (R5).
 
+A marker now refuses pushes, so this step also closes two races in `plugins/asdlc/scripts/install`. A checkout's marker is written to a temporary file and moved into place, so that no start reads it without its sum. And a stale marker is looked for again after the lock loop, because the start that held the lock may have marked an older source. The sum also leaves out `.DS_Store` and editor swap and backup files, which would otherwise refuse pushes after a failed reinstall of source that did not change.
+
 Change the header comment of the script to say that a push is refused until the folder's own command is installed. In `README.md`, say the same under Install and under Who may merge, where it now says that after a failed install the session uses an earlier one.
 
 In `tests/test_gate.py`, under `merge` and under `guard`:
