@@ -2272,7 +2272,7 @@ def _merge_hook() -> None:
     if not where:
         return  # no repository here uses asdlc, so nothing is refused
     if call.command:
-        done = acts([part for part in found if part.folder in where], where)
+        done = acts(found, where)
     else:
         done = (Act.MERGE,)
     if not done:

@@ -236,15 +236,19 @@ class Checkout(NamedTuple):
 def acts(found: Sequence[Part], where: Mapping[str, Checkout]) -> tuple[Act, ...]:
     """Say what a line's commands do that needs a grant, in order.
 
-    `where` gives the checkout of each folder a command runs in. A branch
-    switched to along the line is followed, in every folder of its repository.
+    `where` gives the checkout of each folder a command runs in. A command in a
+    folder it does not hold is neither judged nor followed for a branch switch.
+    A branch switched to along the line is followed, in every folder of its
+    repository.
     """
     now = {at.root: (at.branch, at.destination) for at in where.values()}
     before: dict[str, str] = {}
     done = []
     for part in found:
-        root = where[part.folder].root if part.folder in where else ""
-        branch, destination = now.get(root, ("", ""))
+        if part.folder not in where:
+            continue
+        root = where[part.folder].root
+        branch, destination = now[root]
         if one := act(part.words, branch, destination):
             done.append(one)
         if to := _switched(list(part.words)):

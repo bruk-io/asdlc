@@ -237,3 +237,8 @@ def test_no_branch_and_each_name_of_main_are_main(branch):
 
 def test_another_branch_is_not_main():
     assert not is_main("task/x")
+
+
+def test_a_push_in_a_folder_with_no_checkout_is_not_judged():
+    found = parts("git status && cd /other && git push origin main")
+    assert line_acts(found, {"": Checkout("/r", "task/x", "")}) == ()
