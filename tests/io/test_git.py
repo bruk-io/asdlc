@@ -624,6 +624,27 @@ def test_a_claiming_push_leaves_a_branch_the_remote_already_has_even_one_behind(
     assert run_git(origin, "rev-parse", branch) == there
 
 
+def test_of_two_clones_that_move_one_kept_branch_one_push_is_taken(remote):
+    branch = "task/claims/01-endpoint"
+    origin = remote.parent / "origin.git"
+    run_git(remote, "push", "-q", "origin", f"main:{branch}")
+    kept = run_git(origin, "rev-parse", branch).strip()
+    other = second_clone(remote)
+    for clone in (remote, other):
+        git.switch_new(clone, branch, "origin/main")
+        commit_files(clone, {"who.txt": f"{clone.name}\n"}, "Start")
+
+    first = git.push_claim(remote, branch, kept)
+    late = git.push_claim(other, branch, kept)
+
+    refs = f"refs/heads/{branch}:refs/heads/{branch}"
+    assert first.ok is True
+    assert first.out.splitlines()[1].startswith(f" \t{refs}\t")
+    assert late.ok is False
+    assert late.out.splitlines()[1].startswith(f"!\t{refs}\t[rejected]")
+    assert run_git(origin, "rev-parse", branch).strip() == git.head(remote)
+
+
 def test_a_branch_is_deleted_from_the_remote_only_while_it_is_at_the_commit_given(
     remote,
 ):
