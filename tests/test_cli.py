@@ -1458,6 +1458,17 @@ def test_a_merge_is_refused_until_the_session_has_a_grant(
     assert "deny" in _merge_hook(_bash("gh pr merge 5", repository, session_id="s2"))
 
 
+def test_a_bare_push_is_refused_where_the_folder_pushes_to_main(
+    remote, tmp_path_factory, monkeypatch
+):
+    data = tmp_path_factory.mktemp("data")
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
+    git(remote, "config", "push.default", "upstream")
+    git(remote, "switch", "-q", "-c", "work", "--track", "origin/main")
+
+    assert "deny" in _merge_hook(_bash("git push", remote))
+
+
 def test_nothing_is_refused_where_main_has_no_intent(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "data"))
     git(tmp_path, "init", "-q", "-b", "main")
