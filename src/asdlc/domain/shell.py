@@ -2,6 +2,7 @@
 
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -469,7 +470,7 @@ def programs(line: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-# What `push_folders` reads a line by beside `push_folder`. It finds commands as
+# What `pushes` reads a line by beside `push_folder`. It finds commands as
 # `parts` does, and keeps what is quoted, so that text is not taken for one.
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _ARRAY = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
@@ -482,9 +483,10 @@ _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
 _MOST_READ = 200_000
 
 
-class _Push(NamedTuple):
+class _Found(NamedTuple):
     folder: str  # of its own last `git -C`, or ""
     plain: bool  # nothing but variable assignments comes before its `git`
+    words: tuple[str, ...]  # what comes after `push`
 
 
 @dataclass
@@ -514,7 +516,7 @@ class _TooMuch(Exception):
 class _Reading:
     """What the second reading of one line has found, and how much it may still do."""
 
-    pushes: list[_Push] = field(default_factory=list)
+    pushes: list[_Found] = field(default_factory=list)
     left: int = field(default_factory=lambda: _MOST_READ)
 
     def spend(self, characters: int) -> None:
@@ -565,7 +567,7 @@ def _add_push(command: _Command, reading: _Reading) -> None:
         at += 2 if words[at] in ("-C", *_GIT_OPTIONS_WITH_A_VALUE) else 1
     if at < len(words) and words[at] == "push":
         plain = command.plain and all(_ASSIGNMENT.match(word) for word in before)
-        reading.pushes.append(_Push(folder, plain))
+        reading.pushes.append(_Found(folder, plain, tuple(words[at + 1 :])))
 
 
 def _read_commands(
@@ -774,12 +776,19 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
     return end + 1
 
 
-def push_folders(command: str) -> tuple[str, ...]:
-    """Give each folder a command line pushes from, by either of two readings.
+class Push(NamedTuple):
+    """One push of a line: the folder it runs in, and the words after `push`."""
 
-    A folder is as `push_folder` gives it, and what it gives comes first. The
-    second reading adds nothing when all it finds is one plain push, or when the
-    line takes too much reading. Never raise.
+    folder: str  # as `push_folder` gives it
+    words: tuple[str, ...] | None  # None when only `push_folder` finds the push
+
+
+def pushes(command: str) -> tuple[Push, ...]:
+    """Give each push of a command line, by either of two readings.
+
+    Those from the folder `push_folder` gives come first. The second reading
+    adds no folder to that one when all it finds is one plain push, and nothing
+    when the line takes too much reading. Never raise.
     """
     today = push_folder(command)
     reading = _Reading()
@@ -788,7 +797,86 @@ def push_folders(command: str) -> tuple[str, ...]:
         found = reading.pushes
     except Exception:  # a fault in this reading must not lose today's answer
         found = []
-    if len(found) == 1 and found[0].plain:
+    if len(found) == 1 and found[0].plain and found[0].folder != today:
         found = []
-    folders = [] if today is None else [today]
-    return tuple(dict.fromkeys([*folders, *(push.folder for push in found)]))
+    given = [Push(push.folder, push.words) for push in found]
+    if today is not None and all(push.folder != today for push in given):
+        given.insert(0, Push(today, None))
+    return tuple(sorted(given, key=lambda push: push.folder != today))
+
+
+def push_folders(command: str) -> tuple[str, ...]:
+    """Give each folder a command line pushes from, once each. Never raise."""
+    return tuple(dict.fromkeys(push.folder for push in pushes(command)))
+
+
+# Options of `git push` that take the word after them.
+_PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
+
+
+class PushSplit(NamedTuple):
+    """The words of a push, its options apart from the rest."""
+
+    options: tuple[str, ...]  # without the values they take
+    rest: tuple[str, ...]  # the remote, when it is written, and the refspecs
+    repo: str  # what `--repo` names, or ""
+
+
+def split_push(words: Sequence[str]) -> PushSplit:
+    """Split the words after `push` into the options and the rest."""
+    options, rest, repo = [], [], ""
+    left = iter(words)
+    for word in left:
+        if word in _PUSH_VALUES:
+            value = next(left, "")
+            repo = value if word == "--repo" else repo
+        elif word.startswith("--repo="):
+            repo = word.removeprefix("--repo=")
+        elif word.startswith("-"):
+            options.append(word)
+        else:
+            rest.append(word)
+    return PushSplit(tuple(options), tuple(rest), repo)
+
+
+class PushWords(NamedTuple):
+    """What the words of a push name."""
+
+    remote: str  # "" when none is named
+    refspecs: tuple[str, ...]  # without `+`, and with `tag <name>` written out
+    delete: bool
+    tags: bool
+    every_branch: bool  # `--all`, `--branches` or `--mirror`
+
+
+def _short_delete(option: str) -> bool:
+    """Say whether a bundle of short options, such as `-fd`, holds `-d`."""
+    # What follows an `o` is the value of `-o`, and no option.
+    return not option.startswith("--") and "d" in option.partition("o")[0]
+
+
+def _refspecs(words: Sequence[str]) -> tuple[str, ...]:
+    """Give each refspec without its `+`, reading `tag <name>` as git does."""
+    found = []
+    left = iter(words)
+    for word in left:
+        if word == "tag" and (name := next(left, "")):
+            found.append(f"refs/tags/{name}:refs/tags/{name}")
+        else:
+            found.append(word.removeprefix("+"))
+    return tuple(found)
+
+
+def read_push(words: Sequence[str]) -> PushWords:
+    """Read what the words after `push` name.
+
+    A dry run is read as the push it rehearses.
+    """
+    options, rest, repo = split_push(words)
+    return PushWords(
+        remote=rest[0] if rest else repo,
+        refspecs=_refspecs(rest[1:]),
+        delete="--delete" in options or any(map(_short_delete, options)),
+        tags="--tags" in options,
+        every_branch=bool({"--all", "--branches", "--mirror"} & set(options)),
+    )
