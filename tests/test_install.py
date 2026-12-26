@@ -200,6 +200,72 @@ def test_an_install_is_kept_when_the_repository_cannot_be_reached(installed):
     assert (home / "tmp" / "asdlc-s2" / "bin" / "asdlc").exists()
 
 
+def lose_python(home: Path) -> Path:
+    """Point the install's python at a file that is not there, and give it back."""
+    python = home / "data" / "asdlc" / "venv" / "bin" / "python"
+    python.unlink()
+    python.symlink_to(home / "removed" / "python")
+    return python
+
+
+def test_an_install_whose_python_has_gone_is_made_again(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    python = lose_python(home)
+
+    again = install(plugin, home, path, session="s2")
+
+    assert (again.returncode, again.stdout) == (0, ""), again.stderr
+    assert len(installs(home)) == 2
+    assert os.access(python, os.X_OK)
+    copy = home / "tmp" / "asdlc-s2"
+    assert os.access(copy / "bin" / "asdlc", os.X_OK)
+    assert os.access(copy / "venv" / "bin" / "python", os.X_OK)
+
+
+def test_a_dead_python_offline_is_installed_from_the_branch(installed):
+    """The old stamp names a commit, and that commit is not what gets installed."""
+    plugin, home, path = installed
+    install(plugin, home, path)
+    stamp = home / "data" / "asdlc" / "installed"
+    version = stamp.read_text().split()[0]
+    lose_python(home)
+    main_at(home, None)
+
+    again = install(plugin, home, path, session="s2")
+
+    assert again.returncode == 0, again.stderr
+    assert len(installs(home)) == 2
+    assert installs(home)[1].endswith("git+https://github.com/bruk-io/asdlc@main")
+    assert stamp.read_text() == f"{version}\n"
+
+
+def test_a_dead_python_that_uv_cannot_replace_is_reported(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    lose_python(home)
+    program(home / "stand-in" / "uv", "#!/bin/sh\necho no-python >&2\nexit 2\n")
+
+    done = install(plugin, home, path, session="s2")
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "uv could not make an environment" in done.stderr
+    assert "no-python" in done.stderr
+
+
+def test_after_clear_a_dead_python_is_reported_and_nothing_is_installed(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    python = lose_python(home)
+    calls = (home / "uv.log").read_text()
+
+    done = install(plugin, home, path, "s2", "restore")
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert f"{python} is missing. Start a new session" in done.stderr
+    assert (home / "uv.log").read_text() == calls
+
+
 def test_with_no_install_and_no_repository_it_tries_the_branch(installed):
     """The install then fails or not as uv does; the next session reached fixes it."""
     plugin, home, path = installed
@@ -239,6 +305,7 @@ def test_after_clear_the_new_session_gets_a_copy_with_nothing_installed(tmp_path
     """No uv and no git on PATH: restoring fetches and installs nothing."""
     venv = tmp_path / "data" / "asdlc" / "venv"
     program(venv / "bin" / "asdlc", "#!/bin/sh\n")
+    program(venv / "bin" / "python", "#!/bin/sh\n")
 
     done = install(PLUGIN, tmp_path, SYSTEM, "s2", "restore")
 
