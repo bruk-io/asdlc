@@ -752,6 +752,42 @@ def test_the_commits_of_a_range_come_oldest_first_with_their_files_and_no_merges
     assert git.commits(remote, "no-such-ref..HEAD") == ()
 
 
+def test_a_commit_gives_a_name_that_is_not_utf_8_with_the_byte_replaced(repository):
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    # The surrogate reaches git as the byte 0xff, which macOS makes no file for.
+    entry = f"100644,{blob},intent/claims/bad\udcff.md"
+    run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    run_git(repository, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    [(_, _, changed)] = git.commits(repository, "HEAD~1..HEAD")
+    assert changed == ("intent/claims/bad\ufffd.md",)
+
+
+def test_a_commit_quotes_the_ascii_names_git_quotes_and_none_splits_it(repository):
+    odd = ("\na.md", 'a"b.md', "a\\b.md", "a\nb.md", "a\x1eb.md", "a\x1fb.md")
+    commit_files(repository, {name: "x" for name in odd}, "odd")
+    commit_files(repository, {"z.md": "x"}, "next")
+
+    found = git.commits(repository, "HEAD~2..HEAD")
+    assert [(subject, changed) for _, subject, changed in found] == [
+        ("odd", tuple(f'"{name}"' for name in sorted(odd))),
+        ("next", ("z.md",)),
+    ]
+
+
+def test_an_empty_commit_between_two_others_has_no_names(repository):
+    commit_files(repository, {"a.py": ""}, "first")
+    git.commit_empty(repository, "empty")
+    commit_files(repository, {"b.py": ""}, "last")
+
+    found = git.commits(repository, "HEAD~3..HEAD")
+    assert [(subject, changed) for _, subject, changed in found] == [
+        ("first", ("a.py",)),
+        ("empty", ()),
+        ("last", ("b.py",)),
+    ]
+
+
 def test_a_merge_that_conflicts_is_left_and_its_files_are_listed(remote):
     git.switch_new(remote, "task/claims/01-endpoint", "origin/main")
     commit_files(remote, {"api/status.py": "status = 'here'\n"}, "here")
