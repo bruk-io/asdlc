@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import GH_STAND_IN, ROOT, calls
+from tests.conftest import GH_STAND_IN, ROOT, calls, commit_files, git
 
 PLUGIN = ROOT / "plugins" / "asdlc"
 GATE = PLUGIN / "scripts" / "run-gate"
@@ -268,6 +268,57 @@ def test_an_input_that_cannot_be_read_is_judged_whole(
     done = run_gate_on(unread(call), tmp_path_factory.mktemp("data"), hook)
 
     assert done.returncode == status
+
+
+MERGE_TOOLS = [
+    "mcp__github__merge_pull_request",
+    "mcp__github__enable_pr_auto_merge",
+    "mcp__github__enable_pull_request_automerge",
+]
+
+
+def below(root: Path) -> Path:
+    """Make a folder two levels below `root` and return it."""
+    folder = root / "below" / "deeper"
+    folder.mkdir(parents=True)
+    return folder
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("command", ["gh pr merge 5", "git push"])
+def test_a_merge_or_push_from_a_subfolder_is_refused(repository, broken, hook, command):
+    done = run_gate(command, below(repository), broken, hook)
+
+    assert done.returncode == 2
+    assert "refused" in done.stderr
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("tool", MERGE_TOOLS)
+def test_a_tool_that_merges_is_refused_from_a_subfolder(repository, broken, hook, tool):
+    folder = below(repository)
+    call = {"cwd": str(folder), "tool_name": tool, "tool_input": {"number": 5}}
+
+    done = run_gate_on(json.dumps(call), broken, hook)
+
+    assert done.returncode == 2
+    assert "refused" in done.stderr
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("command", ["gh pr merge 5", "git push"])
+@pytest.mark.parametrize("folder", [".", "sub"], ids=["top", "subfolder"])
+def test_an_intent_folder_below_the_top_does_not_make_a_repository_use_asdlc(
+    tmp_path, broken, hook, command, folder
+):
+    root = tmp_path / "repository"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    commit_files(root, {"sub/intent/claims/intent.md": "a\n"}, "not at the top")
+
+    done = run_gate(command, root / folder, broken, hook)
+
+    assert (done.returncode, done.stderr) == (0, "")
 
 
 def hooks_before_bash() -> list[dict]:
