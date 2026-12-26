@@ -43,14 +43,14 @@ R3 ends `other-code-fences-hide-examples.R7` and keeps what it promised for `~~~
 | Constraint | Met by |
 |---|---|
 | The documents in the worked example and already on main still pass `asdlc document check`. | R3 and the Design: none of them leaves a fence open. |
-| A heading inside a properly closed code fence is never read as a heading. | Met for a fence opened at the start of a line, by R2 and `other-code-fences-hide-examples.R1`, `.R3` and `.R5`. Not met for an indented fence: see C1. |
+| A heading inside a properly closed code fence is never read as a heading. | Met for a fence opened at the start of a line, by R2 and `other-code-fences-hide-examples.R1`, `.R3` and `.R5`. An indented run is not a fence for headings (C1). |
 
 ## Open questions from intent
 
 ### Q1: Which forms of code fence does a document support, for example indented fences, `~~~`, or fences longer than three backticks?
 - answer: carried
 
-In part answered by the code and the requirements in force: runs of three or more backticks or `~` at the start of a line are fences (`other-code-fences-hide-examples.R1` to `.R7`). Whether an indented fence is one is carried to C1.
+In part answered by the code and the requirements in force: runs of three or more backticks or `~` at the start of a line are fences (`other-code-fences-hide-examples.R1` to `.R7`). Whether an indented fence is one is carried to C1, where it is decided: for headings it is not.
 
 ## Areas of concern
 
@@ -61,4 +61,8 @@ In part answered by the code and the requirements in force: runs of three or mor
 
 The spec of `other-code-fences-hide-examples` left indented fences to this intent.
 
-Proposed: read indented fences for headings too, and report one never closed. That needs a further requirement, and a rule for whether an indented run may close a fence opened at the start of a line (see C2 of `constraints-read-fences-as-others-do`). The other choice is to say that a fence starts at the start of a line, and leave this spec as it is.
+**Decided 2026-12-25 by an agent in the owner's place:** for headings, a fence starts at the start of a line. The constraint's "properly closed code fence" is read as such a fence, and this spec is otherwise as drafted.
+
+Reason: it is how headings are read today, so nothing that lint reads or refuses changes for an indented run. A stray indented run cannot then start hiding headings, which is the fault this intent is about.
+
+Not taken: reading indented fences for headings too and reporting one never closed, which needs a further requirement and a rule for whether an indented run closes a fence opened at the start of a line.
