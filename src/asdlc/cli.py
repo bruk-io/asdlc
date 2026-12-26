@@ -63,7 +63,7 @@ from asdlc.domain.measures import (
     planned_path,
     since,
 )
-from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
+from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, is_main, refusal
 from asdlc.domain.requirements import (
     Requirement,
     in_default_list,
@@ -90,6 +90,7 @@ from asdlc.io import evals as copies
 from asdlc.io.hook import (
     read_file_write,
     read_gated_call,
+    read_repository_write,
     read_session,
     read_shell_command,
     read_typed_command,
@@ -1794,9 +1795,11 @@ def _merge_in(options: Options, root: Path, branch: str, ref: str, name: str) ->
 def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
     """Refuse a branch that changes nothing, or a file the guard denies.
 
-    Give the files the guard marks.
+    A diff that failed is refused too. Give the files the guard marks.
     """
-    changed, _ = git.changed_since(root, git.REMOTE_MAIN)
+    changed, said = git.changed_since(root, git.REMOTE_MAIN)
+    if said is not None:
+        raise _fail(undiffed(branch, git.REMOTE_MAIN, said), FAILED)
     if not changed:
         raise _fail(f"'{branch}' changes no file, so there is nothing to stop", FAILED)
     found = guard(branch, changed, git.documents_on(root, git.REMOTE_MAIN))
@@ -1955,7 +1958,9 @@ def task_stop(options: Options, id: str, message: str) -> None:
     made, broken = _faults(root, decided.task, expected)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
     commit = git.head(root)
-    changed_files, _ = git.changed_since(root, git.REMOTE_MAIN)
+    changed_files, said = git.changed_since(root, git.REMOTE_MAIN)
+    if said is not None:
+        raise _fail(undiffed(branch, git.REMOTE_MAIN, said), FAILED)
     task_ = decided.task
     if build.plan_only(task_.size, made, changed_files, task_.slug, task_.name):
         _push(root, branch, commit, expected)
@@ -2301,6 +2306,21 @@ def _merge_hook() -> None:
         click.echo(hook_text.merge_denial(refused))
 
 
+def _write_hook() -> None:
+    call = read_repository_write(sys.stdin)
+    if call is None or not is_main(call.branch):
+        return
+    granted = grants.held(_grants(), call.session)
+    refused = refusal((Act.PUSH,), granted, call.agent)
+    if not refused:
+        return
+    # The repository the call names, not the one the session is in.
+    holds = github.holds_intent(call.cwd, call.owner, call.repo)
+    if holds is False:
+        return
+    click.echo(hook_text.merge_denial(refused, unknown=holds is None))
+
+
 def _revoke_hook() -> None:
     grants.remove(_grants(), read_session(sys.stdin))
 
@@ -2311,6 +2331,7 @@ _HOOKS = {
     "lint": _lint_hook,
     "merge": _merge_hook,
     "revoke": _revoke_hook,
+    "write": _write_hook,
 }
 
 
@@ -2325,7 +2346,8 @@ def hook() -> None:
 def hook_run(options: Options, name: str) -> None:
     """Run one hook. It reads the tool call as JSON on standard input.
 
-    The target is the hook's name. The hooks are: grant, guard, lint, merge, revoke.
+    The target is the hook's name. The hooks are: grant, guard, lint, merge, revoke,
+    write.
     """
     if name not in _HOOKS:
         raise _fail(f"no hook '{name}'. The hooks are: {', '.join(_HOOKS)}", NO_TARGET)
