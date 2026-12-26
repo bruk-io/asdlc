@@ -215,6 +215,10 @@ uv tool install git+https://github.com/bruk-io/asdlc
 asdlc hook new pre-push
 ```
 
+The guard leaves a repository that does not use asdlc alone, whether it runs from the Claude Code hook, the git hook or `asdlc branch check`. A repository does not use asdlc when its `main` holds nothing under `intent/`, and no commit reached from `HEAD`, a branch or a tag holds or has held an asdlc document or a file under `.asdlc/`. The git hook also lets a push through from a repository with no `main`.
+
+A hook file that an earlier version of asdlc wrote stays as it is until `asdlc hook new pre-push` is run again.
+
 ## Skills and evals
 
 A skill tells Claude how to run one stage. Each lands with eval cases that judge whether Claude does the job with it.
@@ -222,8 +226,8 @@ A skill tells Claude how to run one stage. Each lands with eval cases that judge
 | Skill | When it loads | What it leaves |
 |---|---|---|
 | `capturing-intent` | Someone describes a problem, or asks for work bigger than a handful of tool calls | `intent.md` on `intent/<slug>`, in the requester's words, as a pull request. It never merges |
-| `generating-a-spec` | Someone asks for the spec, the requirements or the design of an intent | `spec.md` on `spec/<slug>`, as a pull request: checkable requirements, a design that names the code, each constraint and question dealt with, concerns with owners. It writes nothing until the intent is on `main`, and it never merges |
-| `generating-a-plan` | Someone asks for the plan of an intent, or how an accepted spec will be built | `plan.md` on `plan/<slug>`, as a pull request: the files that change, steps that say which requirements they deliver, the risks, and the proof for each requirement. It writes nothing until the spec is on `main`, and it never merges |
+| `generating-a-spec` | Someone asks for the spec, the requirements or the design of an intent | `spec.md` on `spec/<slug>`, as a pull request: checkable requirements, a design that names the code, each constraint and question dealt with, concerns with owners. It writes nothing until the intent is on `main`, and it never merges. It also revises a spec: on the draft's branch, or on a fresh one from `main` for an accepted spec |
+| `generating-a-plan` | Someone asks for the plan of an intent, or how an accepted spec will be built | `plan.md` on `plan/<slug>`, as a pull request: the files that change, steps that say which requirements they deliver, the risks, and the proof for each requirement. It writes nothing until the spec is on `main`, and it never merges. It also revises a plan: on the draft's branch, or on a fresh one from `main` for an accepted plan |
 | `generating-tasks` | Someone asks for the tasks of an intent, or to cut, split or size the work of an accepted plan | `task.md` files on `tasks/<slug>`, as a pull request: a task for each step, each with a size, what it depends on, and enough to build from alone. It cuts nothing until the plan is on `main`, nothing while a step has an open product question, and it never merges |
 | `building-a-task` | Someone asks for a task to be built, or for a task's pull request to be picked up | The task built on `task/<slug>/<task>` through `asdlc task start` and `asdlc task stop`, as a pull request with the output of its checks. A task of size 8 stops after its plan. It never merges |
 

@@ -6,6 +6,7 @@ from asdlc.domain.guard import (
     guard,
     prerequisite,
     rule,
+    uses_asdlc,
     waiting,
 )
 
@@ -307,3 +308,47 @@ def test_an_archive_branch_judges_other_paths_as_before(path, expected):
 )
 def test_a_closing_changes_no_ruling_for_another_branch(branch, path):
     assert rule(branch, path, CLOSED) == rule(branch, path, ON_MAIN)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/claims/intent.md",
+        "intent/claims/spec.md",
+        "intent/claims/plan.md",
+        "intent/claims/closed.md",
+        "intent/claims/tasks/01-endpoint/task.md",
+        ".asdlc/checks",
+        ".asdlc/evals/one/task.md",
+    ],
+)
+def test_a_history_that_held_a_document_or_a_file_under_asdlc_uses_asdlc(path):
+    assert uses_asdlc(frozenset(), frozenset({"intent/notes.txt", path})) is True
+
+
+def test_any_file_under_intent_on_main_uses_asdlc():
+    assert uses_asdlc(frozenset({"intent/filter.py"}), frozenset()) is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/filter.py",
+        "intent/intent.md",
+        "intent/claims/notes.md",
+        "intent/claims/intent.md.bak",
+        "intent/claims/deeper/spec.md",
+        "intent/claims/task.md",
+        "intent/claims/tasks/01-endpoint/plan.md",
+    ],
+)
+def test_another_file_under_intent_in_history_only_does_not_use_asdlc(path):
+    assert uses_asdlc(frozenset(), frozenset({path})) is False
+
+
+def test_a_repository_that_holds_and_held_nothing_does_not_use_asdlc():
+    assert uses_asdlc(frozenset(), frozenset()) is False
+
+
+def test_a_history_that_could_not_be_read_uses_asdlc():
+    assert uses_asdlc(frozenset(), None) is True
