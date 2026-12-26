@@ -53,9 +53,21 @@ The intent has none.
 ### C1: Ending `new-commands-honour-nested-root.R4` ends more than this intent contradicts
 - owner: Bruk Habtu
 
-That requirement covers all four new commands, and this intent changes one case of one of them. A requirement is ended whole, so what it says of `intent new`, `spec new` and `task new` ends too, though nothing here changes them. Proposed, and what the spec says: end it. It was the promise that the nested `--root` change altered nothing at the top. The other choice is to drop the `replaces` line and leave two requirements in force that disagree about a change branch.
+That requirement covers all four new commands, and this intent changes one case of one of them. A requirement is ended whole, so what it says of `intent new`, `spec new` and `task new` ends too, though nothing here changes them.
+
+**Decided 2026-12-25 by an agent in the owner's place:** end it, as R1 does.
+
+Reason: it was the promise that the nested `--root` change altered nothing at the top, and this work changes none of the other three commands.
+
+Not taken: dropping the `replaces` line, which would leave two requirements in force that disagree about a change branch.
 
 ### C2: The `generating-a-plan` skill still speaks of `plan/<slug>`
 - owner: Bruk Habtu
 
-`plugins/asdlc/skills/generating-a-plan/SKILL.md` says that `asdlc plan new` makes the branch `plan/<slug>`, and its last step commits the plan alone and opens a pull request titled `Plan: <title>`. Run on a change branch, the command will not make that branch, and following the last step would open a pull request from `change/<slug>` that holds only the plan, before any code. The intent asks for where the plan is written and says nothing of the skill. Proposed, and what the design says: leave the skill as it is here, and capture what it does for a small change as an intent of its own.
+`plugins/asdlc/skills/generating-a-plan/SKILL.md` says that `asdlc plan new` makes the branch `plan/<slug>`, and its last step commits the plan alone and opens a pull request titled `Plan: <title>`. Run on a change branch, the command will not make that branch, and following the last step would open a pull request from `change/<slug>` that holds only the plan, before any code. The intent asks for where the plan is written and says nothing of the skill.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave the skill as it is here, and capture what it does for a small change as an intent of its own.
+
+Reason: the intent asks only where the plan is written.
+
+Not taken: changing the skill and its eval cases as part of this work.
