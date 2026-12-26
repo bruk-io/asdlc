@@ -12,6 +12,15 @@ _GIT_OPTIONS_WITH_A_VALUE = ("-c", "--git-dir", "--work-tree", "--namespace")
 _HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 _BREAKS = frozenset("();&|\n")
 _REDIRECTS = frozenset("<>")
+# What `parts` puts before a backtick the shell runs: the number of the command
+# kept for it, between two characters that are first taken out of the line.
+_MARKER = re.compile("\x01(\\d+)\x02")
+_MARKER_ENDS = str.maketrans("", "", "\x01\x02")
+_ESCAPED_IN_BACKTICKS = re.compile(r"\\([`\\$])")
+# Between double quotes the shell takes the backslash off a double quote too.
+_ESCAPED_IN_QUOTED_BACKTICKS = re.compile(r'\\([`\\$"])')
+# What ends a word, so that a `#` after it starts a comment.
+_BEFORE_A_COMMENT = frozenset(" \t\r\n;&|()<>")
 # A command that runs another: its options that take a value, and how many
 # words of its own come before the one it runs.
 _WRAPPERS = {
@@ -143,6 +152,9 @@ def _commands(command: str) -> list[list[str] | str]:
             target = False
         elif target:
             target = False
+            # The shell runs the backticks in the name of a file too.
+            if kept := "".join(mark[0] for mark in _MARKER.finditer(token)):
+                found[-1].append(kept)
         else:
             found[-1].append(token)
     return found
@@ -182,11 +194,230 @@ def _joined(folder: str, more: str) -> str:
     return more if more.startswith(("/", "~")) or not folder else f"{folder}/{more}"
 
 
+def _closing_backtick(line: str, at: int) -> int | None:
+    """Give where the first backtick from `at` with no backslash before it is."""
+    while at < len(line):
+        if line[at] == "`":
+            return at
+        at += 2 if line[at] == "\\" else 1
+    return None
+
+
+def _without_comments(text: str) -> str:
+    """Take the comments out of what a pair of backticks holds."""
+    kept: list[str] = []
+    quote, fresh, at = "", True, 0
+    while at < len(text):
+        char, end = text[at], at + 1
+        if char == "\\" and quote != "'":
+            end, fresh = at + 2, False
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char == "#" and fresh:
+            stop = text.find("\n", at)
+            at = len(text) if stop < 0 else stop
+            continue
+        else:
+            quote = char if char in "'\"" else ""
+            fresh = char in _BEFORE_A_COMMENT
+        kept.append(text[at:end])
+        at = end
+    return "".join(kept)
+
+
+def _past_single_quotes(line: str, at: int, escapes: bool) -> int:
+    """Give where the line goes on after the single quote that closes from `at`."""
+    while at < len(line) and line[at] != "'":
+        at += 2 if escapes and line[at] == "\\" else 1
+    return at + 1
+
+
+def _matched(line: str) -> dict[int, int]:
+    """Give where each parenthesis of a line closes, by where it opens."""
+    open_at: list[int] = []
+    closes: dict[int, int] = {}
+    for at, char in enumerate(line):
+        if char == "(":
+            open_at.append(at)
+        elif char == ")" and open_at:
+            closes[open_at.pop()] = at
+    return closes
+
+
+def _is_arithmetic(line: str, at: int, closes: dict[int, int]) -> bool:
+    """Say whether the `((` whose inside starts at `at` ends in `))`."""
+    close = closes.get(at - 1)
+    return close is not None and line.startswith(")", close + 1)
+
+
+def _delimiter(line: str, at: int) -> tuple[str, bool, int]:
+    """Read the delimiter of a here-document from `at`, whole.
+
+    Give the word with its quotes and backslashes taken off, whether it had any,
+    and where the line goes on.
+    """
+    word, quoted = "", False
+    while line.startswith((" ", "\t"), at):
+        at += 1
+    while at < len(line) and line[at] not in _BEFORE_A_COMMENT:
+        if line[at] in "'\"":
+            close = line.find(line[at], at + 1)
+            close = len(line) if close < 0 else close
+            word, quoted, at = word + line[at + 1 : close], True, close + 1
+        elif line[at] == "\\":
+            word, quoted, at = word + line[at + 1 : at + 2], True, at + 2
+        elif line[at] == "`":  # the pair is part of the word, spaces and all
+            close = _closing_backtick(line, at + 1)
+            close = len(line) if close is None else close
+            word, at = word + line[at : close + 1], close + 1
+        else:
+            word, at = word + line[at], at + 1
+    return word, quoted, at
+
+
+class _Open(NamedTuple):
+    """One thing that is open where `_marked` reads."""
+
+    # What closes it. "" is the line itself, ")" a `$(...)` and "))" arithmetic.
+    closer: str
+    around: str  # the closer of the innermost one, itself included, not a `${`
+    depth: int = 0  # the parentheses open inside it
+
+
+def _inside_readings(opened: list[_Open], inside: str) -> tuple[str, ...]:
+    """Give what a shell may run for the backticks that hold `inside`.
+
+    Where the pair is decides it. In a `${...}` between double quotes or in
+    arithmetic, double quotes there included, shells differ over `\\"`, so both
+    readings are given.
+    """
+    plain = _ESCAPED_IN_BACKTICKS.sub(r"\1", inside)
+    quoted = _ESCAPED_IN_QUOTED_BACKTICKS.sub(r"\1", inside)
+    closer, around, _ = opened[-1]
+    if closer == '"':
+        under = opened[-2]
+        differ = under.closer == "))" or (
+            under.closer == "}" and under.around in ('"', "))")
+        )
+        only = quoted
+    else:
+        differ = around in ('"', "))")
+        only = plain
+    if differ and quoted != plain:
+        return (plain, quoted)
+    return (only,)
+
+
+def _marked(command: str) -> tuple[str, tuple[str, ...]]:
+    """Mark each pair of backticks the shell runs, following its quoting.
+
+    Give the line to read, with a marker before the opening backtick of each pair
+    and without the comments inside one, and the command each marker stands for.
+    A pair that shells read in two ways has a marker for each.
+    """
+    line = command.translate(_MARKER_ENDS)
+    read: list[str] = []
+    kept: list[str] = []
+    opened = [_Open("", "")]  # the line itself, then what is open in it
+    closes = _matched(line)
+    bodies: list[tuple[str, bool, bool]] = []  # delimiter, quoted, `<<-`
+    fresh, at = True, 0  # whether a `#` here would start a comment
+    while at < len(line):
+        closer, around, depth = opened[-1]
+        code = closer in ("", ")")
+        quotes = code or (closer == "}" and opened[-2].closer != '"')
+        char, end, after = line[at], at + 1, False
+        if char == "\\":
+            end = at + 2
+        elif char == "`":
+            close = _closing_backtick(line, at + 1)
+            inside = line[at + 1 : close]
+            for reading in _inside_readings(opened, inside):
+                read.append(f"\x01{len(kept)}\x02")
+                kept.append(reading)
+            read.append("`")
+            if close is None:
+                read.append(inside)
+                break
+            read.append(_without_comments(inside) + "`")
+            fresh, at = False, close + 1
+            continue
+        elif line.startswith("$$", at):
+            end = at + 2
+        elif line.startswith("$((", at) and _is_arithmetic(line, at + 3, closes):
+            opened.append(_Open("))", "))"))
+            end = at + 3
+        elif line.startswith("$(", at):
+            opened.append(_Open(")", ")"))
+            end, after = at + 2, True
+        elif line.startswith("${", at):
+            opened.append(_Open("}", around))
+            end = at + 2
+        elif quotes and line.startswith("$'", at):
+            end = _past_single_quotes(line, at + 2, escapes=True)
+        elif quotes and char == "'":
+            end = _past_single_quotes(line, at + 1, escapes=False)
+        elif char == '"' and closer == '"':
+            opened.pop()
+        elif char == '"':
+            opened.append(_Open('"', '"'))
+        elif char == "}" and closer == "}":
+            opened.pop()
+        elif closer == "))" and char in "()":
+            if char == "(":
+                opened[-1] = _Open(closer, around, depth + 1)
+            elif depth:
+                opened[-1] = _Open(closer, around, depth - 1)
+            else:
+                opened.pop()
+                end = at + 2
+        elif not code:
+            pass
+        elif char == "#" and fresh:
+            stop = line.find("\n", at)
+            end = len(line) if stop < 0 else stop
+        elif line.startswith("<<<", at):
+            end, after = at + 3, True
+        elif line.startswith("<<", at):
+            tabs = line.startswith("-", at + 2)
+            word, quoted, end = _delimiter(line, at + 2 + tabs)
+            bodies.append((word, quoted, tabs))
+        elif line.startswith("((", at) and _is_arithmetic(line, at + 2, closes):
+            opened.append(_Open("))", "))"))
+            end = at + 2
+        elif char == "\n":
+            for body in bodies:
+                end = _body(line, end, *body)
+            bodies, after = [], True
+        elif char == "(":
+            opened[-1] = _Open(closer, around, depth + 1)
+            after = True
+        elif char == ")" and depth:
+            opened[-1] = _Open(closer, around, depth - 1)
+            after = True
+        elif char == ")" and closer:
+            opened.pop()
+        else:
+            after = char in _BEFORE_A_COMMENT
+        read.append(line[at:end])
+        fresh, at = after, end
+    return "".join(read), tuple(kept)
+
+
 def parts(command: str, folder: str = "") -> tuple[Part, ...]:
-    """Give each command in a line, with the folder it runs in."""
+    """Give each command in a line, with the folder it runs in.
+
+    That includes the commands inside its `$(...)` and its backticks.
+    """
+    line, kept = _marked(command)
+    return _read(line, folder, kept)
+
+
+def _read(line: str, folder: str, kept: tuple[str, ...]) -> tuple[Part, ...]:
+    """Give the commands of a marked line, and those kept for its markers."""
     found: list[Part] = []
     outside: list[str] = []  # the folder each open subshell goes back to
-    for words in _commands(_as_read(command)):
+    for words in _commands(_as_read(line)):
         if isinstance(words, str):
             if words == "(":
                 outside.append(folder)
@@ -194,9 +425,22 @@ def parts(command: str, folder: str = "") -> tuple[Part, ...]:
                 folder = outside.pop()
             continue
         for word in words:
-            for inner in _substituted(word):
-                found.extend(parts(inner, folder))
-        words = _unwrapped(words)
+            inside = _substituted(word)
+            for inner in inside:
+                found.extend(_read(inner, folder, kept))
+            # A marker inside a `$(...)` has been read with it, just above.
+            done = {number for inner in inside for number in _MARKER.findall(inner)}
+            for number in _MARKER.findall(word):
+                if number not in done:
+                    found.extend(parts(kept[int(number)], folder))
+        # A word that held only markers is the file a redirection names.
+        words = _unwrapped(
+            [
+                bare
+                for word in words
+                if (bare := _MARKER.sub("", word)) or not _MARKER.search(word)
+            ]
+        )
         if not words:
             continue
         if words[0] == "cd" and len(words) > 1:
