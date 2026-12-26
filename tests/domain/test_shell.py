@@ -1498,3 +1498,87 @@ def test_the_last_of_a_flag_and_its_negation_is_read(words, delete, tags, every_
 )
 def test_no_repo_takes_back_the_repo_before_it(words, remote):
     assert read_push(words.split()).remote == remote
+
+
+def _expansions(line):
+    return [push.expansion for push in pushes(line)]
+
+
+@pytest.mark.parametrize(
+    ("line", "word"),
+    [
+        ('git push origin "$BRANCH"', "$BRANCH"),
+        ("git push origin ${B}:main", "${B}:main"),
+        ("git push origin x$1", "x$1"),
+        ('git push "$REMOTE" "$B"', "$REMOTE"),
+        ("git push origin $=B", "$=B"),
+        ("git push origin $((1 + 1))", "$((1 + 1))"),
+        (
+            "git push origin $(git branch --show-current)",
+            "$(git branch --show-current)",
+        ),
+        (
+            'git push origin "$(git branch --show-current)"',
+            "$(git branch --show-current)",
+        ),
+        (
+            "git push origin `git branch --show-current`",
+            "`git branch --show-current`",
+        ),
+        (
+            'git push origin "`git branch --show-current`"',
+            '"`git branch --show-current`"'.strip('"'),
+        ),
+    ],
+)
+def test_a_push_gives_the_first_word_the_shell_would_expand(line, word):
+    assert _expansions(line) == [word]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push origin '$B'",
+        "git push origin \\$B",
+        'git push origin "\\$B"',
+        "git push origin '`x`'",
+        'git push origin "\\`x\\`"',
+        "git push origin $'a'",
+        "git push origin a$",
+        'git push origin "a$"',
+        "git -C $D push origin a",
+        "A=$B git push origin a",
+        "git push origin a > $LOG",
+        "git push origin a # $B",
+    ],
+)
+def test_a_push_with_nothing_to_expand_gives_no_word(line):
+    assert set(_expansions(line)) == {""}
+
+
+def _switches(line):
+    return [[each.command for each in push.switches] for push in pushes(line)]
+
+
+def test_a_push_gives_the_switches_before_it_and_none_after_it():
+    assert _switches("git switch a && git push; git checkout b") == [["git switch a"]]
+    assert _switches("git push && git switch a") == [[]]
+    assert _switches("git checkout -- f; git push") == [["git checkout -- f"]]
+
+
+def test_a_switch_is_given_with_its_folder_and_the_push_with_its_own():
+    line = 'git -C a switch x && cd "$D" && git checkout y; cd /r && git push'
+
+    (push,) = pushes(line)
+
+    assert [each.folder for each in push.switches] == [
+        Folder("a", True),
+        Folder("$D", False),
+    ]
+    assert push.runs_in == Folder("/r", True)
+
+
+def test_a_switch_of_a_repository_named_by_git_dir_is_in_an_unknown_folder():
+    (push,) = pushes("git --git-dir=/x/.git switch a && git push")
+
+    assert [each.folder.known for each in push.switches] == [False]

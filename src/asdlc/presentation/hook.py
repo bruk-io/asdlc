@@ -4,7 +4,7 @@ import json
 from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
-from asdlc.domain.guard import Ruling
+from asdlc.domain.guard import Cause, Ruling
 from asdlc.domain.merge import GRANT_COMMAND, Refusal, Why
 
 GIT_HOOKS = ("pre-push",)
@@ -14,11 +14,13 @@ _MARK = "# written by asdlc hook new"
 def push_denial(
     denied: Sequence[tuple[str, Sequence[Ruling]]],
     unread: Sequence[tuple[str, str]],
+    causes: Sequence[Cause] = (),
 ) -> str:
     """Give the JSON that refuses a push and tells Claude why.
 
     `denied` is each branch with the files it may not change. `unread` is each
-    thing sent whose changes could not be read, with what went wrong.
+    thing sent whose changes could not be read, with what went wrong. `causes`
+    is why each push that does not say what it sends does not.
     """
     refused = [
         "\n".join(
@@ -36,6 +38,7 @@ def push_denial(
         f"as a command of its own.\nasdlc {why}"
         for sent, why in unread
     ]
+    refused += [_unsaid(cause) for cause in causes]
     return json.dumps(
         {
             "hookSpecificOutput": {
@@ -44,6 +47,21 @@ def push_denial(
                 "permissionDecisionReason": "\n\n".join(refused),
             }
         }
+    )
+
+
+def _unsaid(cause: Cause) -> str:
+    """Say that a line does not say what a push sends, why, and what to run."""
+    if cause.switch:
+        why = (
+            f"'{cause.name}' comes before the push and can change what is checked out."
+        )
+    else:
+        why = f"'{cause.name}' holds a variable or a command substitution."
+    return (
+        "asdlc guard: the line does not say what the push sends, so it was not "
+        f"pushed. {why} Push as a command of its own with each branch written out, "
+        "such as `git push origin <branch>`."
     )
 
 

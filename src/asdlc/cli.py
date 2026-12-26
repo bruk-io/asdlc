@@ -10,6 +10,7 @@ compare with; 130 interrupted.
 """
 
 import contextlib
+import functools
 import json
 import os
 import sys
@@ -34,6 +35,7 @@ from asdlc.domain.documents import (
     step_delivers,
 )
 from asdlc.domain.guard import (
+    Cause,
     PushFacts,
     Ruling,
     Verdict,
@@ -45,6 +47,7 @@ from asdlc.domain.guard import (
     plan_branch,
     reports_missing,
     undiffed,
+    unsaid,
     uses_asdlc,
     waiting,
 )
@@ -76,7 +79,7 @@ from asdlc.domain.requirements import (
     requirement_ids,
     requirements,
 )
-from asdlc.domain.shell import parts, pushes
+from asdlc.domain.shell import Folder, Push, parts, pushes
 from asdlc.domain.tasks import (
     Pull,
     State,
@@ -2263,6 +2266,22 @@ def _push_facts(root: Path) -> PushFacts:
     )
 
 
+def _unsaid(cwd: Path, push: Push) -> Cause | None:
+    """Say why the words of a push do not say what it sends; None when they do."""
+
+    @functools.cache
+    def repository(folder: Folder) -> str | None:
+        if not folder.known:
+            return None
+        root = git.repository(cwd / os.path.expanduser(folder.path))
+        return str(root) if root else None
+
+    # A generator, so that no more folders are looked up than the answer needs.
+    switches = ((each.command, repository(each.folder)) for each in push.switches)
+    here = repository(push.runs_in) if push.runs_in else None
+    return unsaid(push.words, push.expansion, here, switches)
+
+
 def _guard_hook() -> None:
     call = read_shell_command(sys.stdin)
     if call is None:
@@ -2271,6 +2290,7 @@ def _guard_hook() -> None:
     # first. The keys keep their order, and two readings of a push give one.
     denied: dict[tuple[str, tuple[Ruling, ...]], None] = {}
     unread: dict[tuple[str, str], None] = {}
+    causes: dict[Cause, None] = {}
     # A line that pushes nothing gives no push, so there is nothing to guard.
     for push in pushes(call.text):
         root = git.repository(call.cwd / push.folder)
@@ -2280,6 +2300,10 @@ def _guard_hook() -> None:
         on_main = git.documents_on(root, ref)
         if not _uses_asdlc(root, on_main):
             continue  # not a repository that uses asdlc, so there is nothing to guard
+        cause = _unsaid(call.cwd, push)
+        if cause:
+            causes[cause] = None
+            continue  # refused, so nothing of it is read or judged
         for one in judged_push(push.words, _push_facts(root), push.fed):
             changed, said = git.changed_since(root, ref, one.diff)
             if said is not None:
@@ -2289,8 +2313,9 @@ def _guard_hook() -> None:
             rulings = tuple(r for r in found if r.verdict is Verdict.DENY)
             if rulings:
                 denied[one.name, rulings] = None
-    if denied or unread:
-        click.echo(hook_text.push_denial(tuple(denied), tuple(unread)))
+    if denied or unread or causes:
+        answer = hook_text.push_denial(tuple(denied), tuple(unread), tuple(causes))
+        click.echo(answer)
 
 
 def _pre_push_hook() -> None:
