@@ -34,10 +34,13 @@ from asdlc.domain.documents import (
     step_delivers,
 )
 from asdlc.domain.guard import (
+    PushFacts,
+    Ruling,
     Verdict,
     closed,
     guard,
     judged,
+    judged_push,
     named_by_git,
     plan_branch,
     reports_missing,
@@ -73,7 +76,7 @@ from asdlc.domain.requirements import (
     requirement_ids,
     requirements,
 )
-from asdlc.domain.shell import parts, push_folders
+from asdlc.domain.shell import parts, pushes, read_push
 from asdlc.domain.tasks import (
     Pull,
     State,
@@ -2236,29 +2239,59 @@ def _lint_hook() -> None:
     _emit(hook_text.lint_feedback(about(found, relative.split("/")[1])))
 
 
+def _push_facts(root: Path) -> PushFacts:
+    """Read what the words of a push do not say."""
+    current = git.current_branch(root)
+    remotes = git.remotes(root)
+    of_current = f"branch.{current}."
+    push_remote = git.setting(root, of_current + "pushRemote") if current else ""
+    remote = git.setting(root, of_current + "remote") if current else ""
+    return PushFacts(
+        current,
+        branches=git.local_branches(root),
+        tags=git.local_tags(root),
+        only_remote=remotes[0] if len(remotes) == 1 else "",
+        remote_branches={name: git.remote_branches(root, name) for name in remotes},
+        remote_push={
+            name: git.settings(root, f"remote.{name}.push") for name in remotes
+        },
+        push_default=git.setting(root, "push.default"),
+        remote_push_default=git.setting(root, "remote.pushDefault"),
+        branch_push_remote={current: push_remote} if push_remote else {},
+        branch_remote={current: remote} if remote else {},
+        branch_merge=git.upstreams(root),
+    )
+
+
 def _guard_hook() -> None:
     call = read_shell_command(sys.stdin)
     if call is None:
         return
-    # A line that pushes nothing gives no folder, so there is nothing to guard.
-    for folder in push_folders(call.text):
-        root = git.repository(call.cwd / folder)
+    # A hook writes one answer at most, so every refusal of the line is gathered
+    # first. The keys keep their order, and two readings of a push give one.
+    denied: dict[tuple[str, tuple[Ruling, ...]], None] = {}
+    unread: dict[tuple[str, str], None] = {}
+    # A line that pushes nothing gives no push, so there is nothing to guard.
+    for push in pushes(call.text):
+        root = git.repository(call.cwd / push.folder)
         ref = git.base(root) if root else None
         if root is None or ref is None:
             continue  # no repository or no main, so nothing has been accepted yet
         on_main = git.documents_on(root, ref)
         if not _uses_asdlc(root, on_main):
             continue  # not a repository that uses asdlc, so there is nothing to guard
-        name = git.current_branch(root)
-        changed, said = git.changed_since(root, ref)
-        if said is not None:
-            click.echo(hook_text.unjudged_denial(undiffed(name, ref, said)))
-            return  # a hook writes one answer at most
-        found = guard(name, changed, on_main)
-        denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
-        if denied:
-            click.echo(hook_text.push_denial(name, denied))
-            return  # a hook writes one answer at most
+        words = None if push.words is None else read_push(push.words)
+        for one in judged_push(words, _push_facts(root)):
+            changed, said = git.changed_since(root, ref, one.diff)
+            if said is not None:
+                unread[one.diff, undiffed(one.name, ref, said)] = None
+                continue
+            found = guard(one.name, changed, on_main)
+            rulings = tuple(r for r in found if r.verdict is Verdict.DENY)
+            if rulings:
+                denied[one.name, rulings] = None
+    if denied or unread:
+        click.echo(hook_text.push_denial(tuple(denied), tuple(unread)))
 
 
 def _pre_push_hook() -> None:

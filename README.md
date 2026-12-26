@@ -242,7 +242,7 @@ asdlc hook new pre-push
 
 The guard leaves a repository that does not use asdlc alone, whether it runs from the Claude Code hook, the git hook or `asdlc branch check`. A repository does not use asdlc when its `main` holds nothing under `intent/`, and no commit reached from `HEAD`, a branch or a tag holds or has held an asdlc document or a file under `.asdlc/`. The git hook also lets a push through from a repository with no `main`.
 
-The git hook judges what is pushed: every branch the push sends, on the files it changed since it left `main`, whichever branch is checked out. A branch is judged under its name on the remote, and a push to `main` under the name of the branch sent. A deletion and a tag move no branch and are not judged.
+The guard before a push judges what is pushed, in the Claude Code hook and in the git hook alike: every branch the push sends, on the files it changed since it left `main`, whichever branch is checked out. A branch is judged under its name on the remote, and a push to `main` under the name of the branch sent. A deletion and a tag move no branch and are not judged. The git hook is told by git what is sent. The Claude Code hook reads it before the command runs, from the words of each `git push` and the repository as it stands then, and refuses a push of a branch whose changes it cannot read, such as one made earlier on the same line.
 
 A hook file that an earlier version of asdlc wrote stays as it is, and goes on judging the checked-out branch, until it is written again. To do that, first upgrade the installed `asdlc` (`uv tool upgrade asdlc`), then run `asdlc hook new pre-push`. An older `asdlc` has no `pre-push` hook, so with the new script it stops every push until it is upgraded.
 

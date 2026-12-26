@@ -258,14 +258,57 @@ def _texts(root: Path, ids: Sequence[str]) -> list[str | UnicodeDecodeError | No
     return texts
 
 
-def remote_branches(root: Path) -> frozenset[str]:
-    """List the branches the remote had when it was last fetched, without `origin/`."""
-    listed = _git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin")
-    names = (
-        line.strip().removeprefix("refs/remotes/origin/")
-        for line in (listed or "").split("\n")
+def _refs_under(root: Path, folder: str) -> frozenset[str]:
+    """List the refs under a folder of refs, each without the folder.
+
+    The whole name is asked for: git's short one for a branch that shares its
+    name with a tag is `heads/<name>`.
+    """
+    listed = _git(root, "for-each-ref", "--format=%(refname)", folder, errors="replace")
+    lines = (listed or "").split("\n")
+    return frozenset(line.removeprefix(f"{folder}/") for line in lines if line)
+
+
+def remote_branches(root: Path, remote: str = "origin") -> frozenset[str]:
+    """List the branches a remote had when it was last fetched, by its own names."""
+    return _refs_under(root, f"refs/remotes/{remote}") - {"HEAD"}
+
+
+def local_branches(root: Path) -> frozenset[str]:
+    """List the local branches."""
+    return _refs_under(root, "refs/heads")
+
+
+def local_tags(root: Path) -> frozenset[str]:
+    """List the local tags."""
+    return _refs_under(root, "refs/tags")
+
+
+def remotes(root: Path) -> tuple[str, ...]:
+    """List the names of the remotes."""
+    listed = _git(root, "remote", errors="replace")
+    return tuple(line for line in (listed or "").split("\n") if line)
+
+
+def settings(root: Path, key: str) -> tuple[str, ...]:
+    """Give every value git's configuration holds for a key, in git's order."""
+    listed = _git(root, "config", "-z", "--get-all", key, errors="replace")
+    return tuple((listed or "").split("\0")[:-1])
+
+
+def upstreams(root: Path) -> dict[str, str]:
+    """Give each branch that has a `branch.<name>.merge` the ref it holds."""
+    listed = _git(
+        root,
+        *("config", "-z", "--get-regexp", r"^branch\..*\.merge$"),
+        errors="replace",
     )
-    return frozenset(name for name in names if name and name != "HEAD")
+    # Each entry is the key, a newline, then the value.
+    entries = (e.partition("\n") for e in (listed or "").split("\0")[:-1])
+    return {
+        key.removeprefix("branch.").removesuffix(".merge"): value
+        for key, _, value in entries
+    }
 
 
 def repository(folder: Path) -> Path | None:

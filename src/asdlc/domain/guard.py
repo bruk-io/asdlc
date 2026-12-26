@@ -27,7 +27,7 @@ one does.
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from asdlc.domain.shell import PushWords
@@ -50,9 +50,11 @@ class Ruling:
 class PushedRef:
     """One ref a push sends.
 
-    `source` is what is sent, as written. `branch` is the local branch it names,
-    the checked-out one for `HEAD` and `@`, or "" when it names none. `destination`
-    is the full ref it goes to, or "" for a deletion.
+    `source` is what is sent: the full ref of a local branch, however it was
+    written, so that a tag of the same name is not read in its place, and
+    otherwise the source as written, `HEAD` and `@` among them. `branch` is the
+    local branch it names, the checked-out one for `HEAD` and `@`, or "" when it
+    names none. `destination` is the full ref it goes to, or "" for a deletion.
     """
 
     source: str
@@ -473,12 +475,27 @@ def _by_default(remote: str, facts: PushFacts) -> tuple[PushedRef, ...]:
     return _current(facts.current, facts)
 
 
+def _by_full_ref(ref: PushedRef) -> PushedRef:
+    """Name the branch a ref sends by its full ref, which no tag can shadow.
+
+    `HEAD` and `@` stay: git reads neither as a tag or a branch.
+    """
+    if not ref.branch or ref.source in _HEAD_NAMES:
+        return ref
+    return replace(ref, source=_HEADS + ref.branch)
+
+
 def sent(words: PushWords, facts: PushFacts) -> tuple[PushedRef, ...]:
     """List the refs a push sends, by git's rules, for `judged`.
 
     A deletion and a tag sent under its own name move no branch, and are left
     out.
     """
+    return tuple(_by_full_ref(ref) for ref in _as_written(words, facts))
+
+
+def _as_written(words: PushWords, facts: PushFacts) -> tuple[PushedRef, ...]:
+    """Give the refs of `sent`, each source as the push or its settings name it."""
     if words.delete:
         return ()
     if words.every_branch:
@@ -532,6 +549,17 @@ def judged(refs: tuple[PushedRef, ...]) -> tuple[Judged, ...]:
             name = ref.branch or name
         found.append(Judged(name, ref.source))
     return tuple(found)
+
+
+def judged_push(words: PushWords | None, facts: PushFacts) -> tuple[Judged, ...]:
+    """List what to judge of one push, as the hook before Claude's push reads it.
+
+    A push whose words are not known, `None`, is judged as the checked-out
+    branch on what `HEAD` holds.
+    """
+    if words is None:
+        return (Judged(facts.current, "HEAD"),)
+    return judged(sent(words, facts))
 
 
 def undiffed(branch: str, ref: str, said: str) -> str:

@@ -8,6 +8,7 @@ from asdlc.domain.guard import (
     closed,
     guard,
     judged,
+    judged_push,
     named_by_git,
     plan_branch,
     prerequisite,
@@ -475,7 +476,12 @@ def _sent(line, facts):
 
 
 def _same(*branches):
-    return [(name, name, f"refs/heads/{name}") for name in branches]
+    return [_to(name, f"refs/heads/{name}") for name in branches]
+
+
+def _to(branch, destination):
+    """Give a local branch as it is sent: by its full ref, to `destination`."""
+    return (f"refs/heads/{branch}", branch, destination)
 
 
 @pytest.mark.parametrize(
@@ -607,7 +613,7 @@ def test_a_written_destination_is_qualified_as_git_does(refspec, destination):
     ],
 )
 def test_a_branch_written_by_its_name_goes_where_git_maps_it(facts, destination):
-    expected = [("work", "work", destination)]
+    expected = [_to("work", destination)]
     assert _sent("origin work", _facts(**facts)) == expected
 
 
@@ -630,7 +636,7 @@ def test_a_branch_written_with_a_plus_goes_to_the_same_name(facts):
         ("+refs/heads/*:refs/heads/*", ["main", "spec/a", "work"]),
         ("+:", ["main", "work"]),
         ("+work", ["work"]),
-        ("+refs/heads/work", ["refs/heads/work"]),
+        ("+refs/heads/work", ["work"]),
         ("+HEAD", ["HEAD"]),
         ("+@", ["@"]),
         ("+v1", []),
@@ -639,9 +645,7 @@ def test_a_branch_written_with_a_plus_goes_to_the_same_name(facts):
 def test_a_plus_on_a_configured_refspec_is_no_part_of_a_name(value, expected):
     facts = _facts(remote_push={"origin": (value,)})
     refs = sent(read_push([]), facts)
-    assert [ref.source.removeprefix("refs/heads/") for ref in refs] == [
-        source.removeprefix("refs/heads/") for source in expected
-    ]
+    assert [ref.source.removeprefix("refs/heads/") for ref in refs] == expected
     assert all(ref.branch in facts.branches for ref in refs)
     assert [ref.destination for ref in refs] == [
         f"refs/heads/{ref.branch}" for ref in refs
@@ -651,8 +655,8 @@ def test_a_plus_on_a_configured_refspec_is_no_part_of_a_name(value, expected):
 @pytest.mark.parametrize(
     ("value", "judged_as"),
     [
-        ("+work:spec/b", Judged("spec/b", "work")),
-        ("+spec/a:main", Judged("spec/a", "spec/a")),
+        ("+work:spec/b", Judged("spec/b", "refs/heads/work")),
+        ("+spec/a:main", Judged("spec/a", "refs/heads/spec/a")),
     ],
 )
 def test_a_configured_source_with_a_plus_names_its_branch(value, judged_as):
@@ -691,7 +695,7 @@ def test_a_pattern_sends_each_branch_it_matches():
 )
 def test_push_default_decides_a_push_with_no_refspec(push_default, destination):
     facts = _facts(push_default=push_default, branch_merge={"spec/a": "refs/heads/up"})
-    assert _sent("", facts) == [("spec/a", "spec/a", destination)]
+    assert _sent("", facts) == [_to("spec/a", destination)]
 
 
 def test_push_default_matching_and_nothing():
@@ -718,7 +722,7 @@ def test_the_configured_refspecs_decide_over_push_default():
         push_default="nothing",
         remote_push={"origin": ("work:spec/b",)},
     )
-    assert _sent("", facts) == [("work", "work", "refs/heads/spec/b")]
+    assert _sent("", facts) == [_to("work", "refs/heads/spec/b")]
 
 
 @pytest.mark.parametrize(
@@ -757,3 +761,52 @@ def test_the_local_branch_of_what_git_names(local_ref, current, branch):
     assert named_by_git(local_ref, "c0", "refs/heads/x", current) == PushedRef(
         "c0", branch, "refs/heads/x"
     )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "origin spec/a",
+        "origin heads/spec/a",
+        "origin refs/heads/spec/a",
+        "origin spec/a:spec/b",
+        "origin :",
+        "--all",
+        "--mirror",
+    ],
+)
+def test_a_branch_is_sent_by_its_full_ref_when_a_tag_shares_its_name(line):
+    facts = _facts(
+        tags=frozenset({"spec/a"}),
+        remote_branches={"origin": frozenset({"spec/a"})},
+    )
+    sources = [ref.source for ref in sent(read_push(line.split()), facts)]
+    assert "refs/heads/spec/a" in sources
+    assert "spec/a" not in sources
+
+
+def test_a_push_to_the_upstream_names_the_branch_by_its_full_ref():
+    facts = _facts(
+        tags=frozenset({"spec/a"}),
+        push_default="upstream",
+        branch_merge={"spec/a": "refs/heads/up"},
+    )
+    assert _sent("", facts) == [_to("spec/a", "refs/heads/up")]
+
+
+@pytest.mark.parametrize(
+    "line", ["origin v1", "origin tags/v1", "origin refs/tags/v1", "origin v1:v1"]
+)
+def test_what_a_push_of_a_tag_sends_is_not_judged_as_before(line):
+    assert judged(sent(read_push(line.split()), _facts())) == ()
+
+
+def test_a_push_with_no_words_is_judged_as_the_checked_out_branch():
+    assert judged_push(None, _facts()) == (Judged("spec/a", "HEAD"),)
+    assert judged_push(None, _facts(current="")) == (Judged("", "HEAD"),)
+
+
+def test_a_push_with_words_is_judged_on_what_it_sends():
+    words = read_push(["origin", "work"])
+    assert judged_push(words, _facts()) == (Judged("work", "refs/heads/work"),)
