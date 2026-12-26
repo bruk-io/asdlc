@@ -6,7 +6,7 @@ import pytest
 
 from asdlc.domain.guard import Cause, Ruling, Verdict
 from asdlc.domain.merge import Act, Refusal, Why
-from asdlc.presentation.hook import merge_denial, push_denial
+from asdlc.presentation.hook import folder_denial, merge_denial, push_denial
 
 
 @pytest.mark.parametrize("why", list(Why))
@@ -86,3 +86,11 @@ def test_one_denial_holds_both_a_denied_branch_and_a_failed_diff():
 
     assert "'spec/a'" in said
     assert "'typo'" in said
+
+
+def test_a_folder_denial_names_the_folder_as_written_and_how_to_push():
+    said = json.loads(folder_denial("$DIR/repo"))["hookSpecificOutput"]
+
+    assert said["permissionDecision"] == "deny"
+    assert "'$DIR/repo'" in said["permissionDecisionReason"]
+    assert "`git -C <absolute path> push`" in said["permissionDecisionReason"]

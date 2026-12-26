@@ -2,8 +2,9 @@
 
 import re
 import shlex
+from bisect import bisect_left
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 _SEPARATORS = re.compile(r"&&|\|\||[;|\n]")
@@ -516,23 +517,65 @@ def push_folder(command: str) -> str | None:
             words = shlex.split(part)
         except ValueError:
             continue
-        while words and _ASSIGNMENT.match(words[0]):
-            words = words[1:]
-        if not words or words[0] != "git":
-            continue
-        folder = ""
-        at = 1
-        while at < len(words) and words[at].startswith("-"):
-            if words[at] == "-C" and at + 1 < len(words):
-                folder = words[at + 1]
-                at += 2
-            elif words[at] in _GIT_OPTIONS_WITH_A_VALUE:
-                at += 2
-            else:
-                at += 1
-        if at < len(words) and words[at] == "push":
-            return folder
+        found = _part_push(words)
+        if found:
+            return found[0]
     return None
+
+
+def _part_push(words: list[str]) -> tuple[str, int] | None:
+    """Give the `-C` folder and the place of `push` when these words are a push."""
+    start = 0
+    while start < len(words) and _ASSIGNMENT.match(words[start]):
+        start += 1
+    if words[start : start + 1] != ["git"]:
+        return None
+    folder = ""
+    at = start + 1
+    while at < len(words) and words[at].startswith("-"):
+        if words[at] == "-C" and at + 1 < len(words):
+            folder = words[at + 1]
+            at += 2
+        elif words[at] in _GIT_OPTIONS_WITH_A_VALUE:
+            at += 2
+        else:
+            at += 1
+    if at < len(words) and words[at] == "push":
+        return folder, at
+    return None
+
+
+def _read_every(command: str, folder: str, found: Sequence[ReadPush]) -> bool:
+    """Say whether `found` holds every push `push_folder`'s `folder` could stand for.
+
+    That is each part of its splitting that is a push with this `-C`, matched by
+    the place of its `push` word. A part it cannot read as words counts when it
+    looks like such a push, so that its answer is kept when in doubt.
+    """
+    places = sorted(push.at for push in found if push.dash_c == folder)
+    cuts = [(cut.start(), cut.end()) for cut in _SEPARATORS.finditer(command)]
+    starts = [0, *(end for _, end in cuts)]
+    ends = [*(start for start, _ in cuts), len(command)]
+    for start, end in zip(starts, ends, strict=True):
+        part = command[start:end]
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = [word.strip("\"'") for word in part.split()]
+        push = _part_push(words)
+        if push is None or push[0] != folder:
+            continue
+        # Only the first push read in the part can be the part's own.
+        first = bisect_left(places, start)
+        if first == len(places) or places[first] >= end:
+            return False
+        try:
+            before = shlex.split(command[start : places[first]])
+        except ValueError:
+            return False
+        if before != words[: push[1]]:
+            return False
+    return True
 
 
 class _Word(NamedTuple):
@@ -762,7 +805,7 @@ def programs(line: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-# What `pushes` reads a line by beside `push_folder`. It finds commands as
+# What `push_folders` reads a line by beside `push_folder`. It finds commands as
 # `parts` does, and keeps what is quoted, so that text is not taken for one.
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _ARRAY = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
@@ -893,7 +936,7 @@ class _Reading:
     """What the second reading of one line has found, and how much it may still do."""
 
     # Read all a line runs, so the backticks and what a here-document expands
-    # too, which `pushes` does not.
+    # too, which `push_folders` does not.
     everything: bool = False
     # Whether the `)` that ends a pattern of a `case` is told from other ones.
     patterns: bool = True
@@ -924,6 +967,15 @@ class _Scope:
     pattern: bool = False  # a pattern of a `case` is being read
 
 
+class _Saved(NamedTuple):
+    """All that the commands inside a pair of backticks are not to change."""
+
+    where: _Where
+    stack: tuple[_Scope, ...]
+    subshells: int
+    body: bool
+
+
 @dataclass
 class _Scopes:
     """The commands of one script that are open, and what each goes back to."""
@@ -936,6 +988,16 @@ class _Scopes:
     def __post_init__(self) -> None:
         where = self.reading.where
         self.stack.append(_Scope("", None, where, where))
+
+    def save(self) -> _Saved:
+        """Keep where the reading is, and what is open."""
+        stack = tuple(replace(scope) for scope in self.stack)
+        return _Saved(self.reading.where, stack, self.subshells, self.body)
+
+    def restore(self, saved: _Saved) -> None:
+        """Put back what `save` kept."""
+        self.reading.where, stack, self.subshells, self.body = saved
+        self.stack = list(stack)
 
     def open(self, closer: str) -> None:
         """Open a subshell, or a command that holds others."""
@@ -1185,6 +1247,10 @@ def _read_commands(
     command = _Command(plain=not nested)
     heredocs: list[_Heredoc] = []
     redirect, descriptor = "", ""
+    # The pair of backticks the reading is inside: where it closes, and what to
+    # put back after it, for the shell runs what it holds in a subshell.
+    pair: tuple[int, _Saved] | None = None
+    ticks: list[int] = []  # the backticks of a word that were not read with it
     while (at := _next(line, at, reading)) < len(line):
         if line[at] in " \t\r":
             at += 1
@@ -1212,6 +1278,9 @@ def _read_commands(
             redirect, at = operator, end
         elif operator:
             _end_command(command, reading)
+            if pair is not None and at > pair[0]:
+                scopes.restore(pair[1])
+                pair = None
             # `|&` is a pipe, and a new line after an operator that goes on
             # ends nothing.
             goes_on = not command.words and (
@@ -1274,8 +1343,18 @@ def _read_commands(
                 not redirect
                 and not reading.everything
                 and _takes_a_folder(command.words, reading)
+                # Inside a pair, the next backtick closes it and starts none.
+                and (pair is None or start - reading.offset > pair[0])
             )
-            word, quoted, at, expanded = _read_word(line, at, reading, whole)
+            word, quoted, at, expanded = _read_word(line, at, reading, whole, ticks)
+            for tick in ticks:
+                if pair is not None and tick <= pair[0]:
+                    continue  # it closes the pair
+                close = _closing_backtick(line, tick + 1)
+                if close is not None:
+                    # One not yet put back still says what was there before.
+                    pair = (close, pair[1] if pair else scopes.save())
+            ticks.clear()
             if (
                 not quoted
                 and _DESCRIPTOR.fullmatch(word)
@@ -1305,7 +1384,7 @@ def _read_commands(
 
 
 def _read_word(
-    line: str, at: int, reading: _Reading, whole_backticks: bool
+    line: str, at: int, reading: _Reading, whole_backticks: bool, ticks: list[int]
 ) -> tuple[str, bool, int, str]:
     """Give the word at `at`, whether any of it is quoted, and where it ends.
 
@@ -1313,7 +1392,9 @@ def _read_word(
     whole word when a `$` comes first, or "" when it expands nothing.
 
     With `whole_backticks`, a pair of backticks is part of the word, spaces and
-    all, and nothing inside it is read.
+    all, and nothing inside it is read. The place of each backtick that is taken
+    as a character of the word, so that what follows it is read as commands, is
+    added to `ticks`.
     """
     text, quoted = "", False
     dollar, backticks = False, ""
@@ -1357,6 +1438,8 @@ def _read_word(
             end = _read_backticks(line, at, reading, in_quotes=False)
             text, at = text + line[at:end], end
         else:
+            if char == "`":
+                ticks.append(at)
             text, at = text + char, at + 1
     return text, quoted, at, backticks or (text if dollar else "")
 
@@ -1519,7 +1602,7 @@ def single_quoted(command: str) -> frozenset[int]:
     Only a line made of simple forms is read: words, quotes, `$name`, `$(...)`
     and `;`, `&&`, `||`, `|` or a new line between commands. Give nothing for
     any other line, so that no `$(` the shell runs is ever given. It does not
-    use the reading of `pushes`, which guesses at the forms left out here.
+    use the reading of `push_folders`, which guesses at the forms left out here.
     """
     if _CONTROL.search(command):
         return frozenset()
@@ -1550,14 +1633,22 @@ def single_quoted(command: str) -> frozenset[int]:
 
 
 class Push(NamedTuple):
-    """One push of a line: the folder it runs in, and the words after `push`."""
+    """One thing to look at for the pushes of a line: a folder and the words.
 
-    folder: str  # as `push_folder` gives it
+    The folder is where the second reading says the push runs, or the one
+    `push_folder` gives.
+    """
+
+    folder: str  # as in `ReadPush`, or as `push_folder` gives it
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
     fed: bool = False  # as in `ReadPush`
     expansion: str = ""  # as in `ReadPush`
     switches: tuple[Switch, ...] = ()  # as in `ReadPush`
     runs_in: Folder | None = None  # where it runs, given when `switches` is
+    written: str = ""  # as in `ReadPush`, and "" for `push_folder`'s answer
+    unknown: bool = False  # as in `ReadPush`
+    moved: bool = False  # as in `ReadPush`
+    judged: bool = True  # False when the folder is only to be worked out
 
 
 def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
@@ -1574,51 +1665,98 @@ def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
     return tuple(reading.pushes)
 
 
-def pushes(command: str) -> tuple[Push, ...]:
-    """Give each push of a command line, by either of two readings.
+# What on a line can name the repository of a push apart from where it runs.
+_NAMES_A_REPOSITORY = ("--git-dir", "--work-tree", "GIT_DIR", "GIT_WORK_TREE")
 
-    Those from the folder `push_folder` gives come first. The second reading
-    adds no folder to that one when all it finds is one plain push, and nothing
-    when the line takes too much reading. Never raise.
+
+def push_folders(command: str) -> tuple[Push, ...]:
+    """Give each thing to look at for the pushes of a command line. Never raise.
+
+    Those from the folder `push_folder` gives come first. A push of the second
+    reading is judged in the folder the `cd`s before it and its own `git -C` lead
+    to. One plain push that nothing moved is not judged from that reading, and is
+    given only to have its `git -C` folder worked out. `push_folder`'s answer is
+    dropped only when the second reading has read every push it could stand for.
+    A line that takes too much reading gets `push_folder`'s answer alone.
+
+    On a line that holds `--git-dir`, `--work-tree`, `GIT_DIR` or
+    `GIT_WORK_TREE`, the folder a push runs in need not be its repository. Each
+    push is then also judged in its own `git -C` folder, taken from where the
+    line is run, whatever `cd` comes before it.
 
     Each line is read a second time with the `)` of a `case` pattern taken to
-    close what is open, and the pushes of folders not yet given are added. That
-    reads the line wrongly, but what follows a `$(case ...)` is then not plain,
-    and `push_folder`, which splits at the `;` of a `case`, may see no push
-    there.
+    close what is open, and the pushes of folders not yet given are added, with
+    any other that a `cd` moved. That reads the line wrongly, but what follows a
+    `$(case ...)` is then not plain, and `push_folder`, which splits at the `;`
+    of a `case`, may see no push there.
     """
     today = push_folder(command)
-    given = _given(today, read_pushes(command))
-    folders = {push.folder for push in given}
-    again = _given(today, read_pushes(command, patterns=False))
-    added = tuple(push for push in again if push.folder not in folders)
+    given = _given(command, today, read_pushes(command))
+    folders = {push.folder for push in given if push.judged}
+    again = _given(command, today, read_pushes(command, patterns=False))
+    added = tuple(
+        push
+        for push in again
+        if push not in given and (push.moved or push.folder not in folders)
+    )
     return tuple(sorted(given + added, key=lambda push: push.folder != today))
 
 
-def _given(today: str | None, found: tuple[ReadPush, ...]) -> tuple[Push, ...]:
+def _given(
+    command: str, today: str | None, found: tuple[ReadPush, ...]
+) -> tuple[Push, ...]:
     """Put what `push_folder` gives and the pushes of a second reading together."""
-    dropped = None
-    if len(found) == 1 and found[0].plain and found[0].dash_c != today:
-        dropped, found = found[0], ()
-    given = [_as_push(push.dash_c, push.words, push) for push in found]
-    if today is not None and all(push.folder != today for push in given):
+    given: list[Push] = []
+    unjudged: ReadPush | None = None
+    if len(found) == 1 and found[0].plain and not found[0].moved:
+        unjudged, found = found[0], ()
+        if unjudged.dash_c:
+            given.append(_as_push(unjudged)._replace(judged=False))
+    given += [_as_push(push) for push in found]
+    if any(name in command.replace("\\\n", "") for name in _NAMES_A_REPOSITORY):
+        given += [
+            _as_push(push)._replace(
+                folder=push.dash_c, written="", unknown=False, moved=False
+            )
+            for push in found
+            if push.moved or push.folder != push.dash_c
+        ]
+    if today is not None and not (
+        any(push.dash_c == push.folder == today for push in found)
+        or _read_every(command, today, found)
+    ):
         # What a dropped push does not say, the one in its place does not either.
-        given.insert(0, _as_push(today, None, dropped))
+        given.insert(0, _as_today(today, unjudged))
     return tuple(sorted(given, key=lambda push: push.folder != today))
 
 
-def _as_push(folder: str, words: tuple[str, ...] | None, read: ReadPush | None) -> Push:
-    """Give one push, with what the second reading found of it, if anything."""
-    if read is None:
-        return Push(folder, words)
+def _as_push(read: ReadPush) -> Push:
+    """Give one push of the second reading, in the folder it says."""
     runs_in = Folder(read.folder, not read.unknown) if read.switches else None
-    fed = read.fed and words is not None
-    return Push(folder, words, fed, read.expansion, read.switches, runs_in)
+    return Push(
+        read.folder,
+        read.words,
+        read.fed,
+        read.expansion,
+        read.switches,
+        runs_in,
+        written=read.written,
+        unknown=read.unknown,
+        moved=read.moved,
+    )
 
 
-def push_folders(command: str) -> tuple[str, ...]:
-    """Give each folder a command line pushes from, once each. Never raise."""
-    return tuple(dict.fromkeys(push.folder for push in pushes(command)))
+def _as_today(folder: str, read: ReadPush | None) -> Push:
+    """Give `push_folder`'s answer, with what the one push not judged says of it.
+
+    Its words are that push's only when both have the same `git -C`.
+    """
+    if read is None:
+        return Push(folder, None)
+    said = _as_push(read)
+    words = said.words if read.dash_c == folder else None
+    fed = said.fed and words is not None
+    return Push(folder, words, fed, said.expansion, said.switches, said.runs_in)
 
 
 def commits_before_push(command: str) -> tuple[CommittedPush, ...]:

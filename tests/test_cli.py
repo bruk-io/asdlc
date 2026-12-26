@@ -607,6 +607,107 @@ def denial(cwd, command: str) -> str:
     return said["permissionDecisionReason"]
 
 
+def second_checkout(repository, tmp_path_factory) -> Path:
+    """Copy the repository, and leave the copy on a branch the guard denies."""
+    other = tmp_path_factory.mktemp("second") / "clone"
+    shutil.copytree(repository, other, symlinks=True)
+    spec_and_code(other)
+    return other
+
+
+def test_the_guard_hook_judges_a_push_after_a_cd_where_it_leads(
+    repository, tmp_path_factory
+):
+    other = second_checkout(repository, tmp_path_factory)
+
+    assert "- app.py: " in denial(repository, f"cd {other} && git push")
+    assert guard_hook(other, f"cd {repository} && git push") == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd .git && git push",
+        "cd .git/hooks; git push",
+        "git switch spec/claims && cd .git && git push",
+        "x=`true && cd /tmp && pwd`; git push",
+    ],
+)
+def test_the_guard_hook_still_judges_a_push_from_the_checkout(repository, command):
+    spec_and_code(repository)
+    denied = guard_hook(repository, command)["hookSpecificOutput"]
+
+    assert denied["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd {away} && git --git-dir={repo}/.git push",
+        "cd {away} && git --git-dir {repo}/.git push origin spec/claims",
+        "cd {away} && git --git-dir={repo}/.git --work-tree={repo} push",
+        "cd {away} && git --work-tree={repo} --git-dir={repo}/.git push",
+        "cd {away} && GIT_DIR={repo}/.git git push",
+        "cd {away} && GIT_DIR={repo}/.git GIT_WORK_TREE={repo} git push",
+        "cd {away} && env GIT_DIR={repo}/.git git push",
+        "export GIT_DIR={repo}/.git && cd {away} && git push",
+        "cd {away} && git --git-dir={repo}/.git push && git push",
+    ],
+)
+def test_the_guard_hook_keeps_judging_here_when_a_repository_is_named(
+    repository, tmp_path_factory, command
+):
+    spec_and_code(repository)
+    away = tmp_path_factory.mktemp("away")
+
+    assert "- app.py: " in denial(
+        repository, command.format(away=away, repo=repository)
+    )
+
+
+def test_the_guard_hook_refuses_a_line_when_one_of_its_pushes_is_denied(
+    repository, tmp_path_factory
+):
+    other = second_checkout(repository, tmp_path_factory)
+    first = f"cd {repository} && git push"
+
+    assert guard_hook(repository, first) == {}
+    assert "- app.py: " in denial(repository, f"{first}; cd {other} && git push")
+
+
+@pytest.mark.parametrize(
+    ("command", "written"),
+    [
+        ("cd nowhere && git push", "nowhere"),
+        ("git -C nowhere push", "nowhere"),
+        ('git -C "$DIR" push', "$DIR"),
+    ],
+)
+def test_the_guard_hook_refuses_a_push_whose_folder_it_cannot_work_out(
+    tmp_path, command, written
+):
+    reason = denial(tmp_path, command)
+
+    assert f"could not be worked out from '{written}'" in reason
+    assert "`git -C <absolute path> push`" in reason
+
+
+def test_the_guard_hook_names_a_switch_beside_a_folder_it_cannot_work_out(repository):
+    reason = denial(repository, 'cd "$DIR" && git switch x; cd - && git push')
+
+    assert "could not be worked out from '-'" in reason
+    assert "'git switch x' comes before the push" in reason
+
+
+def test_the_guard_hook_judges_a_cd_to_a_folder_under_home(
+    repository, tmp_path_factory, monkeypatch
+):
+    other = second_checkout(repository, tmp_path_factory)
+    monkeypatch.setenv("HOME", str(other.parent))
+
+    assert "- app.py: " in denial(repository, "cd ~/clone && git push")
+
+
 @pytest.mark.parametrize("head", [["main"], ["--detach", "main"]], ids=str)
 def test_the_guard_hook_judges_the_branch_sent_from_elsewhere(repository, head):
     spec_and_code(repository)

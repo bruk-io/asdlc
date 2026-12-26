@@ -44,6 +44,12 @@ Tests in `tests/domain/test_shell.py`: `cd` followed by `&&`, `;` and a new line
 - In `src/asdlc/presentation/hook.py`, add a function that gives the deny JSON of R5, as `push_denial` does: the folder could not be worked out, it names `written`, and it asks for the push as a command of its own, `git -C <absolute path> push`.
 - In `src/asdlc/cli.py`, `_guard_hook` first refuses the line with that message when a record is `unknown`, or `call.cwd / Path(folder).expanduser()` is not a folder, for every record the second reading gave (R4). `push_folder`'s answer alone is never refused for that. It then judges each `judged` record in `call.cwd / Path(folder).expanduser()`, so that `cd ~/clone && git push` is judged in the clone, and otherwise as it judges a folder before this step, with whatever that code then does for each one, such as asking whether the repository uses asdlc.
 
+As built:
+
+- The records are the `Push` records of `asdlc.domain.shell`, which the hook already read for each push's words, with `written`, `unknown`, `moved` and `judged` added. `push_folders` now gives them, and takes the place of `pushes`. `written` is "" for `push_folder`'s answer, which is how the hook knows not to refuse it for its folder.
+- A push of the second reading stands for a part of `push_folder`'s splitting only when it has the same `-C` and its `at` is that part's own `push` word, so a later push in the part cannot stand in. A part that cannot be read as words, and looks like such a push, counts too, so `git commit -m "a` new line `git push"` keeps the answer.
+- A line refused for a folder also says why a push of that folder does not say what it sends, when it does not. Other work added that refusal for `cd "$DIR" && git switch x; cd - && git push` after this plan, and both are true of the line.
+
 Tests: `tests/domain/test_shell.py` for what `push_folders` returns, among it `cd x && git push` and `cd x && git commit -m "$(date)" && git push`, which give `x` alone; `(cd x && git push); cat <<'EOF' | bash` with `git push` on its own line in the body, which gives both `x` and the line's own folder; and `git commit -m "a` new line `git push"; cd x && git push`, which gives both `x` and the line's own folder; `tests/presentation/test_hook.py` for the words; and `tests/test_cli.py` with `guard_hook` for a `cd` into a second checkout, a line of two pushes where only the second is denied, a `cd` to a folder that is not there, a `cd` to a folder under `~` and `git -C "$DIR" push`.
 
 ## Risks

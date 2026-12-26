@@ -39,12 +39,32 @@ def push_denial(
         for sent, why in unread
     ]
     refused += [_unsaid(cause) for cause in causes]
+    return _deny("\n\n".join(refused))
+
+
+def folder_denial(written: str, causes: Sequence[Cause] = ()) -> str:
+    """Give the JSON that refuses a push whose folder could not be worked out.
+
+    `written` is the folder as the line has it. `causes` is why such a push does
+    not say what it sends either, when it does not.
+    """
+    refused = [
+        "asdlc guard: the folder this push runs in could not be worked out from "
+        f"'{written}', so it was not pushed. Push as a command of its own, "
+        "`git -C <absolute path> push`."
+    ]
+    refused += [_unsaid(cause) for cause in causes]
+    return _deny("\n\n".join(refused))
+
+
+def _deny(reason: str) -> str:
+    """Give the JSON that denies a tool call for `reason`."""
     return json.dumps(
         {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
-                "permissionDecisionReason": "\n\n".join(refused),
+                "permissionDecisionReason": reason,
             }
         }
     )
@@ -88,15 +108,7 @@ def merge_denial(refused: Refusal, unknown: bool = False) -> str:
     reason = f"asdlc: refused, because this command {refused.act}. {ask}"
     if unknown:
         reason += " asdlc could not find out whether the repository uses it."
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-        }
-    )
+    return _deny(reason)
 
 
 def lint_feedback(found: Sequence[Finding]) -> str:

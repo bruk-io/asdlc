@@ -14,12 +14,17 @@ from asdlc.domain.shell import (
     programs,
     push_folder,
     push_folders,
-    pushes,
     read_push,
     read_pushes,
     single_quoted,
     split_push,
 )
+
+
+def judged_folders(line: str) -> tuple[str, ...]:
+    """Give the folder of each judged record of a line, once each."""
+    found = push_folders(line)
+    return tuple(dict.fromkeys(push.folder for push in found if push.judged))
 
 
 @pytest.mark.parametrize(
@@ -382,7 +387,7 @@ def test_a_here_document_that_is_never_closed_runs_to_the_end():
     ],
 )
 def test_a_push_found_today_is_the_one_folder(command, folder):
-    assert push_folders(command) == (folder,)
+    assert judged_folders(command) == (folder,)
 
 
 @pytest.mark.parametrize(
@@ -400,7 +405,7 @@ def test_a_push_found_today_is_the_one_folder(command, folder):
     ],
 )
 def test_a_command_that_is_not_a_push_has_no_folder(command):
-    assert push_folders(command) == ()
+    assert judged_folders(command) == ()
 
 
 @pytest.mark.parametrize(
@@ -417,7 +422,7 @@ def test_a_command_that_is_not_a_push_has_no_folder(command):
     ("push", "folder"), [("git push", ""), ("git -C /repo push", "/repo")]
 )
 def test_a_push_behind_shell_syntax_is_found(line, push, folder):
-    assert push_folders(line.replace("git push", push)) == (folder,)
+    assert judged_folders(line.replace("git push", push)) == (folder,)
 
 
 @pytest.mark.parametrize(
@@ -431,7 +436,7 @@ def test_a_push_behind_shell_syntax_is_found(line, push, folder):
     ],
 )
 def test_each_folder_of_a_line_is_given_once_and_todays_first(line, folders):
-    assert push_folders(line) == folders
+    assert judged_folders(line) == folders
 
 
 @pytest.mark.parametrize(
@@ -450,14 +455,14 @@ def test_each_folder_of_a_line_is_given_once_and_todays_first(line, folders):
 def test_one_plain_push_is_as_push_folder_reads_it(line):
     found = push_folder(line)
 
-    assert push_folders(line) == (() if found is None else (found,))
+    assert judged_folders(line) == (() if found is None else (found,))
 
 
 @pytest.mark.parametrize(
     "line", ["git push -o 'a;b'", "git -C 'a;b' push", "A=$(date -u) git push"]
 )
 def test_a_plain_push_that_is_not_judged_today_still_is_not(line):
-    assert push_folders(line) == ()
+    assert judged_folders(line) == ()
 
 
 @pytest.mark.parametrize(
@@ -501,12 +506,12 @@ def test_a_plain_push_that_is_not_judged_today_still_is_not(line):
     ],
 )
 def test_text_is_not_taken_for_a_push(line):
-    assert push_folders(line) == ()
+    assert judged_folders(line) == ()
 
 
 @pytest.mark.parametrize("line", [r"echo \; git push", r"echo \| git push"])
 def test_what_todays_reading_takes_for_a_push_is_kept(line):
-    assert push_folders(line) == ("",)
+    assert judged_folders(line) == ("",)
 
 
 @pytest.mark.parametrize(
@@ -528,13 +533,13 @@ def test_what_todays_reading_takes_for_a_push_is_kept(line):
     ],
 )
 def test_a_push_the_shell_runs_is_found(line):
-    assert push_folders(line) == ("",)
+    assert judged_folders(line) == ("",)
 
 
 def test_a_line_too_deep_to_read_keeps_todays_answer():
     line = "git push; " + "$(" * 5000 + ")" * 5000
 
-    assert push_folders(line) == ("",)
+    assert judged_folders(line) == ("",)
 
 
 # Each of these has a push that only the second reading finds, after text that
@@ -551,14 +556,14 @@ def test_a_line_too_deep_to_read_keeps_todays_answer():
 def test_a_line_that_takes_too_long_to_read_keeps_todays_answer(slow):
     line = f"git -C a push; echo {slow}; (git -C b push)"
 
-    assert push_folders(line) == ("a",)
+    assert judged_folders(line) == ("a",)
 
 
 def test_a_long_line_is_still_read():
     message = "word " * 10_000
     line = f'git commit -m "{message}" && (git -C b push)'
 
-    assert push_folders(line) == ("b",)
+    assert judged_folders(line) == ("b",)
 
 
 @pytest.mark.parametrize(
@@ -705,7 +710,9 @@ def test_the_characters_that_mark_a_backtick_are_taken_out_of_a_line():
     ],
 )
 def test_each_push_is_given_with_its_folder_and_words(line, found):
-    assert pushes(line) == tuple(Push(*push) for push in found)
+    judged = tuple(p._replace(written="") for p in push_folders(line) if p.judged)
+
+    assert judged == tuple(Push(*push) for push in found)
 
 
 @pytest.mark.parametrize(
@@ -722,12 +729,12 @@ def test_each_push_is_given_with_its_folder_and_words(line, found):
     ],
 )
 def test_a_push_only_todays_reading_finds_has_no_words(line, found):
-    assert pushes(line) == tuple(found)
+    assert push_folders(line) == tuple(found)
 
 
 @pytest.mark.parametrize("line", ["git status", "git push -o 'a;b'"])
 def test_a_line_with_no_push_to_judge_gives_none(line):
-    assert pushes(line) == ()
+    assert push_folders(line) == ()
 
 
 def test_options_are_split_from_the_rest_with_their_values():
@@ -1452,7 +1459,7 @@ def test_a_line_that_takes_too_much_reading_does_not_raise():
     ],
 )
 def test_a_push_after_a_case_in_a_substitution_is_judged(line):
-    assert push_folders(line) == ("",)
+    assert judged_folders(line) == ("",)
 
 
 @pytest.mark.parametrize(
@@ -1463,7 +1470,7 @@ def test_a_push_after_a_case_in_a_substitution_is_judged(line):
     ],
 )
 def test_a_push_the_first_reading_misses_beside_one_it_finds_is_judged(line):
-    assert push_folders(line) == ("", "d")
+    assert judged_folders(line) == ("", "d")
 
 
 @pytest.mark.parametrize(
@@ -1501,7 +1508,7 @@ def test_no_repo_takes_back_the_repo_before_it(words, remote):
 
 
 def _expansions(line):
-    return [push.expansion for push in pushes(line)]
+    return [push.expansion for push in push_folders(line)]
 
 
 @pytest.mark.parametrize(
@@ -1557,7 +1564,7 @@ def test_a_push_with_nothing_to_expand_gives_no_word(line):
 
 
 def _switches(line):
-    return [[each.command for each in push.switches] for push in pushes(line)]
+    return [[each.command for each in push.switches] for push in push_folders(line)]
 
 
 def test_a_push_gives_the_switches_before_it_and_none_after_it():
@@ -1569,7 +1576,7 @@ def test_a_push_gives_the_switches_before_it_and_none_after_it():
 def test_a_switch_is_given_with_its_folder_and_the_push_with_its_own():
     line = 'git -C a switch x && cd "$D" && git checkout y; cd /r && git push'
 
-    (push,) = pushes(line)
+    (push,) = push_folders(line)
 
     assert [each.folder for each in push.switches] == [
         Folder("a", True),
@@ -1579,6 +1586,111 @@ def test_a_switch_is_given_with_its_folder_and_the_push_with_its_own():
 
 
 def test_a_switch_of_a_repository_named_by_git_dir_is_in_an_unknown_folder():
-    (push,) = pushes("git --git-dir=/x/.git switch a && git push")
+    (push,) = push_folders("git --git-dir=/x/.git switch a && git push")
 
     assert [each.folder.known for each in push.switches] == [False]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["cd x && git push", 'cd x && git commit -m "$(date)" && git push'],
+)
+def test_a_push_after_a_cd_is_judged_there_alone(line):
+    assert judged_folders(line) == ("x",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "(cd x && git push); cat <<'EOF' | bash\ngit push\nEOF",
+        'git commit -m "a\ngit push"; cd x && git push',
+        # The part's own push is in a string, and a later one in it is read.
+        'git push" >a & cd x && git push "; cd x && git push',
+    ],
+)
+def test_todays_answer_is_kept_for_a_push_the_second_reading_did_not_read(line):
+    assert judged_folders(line) == ("", "x")
+
+
+@pytest.mark.parametrize(
+    ("line", "folder"),
+    [
+        ("cd x || git push", "x"),
+        ("cd x && git -C y push", "x/y"),
+        ("cd x && git push -o 'a;b'", "x"),
+        ("git -C x push; (git -C x push)", "x"),
+    ],
+)
+def test_todays_answer_is_dropped_when_every_push_it_stands_for_is_read(line, folder):
+    assert judged_folders(line) == (folder,)
+
+
+@pytest.mark.parametrize(
+    ("line", "records"),
+    [
+        ("git push", [("", "", False, True)]),
+        ("git -C x push", [("x", "", False, True), ("x", "x", False, False)]),
+        (
+            "git -C x -C y push",
+            [("y", "", False, True), ("x/y", "y", False, False)],
+        ),
+        ("cd x && git push", [("x", "x", False, True)]),
+        ("cd - && git push", [("-", "-", True, True)]),
+        ("git push; popd; git push", [("", "", False, True), ("", "popd", True, True)]),
+    ],
+)
+def test_each_record_says_its_folder_and_whether_it_is_judged(line, records):
+    found = [
+        (push.folder, push.written, push.unknown, push.judged)
+        for push in push_folders(line)
+    ]
+
+    assert found == records
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x=`mkdir -p d && cd /tmp && pwd`; git push",
+        "echo `true && cd /tmp && pwd`; git push",
+        "echo `true; cd /tmp`\ngit push",
+        "x=`true; cd /tmp; true` & git push",
+        "x=`true; cd /tmp; true` | git push",
+        "echo `a; cd x` `b; cd y`; git push",
+        "x=` cd /tmp; true #`; true\ngit push",
+        "echo `true; { cd /tmp; }` && git push",
+    ],
+)
+def test_a_cd_inside_unquoted_backticks_moves_no_later_push(line):
+    assert judged_folders(line) == ("",)
+
+
+def test_a_push_inside_backticks_runs_where_the_cd_there_leads():
+    assert "x" in judged_folders("echo `true && cd x && git push origin a; true`")
+
+
+def test_a_cd_before_backticks_still_moves_the_push_after_them():
+    assert judged_folders("cd x && echo `cd y; true` && git push") == ("x",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd /t && git --git-dir=/r/.git push origin a",
+        "cd /t && git --work-tree /r push origin a",
+        "cd /t && GIT_DIR=/r/.git git push origin a",
+        "cd /t && GIT_WORK_TREE=/r git push origin a",
+        "export GIT_DIR=/r/.git; cd /t; git push origin a",
+    ],
+)
+def test_a_push_that_names_a_repository_is_judged_where_the_line_is_run_too(line):
+    found = push_folders(line)
+
+    assert {(push.folder, push.words) for push in found if push.judged} == {
+        ("", ("origin", "a")),
+        ("/t", ("origin", "a")),
+    }
+
+
+def test_a_push_after_a_cd_that_names_no_repository_is_judged_there_only():
+    assert [push.folder for push in push_folders("cd /t && git push")] == ["/t"]
