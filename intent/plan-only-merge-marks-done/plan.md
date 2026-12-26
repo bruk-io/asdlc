@@ -46,7 +46,7 @@ In `src/asdlc/cli.py`, `_carry_out` pushes with that commit and asks `claimed` i
 ### Step 3: Ask for the plan first only when `main` has none
 - delivers: R6
 
-In `src/asdlc/domain/build.py`, `faults` takes whether the task's plan is on `main`. The rule that a task of size 8 starts with its own plan alone applies only when it is not. The rule about the intent's `plan.md` is unchanged. In `src/asdlc/cli.py`, `_faults` passes `task.has_plan`, which is read from the documents on the remote's `main`.
+In `src/asdlc/domain/build.py`, `faults` takes whether the task's plan is on `main`. The rule that a task of size 8 starts with its own plan alone applies only when it is not. The rule about the intent's `plan.md` is unchanged. In `src/asdlc/cli.py`, `_faults` passes `task.has_plan`, which is read from the documents on the remote's `main`. In `README.md`, the sentence on the two commit rules says that the second applies only to a task whose plan is not on `main`.
 
 ## Risks
 
