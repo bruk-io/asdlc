@@ -29,6 +29,25 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str | Non
     return done.stdout if done.returncode == 0 else None
 
 
+def _quoted(name: str) -> str:
+    """Give a file's name, in double quotes when git's quoting would hide it.
+
+    A name that is all ASCII and holds a control character, a double quote or a
+    backslash is given quoted, so that it does not start with `intent/`, as git
+    prints it without `-z`. Every other name is given as it is.
+    """
+    odd = any(char < " " or char in '\x7f"\\' for char in name)
+    return f'"{name}"' if odd and name.isascii() else name
+
+
+def _names(listed: bytes) -> tuple[str, ...]:
+    """Give the file names git printed with `-z`."""
+    # A name is the bytes git holds, which need not be UTF-8. Each ends in a NUL,
+    # so the last field is empty.
+    fields = listed.split(b"\0")[:-1]
+    return tuple(_quoted(field.decode(errors="replace")) for field in fields)
+
+
 def is_shallow(root: Path) -> bool:
     """Say whether the repository holds only part of its history."""
     return _git(root, "rev-parse", "--is-shallow-repository") == "true\n"
@@ -294,8 +313,12 @@ def current_branch(root: Path) -> str:
 
 def documents_on(root: Path, ref: str) -> frozenset[str]:
     """List the files under `intent/` at a ref."""
-    listed = _git(root, "ls-tree", "-r", "--name-only", ref, "--", "intent") or ""
-    return frozenset(listed.split())
+    done = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "-z"]
+        + [ref, "--", "intent"],
+        capture_output=True,
+    )
+    return frozenset(_names(done.stdout)) if done.returncode == 0 else frozenset()
 
 
 def paths_held(root: Path) -> frozenset[str] | None:
@@ -406,14 +429,13 @@ def changed_since(
     empty answer is a branch that changes nothing when the second value is None.
     """
     done = subprocess.run(
-        ["git", "-C", str(root), "diff", "--name-only", "--no-renames"]
+        ["git", "-C", str(root), "diff", "--name-only", "--no-renames", "-z"]
         + [f"{ref}...{branch}"],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
-        return (), done.stderr.strip()
-    return tuple(line for line in done.stdout.split("\n") if line), None
+        return (), done.stderr.decode(errors="replace").strip()
+    return _names(done.stdout), None
 
 
 def file_at(root: Path, ref: str, path: str) -> str | None:

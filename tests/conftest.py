@@ -249,8 +249,11 @@ GH_STAND_IN = r"""#!/bin/sh
 #               each row in the shape GitHub's REST API gives one
 #   calls       one line for each call: its arguments, tab-separated, and for a
 #               comment read from stdin, the comment as one more field
-#   fail        when it holds the name of a call (list, create, comment or
-#               ready), that call fails
+#   intent.json what a repository's main holds at intent; with no such file,
+#               the answer is a 404
+#   main.json   a repository's main branch; with no such file, a 404
+#   fail        when it holds the name of a call (list, create, comment, ready,
+#               intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
 *) here=. ;;
@@ -336,6 +339,8 @@ if [ "$1" = api ]; then
     done
     case "$method $path" in
     "GET $route?state=open&per_page=100") call=list ;;
+    "GET repos/"*"/contents/intent?ref=main") call=intent ;;
+    "GET repos/"*"/branches/main") call=main ;;
     "POST $route") call=create ;;
     "POST ${route%/pulls}/issues/"*"/comments")
         call=comment
@@ -361,6 +366,13 @@ fi
 case "$call" in
 list)
     cat "$pulls"
+    ;;
+intent | main)
+    if [ ! -f "$here/$call.json" ]; then
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1
+    fi
+    cat "$here/$call.json"
     ;;
 create)
     [ -n "$head" ] || refuse "a pull request needs head"
@@ -401,6 +413,8 @@ class Gh:
     pulls: Path  # the open pull requests, as JSON
     calls: Path  # one line for each call it took
     fail: Path  # names the call that is to fail, when there is one
+    intent: Path  # what `main` holds at `intent`; absent is a 404
+    main: Path  # the `main` branch; absent is a 404
 
 
 def pull_row(branch: str, number: int, draft: bool = False) -> dict[str, object]:
@@ -455,6 +469,8 @@ def gh(remote: Path) -> Gh:
         pulls=folder / "pulls.json",
         calls=folder / "calls",
         fail=folder / "fail",
+        intent=folder / "intent.json",
+        main=folder / "main.json",
     )
     stand_in.program.write_text(GH_STAND_IN)
     stand_in.program.chmod(0o755)
