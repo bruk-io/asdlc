@@ -725,6 +725,26 @@ _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
 # included, before it gives the line up. Without a bound, each `$((` that turns
 # out to be no arithmetic doubles the time the one inside it takes.
 _MOST_READ = 200_000
+# The git commands that can make a commit and can also be stopped.
+_STOPPABLE = frozenset({"merge", "rebase", "cherry-pick", "revert", "am"})
+# Options of `git subtree` that take the word after them.
+_SUBTREE_VALUES = frozenset(
+    {"-P", "--prefix", "-m", "--message", "-b", "--branch", "--onto", "--annotate"}
+)
+
+
+class Folder(NamedTuple):
+    """Where a command of a line runs."""
+
+    path: str  # as `cd` and `git -C` add up, or "" for where the line is run
+    known: bool  # False when it cannot be worked out from the line
+
+
+class CommittedPush(NamedTuple):
+    """A push of a line, and the commands before it that can make a commit."""
+
+    folder: Folder
+    commits: tuple[Folder, ...]  # where each of them runs, in order
 
 
 class _Found(NamedTuple):
@@ -760,7 +780,13 @@ class _TooMuch(Exception):
 class _Reading:
     """What the second reading of one line has found, and how much it may still do."""
 
+    # Read all a line runs, so the backticks and what a here-document expands
+    # too, which `pushes` does not.
+    everything: bool = False
     pushes: list[_Found] = field(default_factory=list)
+    folder: Folder = Folder("", True)  # where the next command runs
+    commits: list[Folder] = field(default_factory=list)
+    committed: list[CommittedPush] = field(default_factory=list)
     left: int = field(default_factory=lambda: _MOST_READ)
 
     def spend(self, characters: int) -> None:
@@ -798,18 +824,79 @@ def _reads_its_input(words: list[str]) -> bool:
     return at >= len(words)
 
 
-def _add_push(command: _Command, reading: _Reading) -> None:
-    """Add the push a command is, when it is one."""
+def _moved(folder: Folder, more: str) -> Folder:
+    """Give the folder `cd` or `git -C` goes to from `folder`."""
+    if not more:
+        return folder
+    fixed = more.startswith(("/", "~"))
+    written_out = "$" not in more and "`" not in more
+    return Folder(_joined(folder.path, more), written_out and (fixed or folder.known))
+
+
+def _changed(folder: Folder, words: list[str]) -> Folder:
+    """Give the folder the commands after this one run in."""
+    if words[0] in ("pushd", "popd"):
+        return Folder("", False)
+    if words[0] != "cd":
+        return folder
+    named = [word for word in words[1:] if word == "-" or not word.startswith("-")]
+    if not named:
+        return _moved(folder, "~")
+    if named[-1] == "-":
+        return Folder("-", False)
+    return _moved(folder, named[-1])
+
+
+def _subtree_verb(words: list[str]) -> str:
+    """Give what `git subtree` is asked to do, from the words after `subtree`."""
+    left = iter(words)
+    for word in left:
+        if word in _SUBTREE_VALUES:
+            next(left, "")
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
+def _can_commit(name: str, rest: list[str]) -> bool:
+    """Say whether this git command can make a commit, whether or not it would."""
+    if name == "pull":
+        return not ("--ff-only" in rest and set(rest) <= {"--ff-only", "-q", "--quiet"})
+    if name in _STOPPABLE:
+        return rest not in (["--abort"], ["--quit"])
+    if name == "subtree":
+        return _subtree_verb(rest) in ("add", "merge", "pull", "split")
+    return name in ("commit", "commit-tree")
+
+
+def _add_command(command: _Command, reading: _Reading) -> None:
+    """Add what a command does: a change of folder, a commit or a push."""
     words = _unwrapped(command.words)
-    if not words or words[0] != "git":
+    if not words:
+        return
+    if words[0] != "git":
+        if reading.everything:
+            reading.folder = _changed(reading.folder, words)
+            # A long run of `cd` adds up to a long path, joined again each time.
+            reading.spend(len(reading.folder.path))
         return
     before = command.words[: len(command.words) - len(words)]
-    folder, at = "", 1
+    folder, here, at = "", reading.folder, 1
     while at < len(words) and words[at].startswith("-"):
         if words[at] == "-C" and at + 1 < len(words):
             folder = words[at + 1]
+            here = _moved(here, folder)
         at += 2 if words[at] in ("-C", *_GIT_OPTIONS_WITH_A_VALUE) else 1
+    if (
+        reading.everything
+        and at < len(words)
+        and _can_commit(words[at], words[at + 1 :])
+    ):
+        reading.commits.append(here)
     if at < len(words) and words[at] == "push":
+        if reading.commits:
+            reading.spend(len(reading.commits))
+            reading.committed.append(CommittedPush(here, tuple(reading.commits)))
         plain = command.plain and all(_ASSIGNMENT.match(word) for word in before)
         reading.pushes.append(_Found(folder, plain, tuple(words[at + 1 :])))
 
@@ -822,6 +909,8 @@ def _read_commands(
     `closer` is ")" inside a `$(...)` and "" for a whole script. Raise ValueError
     for what cannot be read, and `_TooMuch` for what takes too long to.
     """
+    outer = reading.folder  # a `cd` in here ends with these commands
+    subshells: list[Folder] = []  # the folder each open one goes back to
     command = _Command(plain=not nested)
     heredocs: list[_Heredoc] = []
     redirect, descriptor, depth = "", "", 0
@@ -850,25 +939,31 @@ def _read_commands(
                 command.plain = not all(map(_ASSIGNMENT.match, command.words))
             redirect, at = operator, end
         elif operator:
-            _add_push(command, reading)
+            _add_command(command, reading)
             if operator == "\n":
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
                     reading.spend(end - start)
                     reader = heredoc.command
-                    if reader.stdin is heredoc and _reads_its_input(reader.words):
+                    shell = reader.stdin is heredoc and _reads_its_input(reader.words)
+                    if shell:
                         rows = line[start:end].removesuffix("\n").split("\n")
                         if rows[-1].lstrip("\t") == heredoc.end:
                             rows.pop()
                         _read_commands("\n".join(rows), 0, reading, "", nested)
+                    elif reading.everything and not heredoc.quoted:
+                        _read_body(line[start:end], reading)
                 heredocs = []
             elif operator == "(":
                 depth += 1
+                subshells.append(reading.folder)
             elif operator == ")" and depth:
                 depth -= 1
+                reading.folder = subshells.pop()
             elif operator == ")" and closer:
                 if heredocs:
                     raise ValueError("a here-document with no body")
+                reading.folder = outer
                 return end
             command = _Command(plain=not nested and operator in _PLAIN_AFTER)
             redirect, at = "", end
@@ -893,7 +988,8 @@ def _read_commands(
             redirect, descriptor = "", ""
     if closer:
         raise ValueError("a `$(` that is not closed")
-    _add_push(command, reading)
+    _add_command(command, reading)
+    reading.folder = outer
     return at
 
 
@@ -919,6 +1015,9 @@ def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
         elif char == "$":
             end = _read_expansion(line, at, reading, in_quotes=False)
             text, at = text + line[at:end], end
+        elif char == "`" and reading.everything:
+            end = _read_backticks(line, at, reading, in_quotes=False)
+            text, at = text + line[at:end], end
         else:
             text, at = text + char, at + 1
     return text, quoted, at
@@ -936,6 +1035,9 @@ def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int
             at += 2
         elif line[at] == "$":
             end = _read_expansion(line, at, reading, in_quotes=True)
+            text, at = text + line[at:end], end
+        elif line[at] == "`" and reading.everything:
+            end = _read_backticks(line, at, reading, in_quotes=True)
             text, at = text + line[at:end], end
         else:
             text, at = text + line[at], at + 1
@@ -967,6 +1069,32 @@ def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> i
     return at + 1
 
 
+def _read_backticks(line: str, at: int, reading: _Reading, in_quotes: bool) -> int:
+    """Give where the backticks at `at` end, reading what they run."""
+    close = _closing_backtick(line, at + 1)
+    if close is None:
+        raise ValueError("a backtick that is not closed")
+    escaped = _ESCAPED_IN_QUOTED_BACKTICKS if in_quotes else _ESCAPED_IN_BACKTICKS
+    inside = escaped.sub(r"\1", line[at + 1 : close])
+    reading.spend(len(inside))
+    _read_commands(inside, 0, reading, "", True)
+    return close + 1
+
+
+def _read_body(body: str, reading: _Reading) -> None:
+    """Read what a here-document with a bare delimiter runs as it is expanded."""
+    at = 0
+    while at < len(body):
+        if body[at] == "\\":
+            at += 2
+        elif body[at] == "$":
+            at = _read_expansion(body, at, reading, in_quotes=True)
+        elif body[at] == "`":
+            at = _read_backticks(body, at, reading, in_quotes=False)
+        else:
+            at += 1
+
+
 def _read_enclosed(
     line: str,
     at: int,
@@ -992,6 +1120,8 @@ def _read_enclosed(
             at = _read_double_quoted(line, at + 1, reading)[1]
         elif char == "$":
             at = _read_expansion(line, at, reading, in_quotes)
+        elif char == "`" and reading.everything:
+            at = _read_backticks(line, at, reading, in_quotes)
         elif char == "#" and comments and line[at - 1] in " \t\n(":
             stop = line.find("\n", at)
             stop = len(line) if stop < 0 else stop
@@ -1009,13 +1139,16 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
 
     Return None when it does not end in `))`, so it is two subshells.
     """
-    before = len(reading.pushes)
+    pushed, committed = len(reading.pushes), len(reading.committed)
+    commits, folder = len(reading.commits), reading.folder
     try:
         end = _read_enclosed(line, at, reading, ")")
     except ValueError:
         end = None
     if end is None or not line.startswith(")", end):
-        del reading.pushes[before:]
+        del reading.pushes[pushed:], reading.committed[committed:]
+        del reading.commits[commits:]
+        reading.folder = folder
         return None
     return end + 1
 
@@ -1052,6 +1185,20 @@ def pushes(command: str) -> tuple[Push, ...]:
 def push_folders(command: str) -> tuple[str, ...]:
     """Give each folder a command line pushes from, once each. Never raise."""
     return tuple(dict.fromkeys(push.folder for push in pushes(command)))
+
+
+def commits_before_push(command: str) -> tuple[CommittedPush, ...]:
+    """Give each push of a line that a command which can make a commit comes before.
+
+    A line that cannot be read to its end gives what was found up to there.
+    Never raise.
+    """
+    reading = _Reading(everything=True)
+    try:
+        _read_commands(command, 0, reading, "", False)
+    except Exception:  # what was found before the fault still counts
+        pass
+    return tuple(reading.committed)
 
 
 # Options of `git push` that take the word after them.
