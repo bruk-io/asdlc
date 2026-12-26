@@ -779,6 +779,25 @@ _KEEPS_THE_SHELL = frozenset(
     {"!", "{", "builtin", "command", "do", "elif", "else", "if"}
     | {"then", "time", "until", "while"}
 )
+# What opens a command that holds others, and the word that closes it.
+_OPENS = {
+    "{": "}",
+    "if": "fi",
+    "while": "done",
+    "until": "done",
+    "for": "done",
+    "select": "done",
+    "case": "esac",
+}
+# The words a reserved word can come right after.
+_BEFORE_A_KEYWORD = frozenset(
+    {"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until"}
+    | {"do", "done", "esac", "time", "function"}
+)
+# The `)` that makes a `(` after a name the start of a function.
+_CLOSES_AT_ONCE = re.compile(r"[ \t]*\)")
+# The operators that a new line can follow without ending anything.
+_GOES_ON = frozenset({"&&", "||", "|", "()"})
 # The git commands that can make a commit and can also be stopped.
 _STOPPABLE = frozenset({"merge", "rebase", "cherry-pick", "revert", "am"})
 # Options of `git subtree` that take the word after them.
@@ -831,6 +850,8 @@ class _Command:
     words: list[str] = field(default_factory=list)
     starts: list[int] = field(default_factory=list)  # where each word starts
     stdin: object = None  # the here-document it is given to read, if any
+    where: _Where = _Where()  # where it runs, once it has been read
+    starting: bool = True  # a reserved word can come next
 
 
 class _Heredoc(NamedTuple):
@@ -852,8 +873,10 @@ class _Reading:
     """What the second reading of one line has found, and how much it may still do."""
 
     # Read all a line runs, so the backticks and what a here-document expands
-    # too, which `pushes` does not, and keep each `cd` to the shell it moves.
+    # too, which `pushes` does not.
     everything: bool = False
+    # Whether the `)` that ends a pattern of a `case` is told from other ones.
+    patterns: bool = True
     pushes: list[ReadPush] = field(default_factory=list)
     where: _Where = _Where()
     offset: int = 0  # where the script being read starts in the line as given
@@ -866,6 +889,89 @@ class _Reading:
         self.left -= characters
         if self.left < 0:
             raise _TooMuch
+
+
+@dataclass
+class _Scope:
+    """What the folder goes back to inside a script, or one command of it."""
+
+    closer: str  # ")", the word that closes it, or "" for the script
+    back: _Where | None  # where the line goes on after it, when not where it led
+    listed: _Where  # where the `&&` and `||` list being read started
+    pipeline: _Where  # where the pipeline being read started
+    piped: bool = False
+    pattern: bool = False  # a pattern of a `case` is being read
+
+
+@dataclass
+class _Scopes:
+    """The commands of one script that are open, and what each goes back to."""
+
+    reading: _Reading
+    stack: list[_Scope] = field(default_factory=list)
+    subshells: int = 0
+    body: bool = False  # the body of a function comes next
+
+    def __post_init__(self) -> None:
+        where = self.reading.where
+        self.stack.append(_Scope("", None, where, where))
+
+    def open(self, closer: str) -> None:
+        """Open a subshell, or a command that holds others."""
+        where = self.reading.where
+        # A `cd` in a subshell or in the body of a function ends with it.
+        back = where if closer == ")" or self.body else None
+        pattern = closer == "esac" and self.reading.patterns
+        scope = _Scope(closer, back, where, where, pattern=pattern)
+        self.stack.append(scope)
+        self.subshells += closer == ")"
+        self.body = False
+
+    def close(self) -> None:
+        """Close the innermost one."""
+        scope = self.stack.pop()
+        self.subshells -= scope.closer == ")"
+        if scope.back is not None:
+            self.reading.where = scope.back
+
+    def close_subshell(self) -> None:
+        """Close the innermost subshell, and what was left open in it."""
+        while self.stack[-1].closer != ")":
+            self.close()
+        self.close()
+
+    def take(self, command: _Command, word: str, quoted: bool) -> None:
+        """Open or close what `word`, the next one of `command`, does."""
+        # `case x in esac` closes where no other reserved word could come.
+        if not (command.starting or (word == "esac" and command.words[-1:] == ["in"])):
+            return
+        if command.words == ["function"]:  # the name, so the body is next
+            self.body = True
+            return
+        keyword = "" if quoted else word
+        if keyword in _OPENS:
+            self.open(_OPENS[keyword])
+        else:
+            self.body = self.body and keyword == "function"
+            if keyword and keyword == self.stack[-1].closer:
+                self.close()
+        command.starting = keyword in _BEFORE_A_KEYWORD
+
+    def ended(self, operator: str) -> None:
+        """Put the folder back as `operator`, which ended a command, does."""
+        scope = self.stack[-1]
+        if operator == "|" and scope.pattern:  # between two patterns, no pipe
+            return
+        if operator == "|":  # each command of a pipeline has a shell of its own
+            self.reading.where, scope.piped = scope.pipeline, True
+            return
+        if operator == "&":  # the whole list ran in the background
+            self.reading.where = scope.listed
+        elif scope.piped:
+            self.reading.where = scope.pipeline
+        scope.pipeline, scope.piped = self.reading.where, False
+        if operator in (";", "\n", "&"):
+            scope.listed = self.reading.where
 
 
 def _next(line: str, at: int, reading: _Reading) -> int:
@@ -909,7 +1015,7 @@ def _to(where: _Where, target: str) -> _Where:
 
 def _in_this_shell(words: list[str]) -> list[str]:
     """Drop what comes before a command that the shell runs itself."""
-    at = 0
+    at = 2 if words[:1] == ["function"] else 0  # `function f { cd a`
     while at < len(words) and (
         words[at] in _KEEPS_THE_SHELL or _ASSIGNMENT.match(words[at])
     ):
@@ -1004,6 +1110,7 @@ def _add_push(command: _Command, reading: _Reading) -> None:
 
 def _end_command(command: _Command, reading: _Reading) -> None:
     """Take in what a command that has been read does: push, or move."""
+    command.where = reading.where
     _add_push(command, reading)
     where = _move(command.words, reading.where)
     if reading.everything and where != reading.where:
@@ -1031,10 +1138,11 @@ def _read_commands(
     for what cannot be read, and `_TooMuch` for what takes too long to.
     """
     outer = reading.where  # where a `cd` in here goes back to
-    subshells: list[_Where] = []  # the same for each open one
+    scopes = _Scopes(reading)
+    joined = ""  # the operator that came last
     command = _Command(plain=not nested)
     heredocs: list[_Heredoc] = []
-    redirect, descriptor, depth = "", "", 0
+    redirect, descriptor = "", ""
     while (at := _next(line, at, reading)) < len(line):
         if line[at] in " \t\r":
             at += 1
@@ -1062,12 +1170,47 @@ def _read_commands(
             redirect, at = operator, end
         elif operator:
             _end_command(command, reading)
+            # `|&` is a pipe, and a new line after an operator that goes on
+            # ends nothing.
+            goes_on = not command.words and (
+                (operator == "&" and joined == "|")
+                or (operator == "\n" and joined in _GOES_ON)
+            )
+            if operator == "(" and scopes.stack[-1].pattern:
+                pass  # the one a pattern of a `case` can start with
+            elif operator == "(":
+                closes = _CLOSES_AT_ONCE.match(line, end)
+                if closes and command.words:  # `f()` starts a function
+                    scopes.body, operator, end = True, "()", closes.end()
+                else:
+                    scopes.open(")")
+            elif (
+                operator == ")"
+                and scopes.stack[-1].closer == "esac"
+                and reading.patterns
+            ):
+                scopes.stack[-1].pattern = False  # it ends a pattern of a `case`
+            elif operator == ")" and scopes.subshells:
+                scopes.close_subshell()
+            elif operator == ")" and closer:
+                if heredocs:
+                    raise ValueError("a here-document with no body")
+                reading.where = outer
+                return end
+            elif operator != ")" and not goes_on:
+                scopes.ended(operator)
+                # `;;`, `;&` and `;|` end an arm of a `case`: a pattern is next.
+                if operator == ";" and line.startswith((";", "&", "|"), end):
+                    arm = scopes.stack[-1]
+                    arm.pattern = arm.closer == "esac" and reading.patterns
             if operator == "\n":
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
                     reading.spend(end - start)
                     reader = heredoc.command
                     shell = reader.stdin is heredoc and _reads_its_input(reader.words)
+                    # It runs where its command does, and a `cd` ends with it.
+                    here, reading.where = reading.where, reader.where
                     if shell:
                         rows = line[start:end].removesuffix("\n").split("\n")
                         if rows[-1].lstrip("\t") == heredoc.end:
@@ -1078,21 +1221,9 @@ def _read_commands(
                         reading.offset = offset
                     elif reading.everything and not heredoc.quoted:
                         _read_body(line[start:end], reading)
+                    reading.where = here
                 heredocs = []
-            elif operator == "(":
-                depth += 1
-                subshells.append(reading.where)
-            elif operator == ")" and depth:
-                depth -= 1
-                back = subshells.pop()
-                if reading.everything:
-                    reading.where = back
-            elif operator == ")" and closer:
-                if heredocs:
-                    raise ValueError("a here-document with no body")
-                if reading.everything:
-                    reading.where = outer
-                return end
+            joined = joined if goes_on else operator
             command = _Command(plain=not nested and operator in _PLAIN_AFTER)
             redirect, at = "", end
         else:
@@ -1111,6 +1242,7 @@ def _read_commands(
                 descriptor = word
                 continue
             if not redirect:
+                scopes.take(command, word, quoted)
                 command.words.append(word)
                 command.starts.append(start)
                 continue
@@ -1124,8 +1256,7 @@ def _read_commands(
     if closer:
         raise ValueError("a `$(` that is not closed")
     _end_command(command, reading)
-    if reading.everything:
-        reading.where = outer
+    reading.where = outer
     return at
 
 
@@ -1365,13 +1496,13 @@ class Push(NamedTuple):
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
 
 
-def read_pushes(command: str) -> tuple[ReadPush, ...]:
+def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
     """Give every push of the second reading, a lone plain one included.
 
     Give nothing for a line it cannot read or that takes too much reading.
     Never raise.
     """
-    reading = _Reading()
+    reading = _Reading(patterns=patterns)
     try:
         _read_commands(command, 0, reading, "", False)
     except Exception:  # a fault in this reading must not lose today's answer
@@ -1385,9 +1516,23 @@ def pushes(command: str) -> tuple[Push, ...]:
     Those from the folder `push_folder` gives come first. The second reading
     adds no folder to that one when all it finds is one plain push, and nothing
     when the line takes too much reading. Never raise.
+
+    Each line is read a second time with the `)` of a `case` pattern taken to
+    close what is open, and the pushes of folders not yet given are added. That
+    reads the line wrongly, but what follows a `$(case ...)` is then not plain,
+    and `push_folder`, which splits at the `;` of a `case`, may see no push
+    there.
     """
     today = push_folder(command)
-    found = read_pushes(command)
+    given = _given(today, read_pushes(command))
+    folders = {push.folder for push in given}
+    again = _given(today, read_pushes(command, patterns=False))
+    added = tuple(push for push in again if push.folder not in folders)
+    return tuple(sorted(given + added, key=lambda push: push.folder != today))
+
+
+def _given(today: str | None, found: tuple[ReadPush, ...]) -> tuple[Push, ...]:
+    """Put what `push_folder` gives and the pushes of a second reading together."""
     if len(found) == 1 and found[0].plain and found[0].dash_c != today:
         found = ()
     given = [Push(push.dash_c, push.words) for push in found]
