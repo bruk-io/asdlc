@@ -39,6 +39,7 @@ from asdlc.domain.guard import (
     guard,
     plan_branch,
     reports_missing,
+    undiffed,
     uses_asdlc,
     waiting,
 )
@@ -1789,7 +1790,7 @@ def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
 
     Give the files the guard marks.
     """
-    changed = git.changed_since(root, git.REMOTE_MAIN)
+    changed, _ = git.changed_since(root, git.REMOTE_MAIN)
     if not changed:
         raise _fail(f"'{branch}' changes no file, so there is nothing to stop", FAILED)
     found = guard(branch, changed, git.documents_on(root, git.REMOTE_MAIN))
@@ -1948,7 +1949,7 @@ def task_stop(options: Options, id: str, message: str) -> None:
     made, broken = _faults(root, decided.task, expected)
     _merge_in(options, root, branch, git.REMOTE_MAIN, "the remote's main")
     commit = git.head(root)
-    changed_files = git.changed_since(root, git.REMOTE_MAIN)
+    changed_files, _ = git.changed_since(root, git.REMOTE_MAIN)
     task_ = decided.task
     if build.plan_only(task_.size, made, changed_files, task_.slug, task_.name):
         _push(root, branch, commit, expected)
@@ -2166,7 +2167,10 @@ def branch_check(options: Options, name: str | None) -> None:
     found = ()
     if used:
         _note(options, f"judging '{name}' against {ref}")
-        found = guard(name, git.changed_since(root, ref, name), on_main)
+        changed, said = git.changed_since(root, ref, name)
+        if said is not None:
+            raise _fail(undiffed(name, ref, said), FAILED)
+        found = guard(name, changed, on_main)
     _emit(
         output.listing(
             found,
@@ -2232,7 +2236,8 @@ def _guard_hook() -> None:
         if not _uses_asdlc(root, on_main):
             continue  # not a repository that uses asdlc, so there is nothing to guard
         name = git.current_branch(root)
-        found = guard(name, git.changed_since(root, ref), on_main)
+        changed, _ = git.changed_since(root, ref)
+        found = guard(name, changed, on_main)
         denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
         if denied:
             click.echo(hook_text.push_denial(name, denied))
