@@ -1694,3 +1694,136 @@ def test_a_push_that_names_a_repository_is_judged_where_the_line_is_run_too(line
 
 def test_a_push_after_a_cd_that_names_no_repository_is_judged_there_only():
     assert [push.folder for push in push_folders("cd /t && git push")] == ["/t"]
+
+
+def assert_judged_as_one_line(continued: str, one_line: str) -> None:
+    """Assert that a continued line gets every judged record of its one-line form."""
+    wanted = [push for push in push_folders(one_line) if push.judged]
+    found = push_folders(continued)
+
+    assert wanted
+    assert [push for push in wanted if push not in found] == []
+
+
+# A `\` and a line break at each place a push can be continued: before `push`,
+# the remote and the ref, inside `git` and `push`, and after the last word.
+CONTINUED_PUSHES = (
+    "git \\\npush origin spec/a",
+    "git push \\\norigin spec/a",
+    "git push origin \\\nspec/a",
+    "gi\\\nt push origin spec/a",
+    "git pu\\\nsh origin spec/a",
+    "git push origin spec/a\\\n",
+    "git push origin spec/a \\\n",
+    "git push \\\n\\\norigin spec/a",
+)
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        "{}",
+        "git -C w {}",
+        "cd w && {}",
+        "git push origin b && {}",
+        "git push origin b; {}",
+        "bash <<EOF\n{}\nEOF",
+        "bash <<'EOF'\n{}\nEOF",
+        "sh <<EOF\n{}\nEOF",
+        'sh <<"EOF"\n{}\nEOF',
+        "zsh <<EOF\n{}\nEOF",
+        "zsh <<'EOF'\n{}\nEOF",
+        "true\nbash <<-EOF\n\t{}\n\tEOF",
+    ],
+)
+@pytest.mark.parametrize("push", CONTINUED_PUSHES)
+def test_a_continued_push_is_judged_as_its_one_line_form(around, push):
+    if around.startswith("git -C w"):  # the `-C` goes between `git` and `push`
+        around, push = "{}", push.replace(" ", " -C w ", 1)
+    line = around.format(push)
+
+    assert_judged_as_one_line(line, line.replace("\\\n", ""))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "true &\\\n& git push origin spec/a",
+        "true && git push origin spec/a ;\\\n; true",
+        "echo $\\\n(git push origin spec/a)",
+        'echo "$\\\n(git push origin spec/a)"',
+        'echo "$(git pu\\\nsh origin spec/a)"',
+    ],
+)
+def test_a_line_continued_elsewhere_in_the_reading_is_judged_on_one_line(line):
+    assert_judged_as_one_line(line, line.replace("\\\n", ""))
+
+
+def test_a_comment_in_two_subshells_keeps_its_break_and_the_push_loses_its_own():
+    comment = "((echo a; : # c \\\n"
+
+    assert_judged_as_one_line(
+        comment + " git push origin \\\nspec/a) )",
+        comment + " git push origin spec/a) )",
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'echo "git \\\npush origin spec/a"',
+        "echo 'git pu\\\nsh origin spec/a'",
+        'echo "x; git pu\\\nsh; y"',
+        "cat <<EOF\ngit push origin \\\nspec/a\nEOF",
+        "cat <<EOF\ngit pu\\\nsh\nEOF",
+        "cat <<'EOF'\ngit push origin \\\nspec/a\nEOF",
+        "ls \\\n-l",
+    ],
+)
+def test_a_continued_line_that_pushes_nothing_is_judged_as_written(line):
+    # Its parts are split at the line break, so each is what it was before.
+    today = push_folder(line)
+
+    assert judged_folders(line) == (() if today is None else (today,))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'echo "x; git pu\\\nsh; y"',
+        "cat <<EOF\ngit push origin \\\nspec/a\nEOF",
+        "echo 'git pu\\\nsh origin spec/a'",
+    ],
+)
+def test_continued_text_is_given_nothing(line):
+    assert push_folders(line) == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "echo # \\\ngit push origin spec/a",
+        "echo a\\\\\ngit push origin spec/a",
+    ],
+)
+def test_a_break_the_shell_keeps_joins_nothing(line):
+    assert push_folders(line) == (Push("", ("origin", "spec/a")),)
+
+
+# What stops the second reading from reaching the end of a line.
+APOSTROPHE = "cat <<EOF\nit's\nEOF\n"
+UNREADABLE = (
+    'echo "\ngit push origin \\\nspec/a',
+    "git push origin \\\nspec/a; echo 'open",
+    "$((" * 40 + "\ngit push origin \\\nspec/a",
+    APOSTROPHE + "git push origin \\\nspec/a; echo '",
+    "echo $'a\\'b'; git push origin \\\nspec/a; echo '",
+    'true # c \\\ngit push origin \\\nspec/a; echo "',
+    APOSTROPHE + "true # c \\\ngit push origin \\\nspec/a; echo '",
+)
+
+
+@pytest.mark.parametrize("line", UNREADABLE)
+def test_a_continued_push_on_a_line_that_cannot_be_read_is_judged(line):
+    assert read_pushes(line) == ()
+    assert "" in judged_folders(line)
