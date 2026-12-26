@@ -1,86 +1,189 @@
 #!/bin/sh
-# Runs when a session starts. Installs the asdlc command and puts it first on the
-# Bash tool's PATH.
+# Runs when a session starts. Installs the asdlc command of this plugin folder and
+# puts it first on the Bash tool's PATH.
 #
 # The package is at the repository's root, outside this plugin's folder, and an
-# installed plugin is a copy of this folder alone. So the command is installed
-# twice, not run in place:
+# installed plugin is a copy of this folder alone. So the command is installed, not
+# run in place:
 #
-#   1. Into ${CLAUDE_PLUGIN_DATA}/asdlc/venv, which outlasts the session. The lint
-#      and guard hooks in hooks.json call this copy.
+#   1. Into this folder's own environment in ${CLAUDE_PLUGIN_DATA}, which outlasts
+#      the session. `scripts/command` says where, and the hooks call it.
 #   2. From there into a folder of the session's own under $TMPDIR, whose bin is put
 #      first on PATH. An eval run's sandbox cannot read the data folder, and it can
 #      read this one.
 #
-# The environment is built on uv's own Python and is relocatable, so the copy runs
-# from where it lands. An eval run cannot start the machine's Python, and uv
-# downloads its own into the run's home, which the run can read.
+# The session's folder is asdlc-<session id>, with a marker, .asdlc-copy, at its
+# top. The marker is lines of text: the folder's name, `process <id>` for each
+# Claude Code process that uses the copy (`process unknown` where CLAUDE_PID does
+# not say) and, on Linux, `host <name>` and `namespace <PID namespace>`.
+#
+# A start replaces what is at that name only when it is a session's copy, marked or
+# made by an earlier version of this script. Anything else there is left, and the
+# new copy stays in the folder it was built in, asdlc-<session id>.new.XXXXXX. A
+# start removes no other session's copy.
+#
+# The environment is built on uv's own Python and is relocatable, so it runs from
+# where it is moved or copied to. An eval run cannot start the machine's Python,
+# and uv downloads its own into the run's home, which the run can read.
+#
+# An installed plugin's folder is named for the commit it was copied from, and that
+# commit is what is installed, once. A checkout is installed every time. A new
+# environment is built beside the folder's own and renamed into place when it is
+# complete, so a hook never calls a half-written one. When the install fails, the
+# folder's own environment or the last one installed is used, and the session is
+# told.
 #
 # `install restore` runs after /clear, which empties what the session's hooks put
 # on PATH. It copies what is installed already for the new session, and fetches
 # and installs nothing.
 #
+# On a resume it also removes the grants of the session, once the command is in
+# place. A hook of its own would run beside the install, and could find a command
+# half built.
+#
 # It prints nothing when it works, because Claude reads a session-start hook's
-# stdout. When it fails it says why on stderr and exits 1.
+# stdout. When the session has a command and there is something to say, it prints a
+# systemMessage. When it has none it says why on stderr and exits 1.
 
 set -u
 
-# What an installed plugin fetches. A release changes `ref` to its tag.
 repository="https://github.com/bruk-io/asdlc"
-ref="main"
 
-fail() {
-    echo "asdlc: the command was not installed for this session, so its lint and its guard will not run. $1" >&2
-    exit 1
+# Whether $1 is a folder a session start made to hold a session's copy.
+is_session_copy() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && [ -r "$1" ] || return 1
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "${entry#"$1"/}" in
+        .asdlc-copy | bin | venv) ;;
+        *) return 1 ;;
+        esac
+    done
+    if [ -e "$1/.asdlc-copy" ] || [ -L "$1/.asdlc-copy" ]; then
+        # Marked: the marker names this folder, or the one it was built to become.
+        [ -f "$1/.asdlc-copy" ] && [ ! -L "$1/.asdlc-copy" ] || return 1
+        named="$(head -n 1 "$1/.asdlc-copy" 2>/dev/null)"
+        case "${1##*/}" in
+        "$named" | "$named".new.??????) return 0 ;;
+        esac
+        return 1
+    fi
+    # Unmarked: the layout of earlier versions, which wrote no marker.
+    [ -d "$1/bin" ] && [ ! -L "$1/bin" ] &&
+        [ "$(ls -A "$1/bin" 2>/dev/null)" = asdlc ] &&
+        [ "$(readlink "$1/bin/asdlc")" = ../venv/bin/asdlc ] &&
+        [ -f "$1/venv/pyvenv.cfg" ]
+}
+
+# The marker of the copy named $1, which may be replacing the one at $2.
+marker() {
+    echo "$1"
+    {
+        if is_session_copy "$2"; then
+            if [ -f "$2/.asdlc-copy" ]; then
+                grep '^process ' "$2/.asdlc-copy"
+            else
+                echo "process unknown"
+            fi
+        fi
+        case "${CLAUDE_PID:-}" in
+        '' | *[!0-9]*) echo "process unknown" ;;
+        *) echo "process $CLAUDE_PID" ;;
+        esac
+    } | sort -u
+    if [ -e /proc/self/ns/pid ]; then
+        echo "host $(uname -n)"
+        echo "namespace $(readlink /proc/self/ns/pid)"
+    fi
 }
 
 mode="${1:-}"
 input="$(cat)"
 
-[ "$mode" = restore ] || command -v uv >/dev/null 2>&1 ||
-    fail "uv is not installed: https://docs.astral.sh/uv/"
-
-plugin="${CLAUDE_PLUGIN_ROOT:?CLAUDE_PLUGIN_ROOT is not set}"
-data="${CLAUDE_PLUGIN_DATA:?CLAUDE_PLUGIN_DATA is not set}/asdlc"
-venv="$data/venv"
-stamp="$data/installed"
-lock="$data/lock"
-
-# In a checkout the working tree is the source, and it changes without its version
-# changing, so it is installed every time. An installed plugin is installed once for
-# each version of plugin.json and each commit `ref` names: `ref` is a branch until a
-# release, and the branch moves without the version moving. It installs that commit,
-# so the stamp says what is installed. When git cannot reach the repository, an
-# install already there is kept. An install is also made again when its Python has
-# gone: the command in it is then still there, and cannot be run.
-root="$(cd "$plugin/../.." 2>/dev/null && pwd)"
-checkout=""
-wanted=""
-if [ "$mode" = restore ]; then
-    [ -x "$venv/bin/asdlc" ] || fail "Nothing is installed yet. Start a new session"
-    [ -x "$venv/bin/python" ] ||
-        fail "$venv/bin/python is missing. Start a new session"
-elif [ -f "$root/pyproject.toml" ] && [ -d "$root/src/asdlc" ]; then
-    checkout="$root"
-    source="$data/source"
-else
-    version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-        "$plugin/.claude-plugin/plugin.json" | head -n 1)"
-    [ -n "$version" ] || fail "$plugin/.claude-plugin/plugin.json names no version"
-    commit="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$repository" "$ref" 2>/dev/null |
-        sed -n 's/^\([0-9a-f]\{40,64\}\)[[:space:]].*/\1/p' | head -n 1)"
-    source="git+$repository@${commit:-$ref}"
-    wanted="$version${commit:+ $commit}"
-    if [ -z "$commit" ] && [ -x "$venv/bin/asdlc" ] && [ -x "$venv/bin/python" ] &&
-        [ -s "$stamp" ]; then
-        wanted="$(cat "$stamp")"
-    fi
+resume=""
+if [ "$mode" != restore ] && printf '%s' "$input" |
+    grep -q '"source"[[:space:]]*:[[:space:]]*"resume"'; then
+    resume=yes
 fi
 
-mkdir -p "$data" || fail "Could not make $data"
+# What the session is told about a command that is not its folder's own.
+note=""
+unrevoked=""
 
-# One install at a time: two sessions starting together must not copy a folder the
-# other is still writing. A lock whose owner has gone is taken over.
+# Remove the session's grants, when this start is a resume. It is tried once.
+revoke() {
+    [ -n "$resume" ] || return 0
+    resume=""
+    asdlc="$("${CLAUDE_PLUGIN_ROOT:-}/scripts/command")"
+    # stdout is for the systemMessage alone.
+    [ -x "$asdlc" ] && printf '%s' "$input" | "$asdlc" hook run revoke >&2 &&
+        return 0
+    unrevoked="A grant was not removed. Start a new session with uv installed and the network up"
+    return 1
+}
+
+fail() {
+    echo "asdlc: the command was not installed for this session, so its lint and its guard will not run. $1" >&2
+    [ -z "$note" ] || echo "asdlc: $note" >&2
+    revoke || echo "asdlc: $unrevoked" >&2
+    exit 1
+}
+
+# Whether the environment $1 has a command that can be run. Its Python can go.
+runnable() {
+    [ -x "$1/bin/asdlc" ] && [ -x "$1/bin/python" ]
+}
+
+exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+# Remove $1, and fail when it is still there: `mv` onto a folder that is there
+# moves the source inside it.
+remove() {
+    rm -rf "$1" 2>/dev/null
+    ! exists "$1"
+}
+
+plugin="${CLAUDE_PLUGIN_ROOT:?CLAUDE_PLUGIN_ROOT is not set}"
+plugin="${plugin%/}"
+data="${CLAUDE_PLUGIN_DATA:?CLAUDE_PLUGIN_DATA is not set}/asdlc"
+own="$("$plugin/scripts/command" folder)" || fail "$plugin/scripts/command failed"
+venv="$own/venv"
+lock="$data/lock"
+
+# The environment `scripts/command` gives, for this folder or, with an empty
+# argument, for one with no environment of its own.
+chosen() {
+    path="$(CLAUDE_PLUGIN_ROOT="$1" "$plugin/scripts/command")"
+    printf '%s\n' "${path%/bin/asdlc}"
+}
+
+root="$(cd "$plugin/../.." 2>/dev/null && pwd)"
+checkout=""
+commit=""
+if [ -f "$root/pyproject.toml" ] && [ -d "$root/src/asdlc" ]; then
+    checkout="$root"
+elif [ "$mode" != restore ]; then
+    # Claude Code names the folder for the commit, and for a git-subdir source adds
+    # `-` and a hash.
+    name="${plugin##*/}"
+    commit="${name%%-*}"
+    case $commit in
+    *[!0-9a-f]*) commit="" ;;
+    esac
+    [ "${#commit}" -ge 12 ] ||
+        fail "The plugin's folder, $plugin, is not named for a commit. Update or reinstall the plugin"
+fi
+
+mkdir -p "$data/by" || fail "Could not make $data/by"
+# A folder that sessions still start from is not removed below.
+[ ! -d "$own" ] || touch "$own"
+
+# One install at a time: two sessions starting together must not write one
+# environment. A lock whose owner has gone is taken over. After two minutes the
+# session stops waiting, writes nothing in the data folder, and uses what is there.
+held=""
 waited=0
 until mkdir "$lock" 2>/dev/null; do
     owner="$(cat "$lock/pid" 2>/dev/null)"
@@ -89,37 +192,132 @@ until mkdir "$lock" 2>/dev/null; do
         continue
     fi
     waited=$((waited + 1))
-    [ "$waited" -le 240 ] || fail "Another session has held $lock for two minutes"
+    if [ "$waited" -gt 240 ]; then
+        held="Another session has held $lock for two minutes"
+        break
+    fi
     sleep 0.5
 done
-echo "$$" >"$lock/pid"
-trap 'rm -rf "$lock"' EXIT
+if [ -z "$held" ]; then
+    echo "$$" >"$lock/pid"
+    trap 'rm -rf "$lock"' EXIT
+fi
 
-if [ "$mode" != restore ] &&
-    { [ -z "$wanted" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$wanted" ] ||
-        [ ! -x "$venv/bin/asdlc" ] || [ ! -x "$venv/bin/python" ]; }; then
-    if [ ! -x "$venv/bin/python" ]; then
-        rm -rf "$venv"
-        problem="$(uv venv --quiet --no-project --relocatable --managed-python \
-            --python 3.15 "$venv" 2>&1)" ||
-            fail "uv could not make an environment on Python 3.15: $problem"
+# Move the complete environment $1 into the folder's place.
+place() {
+    remove "$venv.old" || return 1
+    if exists "$venv"; then
+        mv "$venv" "$venv.old" || return 1
+    fi
+    if exists "$venv" || ! mv "$1" "$venv"; then
+        exists "$venv" || mv "$venv.old" "$venv"
+        return 1
+    fi
+    rm -rf "$venv.old"
+}
+
+# Install this folder's command. When it cannot, say why in $problem and leave the
+# folder's environment as it was.
+install_own() {
+    command -v uv >/dev/null 2>&1 || {
+        problem="uv is not installed: https://docs.astral.sh/uv/"
+        return 1
+    }
+    new="$venv.new"
+    mkdir -p "$own" && remove "$new" || {
+        problem="Could not make way for $new"
+        return 1
+    }
+    # A checkout starts from what it has, so that one with no network still installs.
+    if [ -n "$checkout" ] && runnable "$venv"; then
+        cp -R "$venv" "$new" || {
+            problem="Could not copy $venv"
+            return 1
+        }
+    else
+        output="$(uv venv --quiet --no-project --relocatable --managed-python \
+            --python 3.15 "$new" 2>&1)" || {
+            problem="uv could not make an environment on Python 3.15: $output"
+            return 1
+        }
     fi
     if [ -n "$checkout" ]; then
         # Build from a copy of what the build reads. Building in the working tree
         # writes there, and sessions that start together, each with a lock of its
         # own, would write over each other.
+        source="$data/source"
         rm -rf "$source"
         mkdir -p "$source" &&
             cp "$checkout/pyproject.toml" "$checkout/README.md" "$source/" &&
-            cp -R "$checkout/src" "$source/src" ||
-            fail "Could not copy the package's source from $checkout"
+            cp -R "$checkout/src" "$source/src" || {
+            problem="Could not copy the package's source from $checkout"
+            return 1
+        }
+    else
+        source="git+$repository@$commit"
     fi
-    problem="$(uv pip install --quiet --python "$venv/bin/python" \
-        --reinstall-package asdlc "$source" 2>&1)" ||
-        fail "uv could not install it from ${checkout:-$source}: $problem"
-    [ -x "$venv/bin/asdlc" ] ||
-        fail "Installing from ${checkout:-$source} left no asdlc command"
-    echo "$wanted" >"$stamp"
+    output="$(uv pip install --quiet --python "$new/bin/python" \
+        --reinstall-package asdlc "$source" 2>&1)" || {
+        problem="uv could not install it from ${checkout:-$source}: $output"
+        return 1
+    }
+    runnable "$new" || {
+        problem="Installing from ${checkout:-$source} left no asdlc command"
+        return 1
+    }
+    place "$new" || {
+        problem="Could not move $new to $venv"
+        return 1
+    }
+    touch "$own/installed" || {
+        problem="Could not write $own/installed"
+        return 1
+    }
+}
+
+earlier() {
+    note="This session could not install the command of its plugin folder, so it uses the one in $1, from an earlier install, and a fix to a hook may not apply. The install is tried again when a session next starts. $2"
+}
+
+if [ "$mode" = restore ]; then
+    venv="$(chosen "$plugin")"
+    if ! runnable "$venv"; then
+        [ ! -x "$own/venv/bin/asdlc" ] ||
+            fail "$own/venv/bin/python is missing. Start a new session"
+        fail "Nothing is installed yet. Start a new session"
+    fi
+elif [ -n "$held" ]; then
+    # This folder's own installed command needs nothing written and no word, unless
+    # it is a checkout's, which this start should have installed again.
+    if [ -n "$checkout" ] || [ ! -f "$own/installed" ] || ! runnable "$venv"; then
+        venv="$(chosen "$plugin")"
+        runnable "$venv" || fail "$held"
+        earlier "$venv" "$held"
+    fi
+else
+    # A marker stands for a command that runs.
+    runnable "$venv" || rm -f "$own/installed"
+    if [ -n "$checkout" ] || [ ! -f "$own/installed" ]; then
+        if ! install_own; then
+            rm -rf "$venv.new"
+            if [ -f "$own/installed" ]; then
+                earlier "$venv" "$problem"
+            else
+                # Not marked, so the next start tries again and takes this path again.
+                from="$(chosen "")"
+                if runnable "$from"; then
+                    mkdir -p "$own" && remove "$venv.new" &&
+                        cp -R "$from" "$venv.new" && place "$venv.new" || {
+                        note="The hooks use the command at $("$plugin/scripts/command"), from an earlier install"
+                        fail "$problem. Could not copy $from to $venv"
+                    }
+                else
+                    runnable "$venv" || fail "$problem"
+                fi
+                earlier "$venv" "$problem"
+            fi
+        fi
+    fi
 fi
 
 # The session's own copy. Its bin holds asdlc alone, so the environment's python
@@ -129,18 +327,50 @@ session="$(printf '%s' "$input" |
     head -n 1)"
 temp="${TMPDIR:-/tmp}"
 temp="${temp%/}"
-copy="$temp/asdlc-${session:-$$}"
+name="asdlc-${session:-$$}"
+copy="$temp/$name"
 
-# Copies that sessions left behind more than a week ago.
-find "$temp" -maxdepth 1 -name 'asdlc-*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+# Built under a name of its own, so that nothing has to be removed to make room.
+# The marker goes in first: a half-built folder then says what it is.
+built="$(mktemp -d "$temp/$name.new.XXXXXX")" &&
+    marker "$name" "$copy" >"$built/.asdlc-copy" &&
+    mkdir "$built/bin" &&
+    cp -R "$venv" "$built/venv" &&
+    ln -s ../venv/bin/asdlc "$built/bin/asdlc" ||
+    fail "Could not copy it to $temp"
 
-rm -rf "$copy" "$copy.new"
-mkdir -p "$copy.new/bin" &&
-    cp -R "$venv" "$copy.new/venv" &&
-    ln -s ../venv/bin/asdlc "$copy.new/bin/asdlc" &&
-    mv "$copy.new" "$copy" ||
-    fail "Could not copy it to $copy"
+if is_session_copy "$copy"; then
+    rm -rf "$copy" 2>/dev/null
+fi
+# Looked at first: `mv` onto a folder, or a link to one, moves the new one inside it.
+if [ -e "$copy" ] || [ -L "$copy" ]; then
+    copy="$built"
+else
+    mv "$built" "$copy" || fail "Could not copy it to $copy"
+fi
 
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
     echo "export PATH=\"$copy/bin:\$PATH\"" >>"$CLAUDE_ENV_FILE"
 fi
+
+# Other folders' environments that no session has started from for 30 days. Only
+# now that this folder has its command, and never the last one installed.
+if [ -z "$held" ] && runnable "$own/venv"; then
+    touch "$own"
+    last="$(chosen "")"
+    for folder in "$data"/by/*; do
+        [ -d "$folder" ] && [ "$folder" != "$own" ] && [ "$folder/venv" != "$last" ] ||
+            continue
+        [ -z "$(find "$folder" -maxdepth 0 -mtime +30 2>/dev/null)" ] ||
+            rm -rf "$folder"
+    done
+fi
+
+# The session has a command from here, so it exits 0 and Claude Code reads this.
+revoke || note="${note:+$note. }$unrevoked"
+if [ -n "$note" ]; then
+    note="$(printf '%s' "asdlc: $note" | tr '\n\r\t' '   ' | tr -d '\000-\037' |
+        sed 's/\\/\\\\/g; s/"/\\"/g')"
+    printf '{"systemMessage": "%s"}\n' "$note"
+fi
+exit 0
