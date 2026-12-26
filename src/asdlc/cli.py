@@ -288,6 +288,19 @@ def _fetched(options: Options, must: bool) -> float:
     return deadline
 
 
+def _brought_in(root: Path, id: str, deadline: float) -> None:
+    """Bring the branch of the task a command names in from the remote.
+
+    The fetch before this follows the clone's settings, which in a single-branch
+    or `--depth 1` clone leave the branch out. It has until `deadline`, which it
+    shares with that fetch. A repository with no remote is not asked.
+    """
+    if not git.has_remote(root):
+        return
+    if not git.fetch_branch(root, branch_of(id), deadline - time.monotonic()):
+        raise _fail("could not fetch from the remote", FAILED)
+
+
 def _remote_library(
     options: Options,
 ) -> tuple[tuple[Document, ...], tuple[Finding, ...], str | None]:
@@ -509,6 +522,7 @@ def read_start(root: Path, id: str) -> build.Found:
         left=None if left is None else tuple(build.Commit(*row) for row in left),
         behind=left is not None and git.lacks(root, branch, theirs),
         left_merge=left is not None and git.holds_merge(root, f"{main}..{branch}"),
+        stale=left is not None and git.lacks(root, branch, main),
         merging=merging,
         conflicts=git.conflicts(root) if merging else (),
     )
@@ -541,7 +555,9 @@ def _carry_out(root: Path, start: build.Start) -> str:
     branch off the remote again, while the remote still has this start's commit.
     """
     task = start.task
-    if start.reuse:
+    if start.stale:
+        moved = git.switch_at(root, task.branch, git.REMOTE_MAIN)
+    elif start.reuse:
         moved = git.switch(root, task.branch)
     else:
         moved = git.switch_new(root, task.branch, git.REMOTE_MAIN)
@@ -963,8 +979,9 @@ def _replay(
 ) -> evals.Outcome:
     """Run one case in copies of its own, and judge what the run left.
 
-    A first copy shows the checks do not pass untouched. A second is run in. A
-    third is never touched, and says what the second started as.
+    A first copy shows the programs the checks name are there and the checks do
+    not pass untouched. A second is run in. A third is never touched, and says
+    what the second started as.
 
     The outcome is given to `append` before the copies are removed. So is the one
     of a run interrupted after its program started and before that.
@@ -1015,6 +1032,10 @@ def _replay(
             _whole(untouched, clean)
             if not copies.write_files(untouched, graded):
                 return refused("a grading file would be written outside the copy")
+            named = evals.program_names(case.checks, str(untouched))
+            found = copies.present([name for name, _ in named], untouched, env)
+            if why := evals.missing_refusal(named, found):
+                return refused(why)
             checked = [_run_check(line, untouched, env) for line in case.checks]
             if why := evals.untouched_refusal(checked):
                 return refused(why)
@@ -1239,16 +1260,16 @@ def eval_show(options: Options) -> None:
 @universal
 def eval_new(options: Options, name: str, number: int) -> None:
     """Write an eval case from a merged pull request, for a person to read over."""
-    root, ref = _repository(options)
     if not scaffold.well_named(name):
         raise click.UsageError(f"'{name}' is not lowercase words joined by hyphens")
+    _fetched(options, must=False)
+    root, ref = _repository(options)
     checks = build.check_lines(git.file_at(root, ref, build.CHECKS))
     if not checks:
         raise _fail(
             f"main has no {build.CHECKS}, so there is nothing to judge a run by",
             FAILED,
         )
-    _fetched(options, must=False)
     read = github.merged_pull(root, number)
     if read is None:
         raise _fail(
@@ -1638,7 +1659,7 @@ def task_start(options: Options, id: str, resume: bool) -> None:
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
     documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _note(options, f"read {len(documents)} documents at {git.REMOTE_MAIN}")
@@ -1850,7 +1871,7 @@ def task_stop(options: Options, id: str, message: str) -> None:
             f"{build.MESSAGE_LIMIT}"
         )
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
     documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _warn_of(findings, git.REMOTE_MAIN)

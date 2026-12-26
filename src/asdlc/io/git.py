@@ -485,6 +485,21 @@ def switch_from_remote(root: Path, branch: str) -> bool:
     return True
 
 
+def switch_at(root: Path, branch: str, ref: str) -> bool:
+    """Put a local branch at `ref` with no upstream and switch to it.
+
+    The branch may be the one that is checked out. False when git refuses the
+    switch, which leaves the branch where it was. An upstream the branch had is
+    removed after the switch, where git can write its configuration: see
+    `switch_from_remote`.
+    """
+    made = _git(root, "switch", "--quiet", "--no-track", "--force-create", branch, ref)
+    if made is None:
+        return False
+    _git(root, "branch", "--quiet", "--unset-upstream", branch)
+    return True
+
+
 def move_branch(root: Path, branch: str, commit: str) -> bool:
     """Move a local branch that is not checked out to a commit.
 
