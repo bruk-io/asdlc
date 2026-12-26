@@ -105,10 +105,33 @@ def test_branches_and_merges_are_read_from_git(repository):
     run_git(repository, "commit", "-q", "-m", "code")
     run_git(repository, "switch", "-q", "main")
     assert git.branches(repository) == {"main", "task/claims/01-a"}
-    assert git.merge_subjects(repository, "main") == ()
+    assert git.merges(repository, "main") == ()
     subject = "Merge pull request #4 from o/task/claims/01-a"
     run_git(repository, "merge", "-q", "--no-ff", "-m", subject, "task/claims/01-a")
-    assert git.merge_subjects(repository, "main") == (subject,)
+    assert git.merges(repository, "main") == ((subject, ("app.py",)),)
+
+
+def test_a_branch_is_within_a_ref_when_no_ref_of_it_holds_more(remote):
+    def ahead(branch):
+        run_git(remote, "switch", "-q", "-c", branch, "main")
+        commit_files(remote, {f"{branch}.py": "x = 1\n"}, branch)
+        run_git(remote, "switch", "-q", "main")
+
+    for branch in ("here", "there"):
+        ahead(branch)
+    run_git(remote, "push", "-q", "origin", "there", "main:level")
+    run_git(remote, "branch", "-q", "-D", "there")
+    run_git(remote, "branch", "-q", "level", "main")
+
+    within = git.branches_within(remote, "origin/main")
+
+    assert {"main", "level"} <= within
+    assert not {"here", "there"} & within
+    # A local branch with work counts, whatever the remote has it at.
+    run_git(remote, "switch", "-q", "level")
+    commit_files(remote, {"more.py": "x = 1\n"}, "more")
+    assert "level" not in git.branches_within(remote, "origin/main")
+    assert git.branches_within(remote, "no-such-ref") == frozenset()
 
 
 def test_each_merge_on_the_line_comes_with_its_subject_and_files(repository):
