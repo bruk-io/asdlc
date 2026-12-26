@@ -2242,7 +2242,10 @@ def _guard_hook() -> None:
         if not _uses_asdlc(root, on_main):
             continue  # not a repository that uses asdlc, so there is nothing to guard
         name = git.current_branch(root)
-        changed, _ = git.changed_since(root, ref)
+        changed, said = git.changed_since(root, ref)
+        if said is not None:
+            click.echo(hook_text.unjudged_denial(undiffed(name, ref, said)))
+            return  # a hook writes one answer at most
         found = guard(name, changed, on_main)
         denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
         if denied:
