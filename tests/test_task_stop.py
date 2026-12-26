@@ -14,6 +14,7 @@ from click.testing import CliRunner
 
 from asdlc.cli import cli
 from asdlc.domain.build import ROOM as COMMENT_ROOM
+from asdlc.io.git import changed_since
 from tests.conftest import (
     NARROW,
     UNREADABLE,
@@ -237,6 +238,52 @@ def test_a_branch_that_changes_no_file_is_refused(started, gh):
     assert done.exit_code == 1, done.output
     assert "changes no file" in done.stderr
     assert comments(gh) == []
+
+
+def test_a_diff_that_fails_before_main_is_merged_refuses_the_stop(started, gh):
+    build(started, status="ok = True\n")
+    other = second_clone(started)
+    # The same files and no history in common, so the diff has no merge base.
+    unrelated = git(other, "commit-tree", "-m", "unrelated", "HEAD^{tree}").strip()
+    git(other, "push", "-q", "--force", "origin", f"{unrelated}:main")
+    before, mine = theirs(started), head(started)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    for words in (f"'{BRANCH}'", "origin/main", "no merge base"):
+        assert words in done.stderr
+    assert "changes no file" not in done.stderr
+    assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
+    assert held_pulls(gh)[0]["draft"] is True
+
+
+def test_a_diff_that_fails_after_main_is_merged_runs_no_check(
+    started, gh, tmp_path, monkeypatch
+):
+    ran = tmp_path / "ran"
+    checks_on_main(started, f"touch '{ran}'\n")
+    build(started, status="ok = True\n")
+    before = theirs(started)
+    # git has a merge base once main is merged in, so no repository fails only
+    # this read: the first call is real and the next gives a failure.
+    real, reads = changed_since, []
+
+    def second_fails(*args):
+        reads.append(args)
+        return real(*args) if len(reads) == 1 else ((), "fatal: no merge base")
+
+    monkeypatch.setattr("asdlc.io.git.changed_since", second_fails)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert len(reads) == 2
+    for words in (f"'{BRANCH}'", "origin/main", "fatal: no merge base"):
+        assert words in done.stderr
+    assert "changes no file" not in done.stderr
+    assert (theirs(started), comments(gh), ran.exists()) == (before, [], False)
+    assert held_pulls(gh)[0]["draft"] is True
 
 
 def test_an_untracked_file_refuses_the_stop(started, gh):
