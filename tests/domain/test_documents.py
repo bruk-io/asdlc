@@ -548,6 +548,40 @@ def test_an_indented_run_does_not_close_a_fence_read_from_the_start_of_a_line():
     assert documents.fences(["~~~", "  ~~~"]) == (frozenset({0, 1}), "~~~")
 
 
+INLINE = "```just check``` exits 0."
+
+
+@pytest.mark.parametrize(
+    ("line", "indented"),
+    [(INLINE, False), (INLINE, True), (f"  {INLINE}", True), (f"\t{INLINE}", True)],
+)
+def test_a_line_of_inline_backticks_opens_no_fence(line, indented):
+    lines = [line, "text"]
+    assert documents.fences(lines, indented=indented) == (frozenset(), None)
+
+
+@pytest.mark.parametrize("indented", [False, True])
+def test_a_line_of_inline_backticks_closes_no_fence(indented):
+    lines = ["```", INLINE, "text"]
+    assert documents.fences(lines, indented=indented) == (frozenset({0, 1, 2}), "```")
+    closed = documents.fences([*lines, "```", "after"], indented=indented)
+    assert closed == (frozenset({0, 1, 2, 3}), None)
+
+
+def test_every_requirement_after_a_line_of_inline_backticks_is_read():
+    text = SPEC_FRONT + f"# A\n### R1: a\n{INLINE}\n### R2: b\n### R3: c\n"
+    document, findings = documents.parse("intent/x/spec.md", text)
+    assert findings == ()
+    assert [item.number for item in document.items] == [1, 2, 3]
+
+
+def test_a_line_of_inline_backticks_in_a_fence_does_not_end_it():
+    text = SPEC_FRONT + "# A\n```\n```x``` y\n### R9: e\n```\n"
+    document, findings = documents.parse("intent/x/spec.md", text)
+    assert findings == ()
+    assert document.items == ()
+
+
 @pytest.mark.parametrize("run", ["~~~", "~~~~", "````", "`````"])
 @pytest.mark.parametrize("kind", ["intent", "spec"])
 def test_a_long_or_tilde_fence_never_closed_is_a_finding(kind, run):
