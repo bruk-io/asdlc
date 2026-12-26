@@ -1423,3 +1423,15 @@ def test_what_comes_before_a_fault_in_a_line_still_counts(rest):
 
 def test_a_line_that_takes_too_much_reading_does_not_raise():
     assert commits_before_push("$((" * 5000) == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x=$(case $(uname) in D) echo 1;; *) echo 0;; esac) git push -u origin HEAD",
+        "$(case x in a) (echo) esac) git push",
+        "$(case x in\na)\necho\n;;\nesac) git push",
+    ],
+)
+def test_a_push_after_a_case_in_a_substitution_is_judged(line):
+    assert push_folders(line) == ("",)

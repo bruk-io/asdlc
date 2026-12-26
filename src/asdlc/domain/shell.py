@@ -875,6 +875,8 @@ class _Reading:
     # Read all a line runs, so the backticks and what a here-document expands
     # too, which `pushes` does not.
     everything: bool = False
+    # Whether the `)` that ends a pattern of a `case` is told from other ones.
+    patterns: bool = True
     pushes: list[ReadPush] = field(default_factory=list)
     where: _Where = _Where()
     offset: int = 0  # where the script being read starts in the line as given
@@ -919,7 +921,8 @@ class _Scopes:
         where = self.reading.where
         # A `cd` in a subshell or in the body of a function ends with it.
         back = where if closer == ")" or self.body else None
-        scope = _Scope(closer, back, where, where, pattern=closer == "esac")
+        pattern = closer == "esac" and self.reading.patterns
+        scope = _Scope(closer, back, where, where, pattern=pattern)
         self.stack.append(scope)
         self.subshells += closer == ")"
         self.body = False
@@ -1181,7 +1184,11 @@ def _read_commands(
                     scopes.body, operator, end = True, "()", closes.end()
                 else:
                     scopes.open(")")
-            elif operator == ")" and scopes.stack[-1].closer == "esac":
+            elif (
+                operator == ")"
+                and scopes.stack[-1].closer == "esac"
+                and reading.patterns
+            ):
                 scopes.stack[-1].pattern = False  # it ends a pattern of a `case`
             elif operator == ")" and scopes.subshells:
                 scopes.close_subshell()
@@ -1195,7 +1202,7 @@ def _read_commands(
                 # `;;`, `;&` and `;|` end an arm of a `case`: a pattern is next.
                 if operator == ";" and line.startswith((";", "&", "|"), end):
                     arm = scopes.stack[-1]
-                    arm.pattern = arm.closer == "esac"
+                    arm.pattern = arm.closer == "esac" and reading.patterns
             if operator == "\n":
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
@@ -1489,13 +1496,13 @@ class Push(NamedTuple):
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
 
 
-def read_pushes(command: str) -> tuple[ReadPush, ...]:
+def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
     """Give every push of the second reading, a lone plain one included.
 
     Give nothing for a line it cannot read or that takes too much reading.
     Never raise.
     """
-    reading = _Reading()
+    reading = _Reading(patterns=patterns)
     try:
         _read_commands(command, 0, reading, "", False)
     except Exception:  # a fault in this reading must not lose today's answer
@@ -1509,9 +1516,20 @@ def pushes(command: str) -> tuple[Push, ...]:
     Those from the folder `push_folder` gives come first. The second reading
     adds no folder to that one when all it finds is one plain push, and nothing
     when the line takes too much reading. Never raise.
+
+    A line that gives no push is read again with the `)` of a `case` pattern
+    taken to close what is open. That reads the line wrongly, but what follows a
+    `$(case ...)` is then not plain, and `push_folder`, which splits at the `;`
+    of a `case`, may see no push there.
     """
     today = push_folder(command)
-    found = read_pushes(command)
+    return _given(today, read_pushes(command)) or _given(
+        today, read_pushes(command, patterns=False)
+    )
+
+
+def _given(today: str | None, found: tuple[ReadPush, ...]) -> tuple[Push, ...]:
+    """Put what `push_folder` gives and the pushes of a second reading together."""
     if len(found) == 1 and found[0].plain and found[0].dash_c != today:
         found = ()
     given = [Push(push.dash_c, push.words) for push in found]
