@@ -9,11 +9,14 @@ from asdlc.domain.evals import (
     Merged,
     Outcome,
     Run,
+    Span,
     command,
+    counted,
     drafted,
     ended,
     environment,
     installed_plugin,
+    interrupted,
     isolation_problem,
     outside,
     rate,
@@ -22,6 +25,7 @@ from asdlc.domain.evals import (
     run_limit,
     runs,
     settings_problem,
+    span,
     suites,
     written,
 )
@@ -77,6 +81,31 @@ def merged(task: str | None = None, branch: str = "fix/a") -> Merged:
         ("M", "web/button.test.ts"),
     )
     return Merged(7, branch, "Fix a", "Because.", "s", "m", changed, task)
+
+
+@pytest.mark.parametrize("bases", [("b1",), ("b1", "b2")])
+@pytest.mark.parametrize(
+    "merged_parents",
+    [(), ("own", "stacked-on")],
+    ids=["no merge commit", "merged only another branch"],
+)
+def test_a_branch_not_given_main_starts_where_it_left_it(merged_parents, bases):
+    found = span("left", "m", "tip", bases, merged_parents, ("main1", "main2"))
+
+    assert found == Span("left", "m^1", "m")
+
+
+def test_a_branch_given_main_starts_at_the_one_best_common_commit():
+    found = span("left", "m", "tip", ("main2",), ("own", "main2"), ("main2", "main1"))
+
+    assert found == Span("main2", "main2", "tip")
+
+
+def test_a_branch_given_main_with_two_best_common_commits_is_refused():
+    found = span("left", "m", "tip", ("b1", "b2"), ("own", "main1"), ("main1",))
+
+    assert isinstance(found, str)
+    assert "b1, b2" in found
 
 
 def test_a_case_from_a_pull_request_grades_with_the_tests_it_added_or_changed():
@@ -184,6 +213,34 @@ def test_a_change_is_outside_unless_a_pattern_or_a_folder_covers_it():
     assert outside(changed, ["src/a.py", "cases/", "docs/*.md"]) == ("justfile",)
 
 
+def test_an_entry_with_brackets_covers_the_path_it_spells():
+    assert outside(["app/[id]/page.tsx"], ["app/[id]/page.tsx"]) == ()
+
+
+def test_an_entry_with_brackets_is_still_read_as_a_set():
+    changed = ["app/i/page.tsx", "app/d/page.tsx"]
+
+    assert outside(changed, ["app/[id]/page.tsx"]) == ()
+
+
+def test_an_entry_with_brackets_covers_no_other_file():
+    changed = ["app/x/page.tsx"]
+
+    assert outside(changed, ["app/[id]/page.tsx"]) == ("app/x/page.tsx",)
+
+
+def test_a_drafted_case_allows_each_file_the_pull_request_changed():
+    names = ("app/[id]/page.tsx", 'say "hi".txt', "back\\slash.txt", "a\ttab.txt")
+    changed = tuple(("M", name) for name in names)
+    pull = Merged(7, "fix/a", "Fix a", "Because.", "s", "m", changed, None)
+
+    case = read("a", written(drafted("a", pull, ("just check",))))
+
+    assert isinstance(case, Case)
+    assert case.may_change == names
+    assert outside(names, case.may_change) == ()
+
+
 def test_a_run_not_made_did_not_pass():
     assert rate([Outcome("a", "passed"), Outcome("b", "failed")], 4) == 0.25
 
@@ -215,6 +272,60 @@ def test_a_suite_is_judged_over_the_runs_it_was_asked_for():
     assert (second.at, second.rate, second.cost) == (200, 0.5, 0.5)
 
 
+def line(verdict: str, at: int, suite: int = 100, asked: int = 6) -> Run:
+    return Run(suite, asked, at, "a", verdict, 0.5, "why", "m", "1.0")
+
+
+def not_recorded(at: int, suite: int = 100, asked: int = 6) -> Run:
+    return Run(suite, asked, at, "not recorded", "not run", 0, "", "", "")
+
+
+def test_a_run_skipped_after_a_refusal_is_given_as_not_recorded():
+    held = [line("passed", at) for at in (101, 102, 103)] + [line("refused", 104)]
+
+    every = counted(held)
+
+    assert every == (*held, not_recorded(104), not_recorded(104))
+    assert sum(run.verdict == "passed" for run in every) == 3
+
+
+def test_a_run_an_interrupted_suite_did_not_reach_is_given_the_same_way():
+    held = [line("passed", at) for at in (101, 102, 103)] + [line("failed", 104)]
+
+    assert counted(held) == (*held, not_recorded(104), not_recorded(104))
+
+
+@pytest.mark.parametrize("asked", [2, 1])
+def test_a_suite_with_all_its_lines_gets_nothing_added(asked):
+    held = (line("passed", 101, asked=asked), line("failed", 102, asked=asked))
+
+    assert counted(held) == held
+
+
+def test_each_suite_is_filled_in_by_what_it_was_asked_for_oldest_first():
+    older = line("passed", 101, asked=2)
+    newer = line("refused", 201, suite=200, asked=3)
+    filled = not_recorded(201, suite=200, asked=3)
+
+    every = counted([newer, older])
+
+    assert every == (older, not_recorded(101, asked=2), newer, filled, filled)
+
+
+def test_the_share_of_one_suite_that_passed_is_its_rate():
+    held = [line("passed", 101), line("passed", 102), line("refused", 103)]
+
+    every = counted(held)
+
+    assert sum(run.verdict == "passed" for run in every) / len(every) == (
+        suites(held)[0].rate
+    )
+
+
+def test_no_lines_give_no_runs():
+    assert counted([]) == ()
+
+
 @pytest.mark.parametrize(
     "change", [{"cost": "0.5"}, {"asked": None}, {"at": "now"}, {"why": 1}]
 )
@@ -222,3 +333,11 @@ def test_a_line_edited_to_hold_the_wrong_thing_is_not_a_run(change):
     line = json.dumps(json.loads(recorded(run_of("a", "passed"))) | change)
 
     assert runs(line) == ((), 1)
+
+
+@pytest.mark.parametrize(("cost", "held"), [(0.25, 0.25), (0.0, 0.0), (None, 5.0)])
+def test_an_interrupted_run_failed_at_the_known_cost_or_the_limit(cost, held):
+    outcome = interrupted("a", cost, 5.0, "m-1")
+
+    assert outcome == Outcome("a", "failed", held, "interrupted", "m-1")
+    assert rate([outcome], 1) == 0

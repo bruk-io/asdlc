@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import tempfile
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,11 +22,16 @@ class Ran:
     err: str
 
 
-def _git(root: Path, *args: str) -> str | None:
+def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
     done = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True
+        ["git", "-C", str(root), *args], capture_output=True, text=True, env=env
     )
     return done.stdout if done.returncode == 0 else None
+
+
+def is_shallow(root: Path) -> bool:
+    """Say whether the repository holds only part of its history."""
+    return _git(root, "rev-parse", "--is-shallow-repository") == "true\n"
 
 
 def has_remote(root: Path) -> bool:
@@ -63,14 +69,107 @@ def fetch(root: Path, limit: float = FETCH_LIMIT) -> bool:
     return False
 
 
+def _ls_remote(
+    root: Path, targets: Sequence[str], limit: float | None = None
+) -> dict[str, str] | None:
+    """Ask the remote for the refs named in full; give each one it has its commit.
+
+    None when it could not be asked, or gave no answer within `limit` seconds.
+    Git is told not to prompt for credentials, and runs with no terminal to ask
+    on. What it prints goes to a file: a helper it started can outlive it and
+    hold a pipe open, and reading that pipe would wait past the limit.
+    """
+    with tempfile.TemporaryFile() as printed:
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(root), "ls-remote", "origin", *targets],
+                stdin=subprocess.DEVNULL,
+                stdout=printed,
+                stderr=subprocess.DEVNULL,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                start_new_session=True,
+                timeout=limit,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        if done.returncode != 0:
+            return None
+        printed.seek(0)
+        lines = printed.read().decode(errors="replace").splitlines()
+    # A pattern also matches the end of a longer ref, so each name is compared.
+    rows = (line.partition("\t") for line in lines)
+    return {ref: commit for commit, _, ref in rows if ref in targets}
+
+
+def remote_heads(
+    root: Path, names: Sequence[str], limit: float
+) -> frozenset[str] | None:
+    """Give those of the branches named that the remote has; None when unanswered.
+
+    With no names the remote is not asked: `ls-remote` with no pattern lists
+    every ref.
+    """
+    if not names:
+        return frozenset()
+    found = _ls_remote(root, [f"refs/heads/{name}" for name in names], limit)
+    if found is None:
+        return None
+    return frozenset(ref.removeprefix("refs/heads/") for ref in found)
+
+
+def drop_remote_ref(root: Path, branch: str) -> bool:
+    """Remove what the clone holds of a remote's branch; False when git refuses.
+
+    A ref that is not there is no failure.
+    """
+    return _git(root, "update-ref", "-d", f"refs/remotes/origin/{branch}") is not None
+
+
+def fetch_branch(root: Path, branch: str, limit: float) -> bool:
+    """Bring one branch of the remote into the clone; False when that did not work.
+
+    It is brought to `origin/<branch>` whatever the clone's fetch settings cover,
+    and those settings are not changed. When the remote has no such branch, no
+    ref of it is left. Asking and fetching share `limit` seconds. It never asks
+    for credentials, as `fetch` does not.
+    """
+    deadline = time.monotonic() + limit
+    found = remote_heads(root, (branch,), limit)
+    if found is None:
+        return False
+    if branch not in found:
+        return drop_remote_ref(root, branch)
+    refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "fetch", "origin", refspec],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            start_new_session=True,
+            timeout=deadline - time.monotonic(),
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
+
+
+def fetch_refspecs(root: Path) -> tuple[str, ...]:
+    """Give every refspec the clone fetches `origin` by."""
+    listed = _git(root, "config", "--get-all", "remote.origin.fetch") or ""
+    return tuple(line for line in listed.split("\n") if line)
+
+
 def document_texts_at(
     root: Path, ref: str, prefix: str = ""
-) -> tuple[tuple[str, str], ...]:
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
     """Read every Markdown file under `<prefix>intent/` at a ref.
 
-    Each is `(path from the prefix, text)`, the shape `files.document_texts`
-    gives. `prefix` is empty for the repository's root, and otherwise a folder
-    below it that ends in a slash.
+    Give `(path from the prefix, text)` for each that could be read, and
+    `(path from the prefix, reason)` for each that is not UTF-8, the shape
+    `files.document_texts` gives. `prefix` is empty for the repository's root,
+    and otherwise a folder below it that ends in a slash.
 
     It starts two git processes however many files there are: one lists them,
     and one prints the text of each.
@@ -84,16 +183,21 @@ def document_texts_at(
         for about, _, path in entries
         if path.endswith(".md")
     )
-    texts = _texts(root, [id for _, id in found])
-    return tuple(
-        (path.removeprefix(prefix), text)
-        for (path, _), text in zip(found, texts, strict=True)
-        if text is not None
-    )
+    texts: list[tuple[str, str]] = []
+    unreadable: list[tuple[str, str]] = []
+    read = _texts(root, [id for _, id in found])
+    for (path, _), text in zip(found, read, strict=True):
+        if isinstance(text, UnicodeDecodeError):
+            unreadable.append((path.removeprefix(prefix), "not-utf-8"))
+        elif text is not None:
+            texts.append((path.removeprefix(prefix), text))
+    return tuple(texts), tuple(unreadable)
 
 
-def _texts(root: Path, ids: Sequence[str]) -> list[str | None]:
+def _texts(root: Path, ids: Sequence[str]) -> list[str | UnicodeDecodeError | None]:
     """Give the text of each object named, in order; None for one git has not got.
+
+    For one that is not UTF-8 the failure to decode it is given in its place.
 
     One git process prints them all. For each it is asked for, `cat-file --batch`
     prints a line `<object> <type> <size>`, then that many bytes, then a newline;
@@ -108,7 +212,8 @@ def _texts(root: Path, ids: Sequence[str]) -> list[str | None]:
         input="".join(f"{id}\n" for id in ids).encode(),
         capture_output=True,
     )
-    printed, texts, at = done.stdout, [], 0
+    printed, at = done.stdout, 0
+    texts: list[str | UnicodeDecodeError | None] = []
     for _ in ids:
         end = printed.find(b"\n", at)
         about = printed[at:end].split(b" ") if end >= 0 else []
@@ -117,8 +222,12 @@ def _texts(root: Path, ids: Sequence[str]) -> list[str | None]:
             at = end + 1 if end >= 0 else len(printed)
             continue
         after = end + 1 + int(about[2])
-        raw = printed[end + 1 : after].decode()
-        texts.append(raw.replace("\r\n", "\n").replace("\r", "\n"))
+        try:
+            raw = printed[end + 1 : after].decode()
+        except UnicodeDecodeError as error:
+            texts.append(error)
+        else:
+            texts.append(raw.replace("\r\n", "\n").replace("\r", "\n"))
         at = after + 1
     return texts
 
@@ -137,6 +246,35 @@ def repository(folder: Path) -> Path | None:
     """Give the root of the git repository a folder is in; None when it is in none."""
     top = _git(folder, "rev-parse", "--show-toplevel")
     return Path(top.strip()) if top else None
+
+
+def _from_the_folder(folder: Path) -> dict[str, str] | None:
+    """Give the environment in which git answers for the folder it is run in.
+
+    With `GIT_DIR` set and no work tree named, git takes the folder it runs in as
+    the repository's top. `GIT_DIR` is then left out, so git finds the repository
+    from the folder. None is the environment as it is.
+    """
+    if "GIT_WORK_TREE" in os.environ or setting(folder, "core.worktree"):
+        return None
+    return {name: value for name, value in os.environ.items() if name != "GIT_DIR"}
+
+
+def top(folder: Path) -> Path | None:
+    """Give the top of the work tree a folder is in, whatever `GIT_DIR` says.
+
+    None when it is in none, as a folder inside git's own folder is.
+    """
+    env = _from_the_folder(folder)
+    found = _git(folder, "rev-parse", "--show-toplevel", env=env)
+    return Path(found.strip()) if found else None
+
+
+def inside_git_folder(folder: Path) -> bool:
+    """Say whether a folder is inside git's own folder, whatever `GIT_DIR` says."""
+    env = _from_the_folder(folder)
+    answer = _git(folder, "rev-parse", "--is-inside-git-dir", env=env)
+    return (answer or "").strip() == "true"
 
 
 def base(root: Path) -> str | None:
@@ -236,13 +374,37 @@ def file_at(root: Path, ref: str, path: str) -> str | None:
     return _git(root, "show", f"{ref}:{path}")
 
 
-def uncommitted(root: Path) -> tuple[str, ...]:
-    """List the paths with a change that is not committed.
+def utf8_at(root: Path, ref: str, path: str) -> tuple[str | None, bool]:
+    """Give a file's text at a ref, and whether the file is there and is not UTF-8.
 
-    Untracked files are among them, and files git ignores are not. An empty
-    answer is a clean checkout.
+    The pair is the one `files.read_utf8` gives: with no file it is `(None, False)`,
+    and for one that is not UTF-8 `(None, True)`.
     """
-    entries = (_git(root, "status", "--porcelain", "-z") or "").split("\0")
+    try:
+        return file_at(root, ref, path), False
+    except UnicodeDecodeError:
+        return None, True
+
+
+def uncommitted(root: Path) -> tuple[tuple[str, ...], str | None]:
+    """List the paths with a change that is not committed, or say why it cannot.
+
+    The second value is None when git answered. When git exited non-zero it is
+    what git printed on stderr, which can be empty, and there are no paths.
+
+    Untracked files are among them, and files git ignores are not. The user's
+    `status.showUntrackedFiles` does not change the answer. An empty answer is a
+    clean checkout when the second value is None.
+    """
+    done = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "-z"]
+        + ["--untracked-files=normal"],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        return (), done.stderr.strip()
+    entries = done.stdout.split("\0")
     paths: list[str] = []
     renamed_from = False
     for entry in entries:
@@ -250,7 +412,7 @@ def uncommitted(root: Path) -> tuple[str, ...]:
             paths.append(entry[3:])
         # After a rename or a copy, the next entry is the path it came from.
         renamed_from = not renamed_from and bool(set(entry[:2]) & set("RC"))
-    return tuple(paths)
+    return tuple(paths), None
 
 
 def position(root: Path) -> str:
@@ -323,6 +485,37 @@ def switch_from_remote(root: Path, branch: str) -> bool:
     return True
 
 
+def switch_at(root: Path, branch: str, ref: str) -> bool:
+    """Put a local branch at `ref` with no upstream and switch to it.
+
+    The branch may be the one that is checked out. False when git refuses the
+    switch, which leaves the branch where it was. An upstream the branch had is
+    removed after the switch, where git can write its configuration: see
+    `switch_from_remote`.
+    """
+    made = _git(root, "switch", "--quiet", "--no-track", "--force-create", branch, ref)
+    if made is None:
+        return False
+    _git(root, "branch", "--quiet", "--unset-upstream", branch)
+    return True
+
+
+def move_branch(root: Path, branch: str, commit: str) -> bool:
+    """Move a local branch that is not checked out to a commit.
+
+    False when git refuses, as it does for a branch a worktree has checked out.
+    """
+    return _git(root, "branch", "--quiet", "--force", branch, commit) is not None
+
+
+def move_checkout(root: Path, commit: str) -> bool:
+    """Move the checked-out branch to a commit, keeping what is not committed.
+
+    False when git refuses, as it does rather than write over a change.
+    """
+    return _git(root, "reset", "--quiet", "--keep", commit) is not None
+
+
 def lacks(root: Path, branch: str, ref: str) -> bool:
     """Say whether `ref` has a commit that `branch` has not.
 
@@ -353,6 +546,18 @@ def push_claim(root: Path, branch: str) -> Ran:
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     )
     return Ran(done.returncode == 0, done.stdout, done.stderr)
+
+
+def remote_branch(root: Path, branch: str) -> str | None:
+    """Ask the remote itself for the commit it has a branch at.
+
+    Give the commit, `""` when the remote has no such branch, or None when it
+    could not be asked. What the last fetch brought is not read. Git is told not
+    to ask for credentials.
+    """
+    target = f"refs/heads/{branch}"
+    found = _ls_remote(root, (target,))
+    return None if found is None else found.get(target, "")
 
 
 def push(root: Path, branch: str, commit: str, expected: str) -> Ran:
@@ -426,6 +631,15 @@ def delete_remote(root: Path, branch: str, commit: str) -> bool:
     return done.returncode == 0
 
 
+def holds_merge(root: Path, span: str) -> bool:
+    """Say whether a range has a merge commit.
+
+    False when git gives no answer.
+    """
+    counted = _git(root, "rev-list", "--count", "--merges", span)
+    return bool(counted) and int(counted) > 0
+
+
 def commits(root: Path, span: str) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     """Give the commits of a range, oldest first, without merge commits.
 
@@ -471,6 +685,11 @@ def history(root: Path, ref: str) -> tuple[tuple[str, int, str, tuple[str, ...]]
     return tuple(found)
 
 
+def commit_ids(root: Path, ref: str) -> frozenset[str]:
+    """Give the id of every commit a ref holds, merges included."""
+    return frozenset((_git(root, "rev-list", ref) or "").split())
+
+
 def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
     """Give, for each merge on a ref's own line, the files it brought in or removed."""
     listed = _git(
@@ -484,6 +703,24 @@ def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
         id, _, rest = record.partition("\n")
         found[id] = tuple(line for line in rest.split("\n") if line)
     return found
+
+
+def merges(root: Path, ref: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Give each merge on a ref's own line as its subject and its files.
+
+    The files are the ones the merge brought in or removed. Newest merge first.
+    """
+    listed = _git(
+        root,
+        *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
+        *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        *("--format=%x1e%s", ref),
+    )
+    found = []
+    for record in (listed or "").split("\x1e")[1:]:
+        subject, _, rest = record.partition("\n")
+        found.append((subject, tuple(line for line in rest.split("\n") if line)))
+    return tuple(found)
 
 
 def left_at(root: Path, merge: str) -> str | None:
@@ -501,15 +738,44 @@ def left_at(root: Path, merge: str) -> str | None:
     return first[1] if len(first) > 1 else None
 
 
-def merge_changes(root: Path, merge: str) -> tuple[tuple[str, str], ...]:
-    """Give what a merge brought to its base, each `(status letter, path)`."""
-    listed = _git(
-        root,
-        *("-c", "core.quotePath=false", "diff", "--no-renames", "--name-status"),
-        *(f"{merge}^1", merge),
-    )
-    rows = (line.partition("\t") for line in (listed or "").split("\n") if line)
-    return tuple((status, path) for status, _, path in rows)
+def merge_bases(root: Path, merge: str) -> tuple[str, ...]:
+    """Give every best common commit of a merge's two parents."""
+    listed = _git(root, "merge-base", "--all", f"{merge}^1", f"{merge}^2")
+    return tuple((listed or "").split())
+
+
+def merged_parents(root: Path, merge: str) -> tuple[str, ...]:
+    """Give every parent of every merge commit a merged branch brought."""
+    listed = _git(root, "rev-list", "--merges", "--parents", f"{merge}^1..{merge}^2")
+    rows = (line.split() for line in (listed or "").split("\n") if line)
+    return tuple(parent for row in rows for parent in row[1:])
+
+
+def first_parents_since(root: Path, merge: str, left: str) -> tuple[str, ...]:
+    """Give the commits on a merge's first-parent line that `left` does not reach."""
+    listed = _git(root, "rev-list", "--first-parent", f"{merge}^1", f"^{left}")
+    return tuple((listed or "").split())
+
+
+def changes_between(root: Path, before: str, after: str) -> tuple[tuple[str, str], ...]:
+    """Give what differs from one commit to another, each `(status letter, path)`.
+
+    A path is given as git holds it, and one that is not UTF-8 is left out.
+    """
+    # Read as bytes, not through `_git`, which translates line endings. With -z
+    # git neither quotes nor escapes a path.
+    command = ["git", "-C", str(root), "diff", "--no-renames", "--name-status", "-z"]
+    done = subprocess.run([*command, before, after], capture_output=True)
+    if done.returncode != 0:
+        return ()
+    fields = done.stdout.split(b"\0")[:-1]
+    changes: list[tuple[str, str]] = []
+    for status, path in zip(fields[::2], fields[1::2], strict=True):
+        try:
+            changes.append((status.decode(), path.decode()))
+        except UnicodeDecodeError:
+            continue
+    return tuple(changes)
 
 
 def merge(root: Path, ref: str) -> bool:

@@ -28,6 +28,37 @@ def test_without_a_title_the_templates_heading_stays():
     assert "# Task: <what gets built>" in text
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        r"Match \d in paths",
+        r"Keep C:\new working",
+        r"Keep \1 and \g<0>",
+        "Paths end in \\",
+    ],
+)
+def test_a_titles_backslashes_are_written_as_given(title):
+    text = scaffold.document(Kind.TASK, TEMPLATE, {"step": "1"}, title)
+    assert f"# Task: {title}" in text.split("\n")
+
+
+def test_a_title_read_from_an_intent_or_a_plan_step_is_written_as_given():
+    intent, _ = parse(
+        "intent/claims/intent.md",
+        "---\nkind: intent\n---\n# Intent: Keep C:\\new working\n",
+    )
+    plan, _ = parse(
+        "intent/claims/plan.md",
+        "---\nkind: plan\n---\n# Plan: claims\n\n### Step 1: Match \\d in paths\n",
+    )
+    for read, title in (
+        (intent.title, r"Keep C:\new working"),
+        (plan.items[0].title, r"Match \d in paths"),
+    ):
+        text = scaffold.document(Kind.TASK, TEMPLATE, {"step": "1"}, read)
+        assert f"# Task: {title}" in text.split("\n")
+
+
 @pytest.mark.parametrize("name", ["claims-status", "01-status-endpoint", "a", "v2"])
 def test_a_good_name(name):
     assert scaffold.well_named(name)
