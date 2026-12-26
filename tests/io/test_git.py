@@ -445,6 +445,31 @@ def test_a_branch_that_is_not_checked_out_is_moved_to_a_commit(repository):
     assert git.current_branch(repository) == "main"
 
 
+@pytest.mark.parametrize("checked_out", [False, True], ids=["elsewhere", "on it"])
+def test_a_branch_is_put_at_a_ref_and_loses_the_upstream_it_had(
+    remote, checked_out: bool
+):
+    branch = "task/claims/01-endpoint"
+    run_git(remote, "branch", "--track", branch, "origin/main")
+    other = second_clone(remote)
+    commit_files(other, {"app.py": "x = 1\n"}, "main moves on")
+    run_git(other, "push", "-q", "origin", "main")
+    run_git(remote, "fetch", "-q", "origin")
+    if checked_out:
+        run_git(remote, "switch", "-q", branch)
+
+    assert git.switch_at(remote, branch, "origin/main") is True
+
+    assert git.current_branch(remote) == branch
+    assert git.commit_at(remote, branch) == git.commit_at(remote, "origin/main")
+    assert (remote / "app.py").read_text() == "x = 1\n"
+    assert git.setting(remote, f"branch.{branch}.merge") == ""
+    # A branch with no upstream is put there too, and a ref that is not there
+    # is refused.
+    assert git.switch_at(remote, branch, "origin/main") is True
+    assert git.switch_at(remote, branch, "origin/nothing") is False
+
+
 def test_the_checked_out_branch_is_moved_unless_a_change_would_be_lost(repository):
     was = run_git(repository, "rev-parse", "HEAD").strip()
     commit_files(repository, {"app.py": "x = 1\n"}, "code")

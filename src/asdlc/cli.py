@@ -509,6 +509,7 @@ def read_start(root: Path, id: str) -> build.Found:
         left=None if left is None else tuple(build.Commit(*row) for row in left),
         behind=left is not None and git.lacks(root, branch, theirs),
         left_merge=left is not None and git.holds_merge(root, f"{main}..{branch}"),
+        stale=left is not None and git.lacks(root, branch, main),
         merging=merging,
         conflicts=git.conflicts(root) if merging else (),
     )
@@ -541,7 +542,9 @@ def _carry_out(root: Path, start: build.Start) -> str:
     branch off the remote again, while the remote still has this start's commit.
     """
     task = start.task
-    if start.reuse:
+    if start.stale:
+        moved = git.switch_at(root, task.branch, git.REMOTE_MAIN)
+    elif start.reuse:
         moved = git.switch(root, task.branch)
     else:
         moved = git.switch_new(root, task.branch, git.REMOTE_MAIN)

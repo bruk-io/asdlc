@@ -138,6 +138,7 @@ def test_a_start_reads_the_remote_as_last_fetched_and_the_checkout_it_is_in(remo
     assert found.on == "elsewhere"
     assert found.held == {PANEL_BRANCH: str(tree)}
     assert found.left == (Commit(left, SUBJECT, ()),)
+    assert found.stale is False
 
     # Where the task's document is, and whether a local branch has its name.
     assert found.cut is True
@@ -180,6 +181,7 @@ def test_with_no_remote_a_start_reads_that_there_is_nothing_there(repository):
         left=None,
         behind=False,
         left_merge=False,
+        stale=False,
         merging=False,
         conflicts=(),
     )
@@ -464,15 +466,51 @@ def test_a_branch_a_start_left_is_used_again_with_the_start_commit_it_has(remote
     assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
 
 
+def main_moves(root) -> str:
+    """Add a commit to the remote's main from elsewhere, and give it."""
+    other = second_clone(root)
+    commit_files(other, {"dep.py": "x = 1\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    return commit(other)
+
+
+@pytest.mark.parametrize("checkout", ["main", BRANCH], ids=["main", "leftover"])
+@pytest.mark.parametrize("started", [False, True], ids=["no start", "start commit"])
+def test_a_stale_leftover_is_moved_to_the_remotes_main_and_started_there(
+    remote, gh, started: bool, checkout: str
+):
+    git(remote, "switch", "-q", "--track", "-c", BRANCH, "origin/main")
+    if started:
+        git(remote, "commit", "-q", "--allow-empty", "-m", SUBJECT)
+    was = commit(remote)
+    git(remote, "switch", "-q", checkout)
+    main = main_moves(remote)
+
+    done = start(remote)
+
+    assert done.exit_code == 0, done.output
+    assert on(remote) == BRANCH
+    assert git(remote, "rev-list", "--count", f"{BRANCH}..origin/main") == "0\n"
+    assert commit(remote, f"{BRANCH}~1") == main
+    assert commit(remote) != was
+    assert git(remote, "log", "-1", "--format=%s") == f"{SUBJECT}\n"
+    assert commit(origin(remote), BRANCH) == commit(remote)
+    upstream = git(remote, "rev-parse", "--abbrev-ref", f"{BRANCH}@{{upstream}}")
+    assert upstream == f"origin/{BRANCH}\n"
+
+
+@pytest.mark.parametrize("stale", [False, True], ids=["current", "stale"])
 @pytest.mark.parametrize("checkout", ["main", BRANCH], ids=["main", "leftover"])
 @pytest.mark.parametrize("failure", ["push", "draft", "interrupt"])
 def test_a_start_that_fails_puts_a_leftover_branch_back_at_the_commit_it_was_at(
-    remote, gh, monkeypatch, failure: str, checkout: str
+    remote, gh, monkeypatch, failure: str, checkout: str, stale: bool
 ):
     # A leftover with no start commit, so the start adds one before it fails.
     git(remote, "branch", "--no-track", BRANCH, "origin/main")
     git(remote, "switch", "-q", checkout)
     was = commit(remote, BRANCH)
+    if stale:
+        main_moves(remote)
     added = []
 
     def interrupt(root, *args):

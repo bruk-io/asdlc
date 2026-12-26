@@ -336,6 +336,7 @@ CLEAR = Found(
     left=None,
     behind=False,
     left_merge=False,
+    stale=False,
     merging=False,
     conflicts=(),
 )
@@ -493,6 +494,19 @@ def test_a_task_whose_branch_another_worktree_holds_is_not_started():
 def test_a_branch_a_start_left_is_used_again_and_keeps_its_start_commit():
     assert decide(left=()) == replace(decide(), reuse=True, started=False)
     assert decide(left=(START,)) == replace(decide(), reuse=True, started=True)
+
+
+@pytest.mark.parametrize("left", [(), (START,)], ids=["no start", "start commit"])
+def test_a_stale_leftover_is_moved_to_main_and_gets_a_new_start_commit(left):
+    moved = replace(decide(), reuse=True, stale=True, started=False)
+    assert decide(left=left, stale=True) == moved
+
+
+@pytest.mark.parametrize("left", [(), (START,)], ids=["no start", "start commit"])
+def test_a_leftover_that_holds_all_of_main_is_not_moved(left):
+    decided = decide(left=left, stale=False)
+    assert isinstance(decided, Start)
+    assert (decided.reuse, decided.stale) == (True, False)
 
 
 @pytest.mark.parametrize(("left", "count"), [((WORK,), 1), ((START, WORK), 2)])
