@@ -86,9 +86,9 @@ class PullRequest:
     merge: str = ""
 
 
-# Each check run on a commit, as `(name, conclusion, when it started)`; the
-# conclusion is empty while it runs.
-type Checks = tuple[tuple[str, str, int], ...]
+# Each check run on a commit, as `(name, conclusion, when it started, its check
+# suite's id)`; the conclusion is empty while it runs.
+type Checks = tuple[tuple[str, str, int, int], ...]
 
 
 @dataclass(frozen=True)
@@ -559,10 +559,12 @@ def _first_ci(
         runs = checks.get(sha)
         if runs is None:
             return Measure(indicator, How.SHARE, Unit.SHARE, missing=_NO_ANSWER)
-        first: dict[str, tuple[int, str]] = {}
-        for name, conclusion, started in runs:
-            if name not in first or started < first[name][0]:
-                first[name] = started, conclusion
+        # A re-run stays in its check suite; a namesake elsewhere has its own.
+        first: dict[tuple[int, str], tuple[int, str]] = {}
+        for name, conclusion, started, suite in runs:
+            key = suite, name
+            if key not in first or started < first[key][0]:
+                first[key] = started, conclusion
         conclusions = [conclusion for _, conclusion in first.values()]
         if conclusions and all(conclusions):
             passed = all(c in _PASSED for c in conclusions)
