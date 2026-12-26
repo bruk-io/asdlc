@@ -13,12 +13,18 @@ jobs:
     # Pinned so a move of ubuntu-latest can't change the environment under the checks.
     runs-on: ubuntu-24.04
     steps:
-      # The pull request's own branch, with full history: the guard compares the
-      # branch with main, and the tests build git repositories of their own.
+      # The event's commit, not the branch by name: GitHub records this run against
+      # that commit, and the branch may have moved since. The full history is
+      # still needed: the guard compares the branch with main, and the tests build
+      # git repositories of their own.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+
+      # A checkout by commit is on no branch, and the guard is given one by name.
+      - name: Put the commit on a branch with the event's branch name
+        run: git switch --force-create "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
 
       - uses: astral-sh/setup-uv@v7
 
