@@ -134,6 +134,7 @@ def test_a_named_folder_below_the_top_has_its_own_documents_read(
     repository, monkeypatch
 ):
     folder = nested_project(repository)
+    commit_files(repository, {}, "refunds, accepted")
     monkeypatch.chdir(folder)
     listed = run("requirement", "list", "--root", ".")
     assert listed.exit_code == 0
@@ -254,6 +255,60 @@ def test_a_root_below_the_top_counts_its_own_documents_as_documents(repository):
     git(repository, "merge", "-q", "--no-ff", "--no-edit", "change/refunds")
 
     assert states(root) == UNBUILT
+
+
+def read_as(root: Path) -> dict[str, object]:
+    """Give what the listing and `requirement show` say of `refunds.R1`."""
+
+    def out(*words: str) -> str:
+        done = run("requirement", *words, "--root", root)
+        assert done.exit_code == 0
+        return done.stdout
+
+    everything = json.loads(out("list", "--all", "--json"))
+    shown = json.loads(out("show", "refunds.R1", "--json"))
+    return {
+        "list": out("list", "-q").split(),
+        "list --json": [r["id"] for r in json.loads(out("list", "--json"))],
+        "list --all": out("list", "--all").split("\t")[1],
+        "list --all --json": [(r["state"], r["progress"]) for r in everything],
+        "show": out("show", "refunds.R1").split("state\t")[1].split("\n")[0],
+        "show --json": (shown["state"], shown["progress"]),
+    }
+
+
+def reads(state: str, listed: list[str]) -> dict[str, object]:
+    return {
+        "list": listed,
+        "list --json": listed,
+        "list --all": state,
+        "list --all --json": [(state, state)],
+        "show": state,
+        "show --json": (state, state),
+    }
+
+
+@pytest.mark.parametrize("folder", ["", "examples/one/"], ids=["top", "below"])
+def test_a_requirement_is_not_accepted_until_its_spec_is_on_main(repository, folder):
+    root = repository / folder
+    spec = f"{folder}intent/refunds/spec.md"
+    text = "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    (repository / spec).parent.mkdir(parents=True)
+    (repository / spec).write_text(text)
+    assert read_as(root) == reads("not accepted", [])
+
+    git(repository, "switch", "-q", "-c", "spec/refunds")
+    commit_files(repository, {spec: text}, "refunds spec")
+    assert read_as(root) == reads("not accepted", [])
+
+    git(repository, "switch", "-q", "main")
+    git(repository, "merge", "-q", "--no-ff", "--no-edit", "spec/refunds")
+    assert read_as(root) == reads("approved", ["refunds.R1"])
+
+
+def test_outside_a_repository_a_requirement_is_still_approved(tmp_path):
+    nested_project(tmp_path)
+    assert read_as(tmp_path / "examples" / "one") == reads("approved", ["refunds.R1"])
 
 
 def test_requirement_list_is_what_is_in_force_unless_asked(example):
@@ -1588,6 +1643,23 @@ def test_requirement_list_names_what_it_cannot_read_on_stderr(tmp_path):
 
     assert (done.exit_code, done.stdout) == (0, ""), done.output
     assert f"Warning: {SPEC} cannot be read: it is not UTF-8 text\n" in done.stderr
+
+
+@pytest.mark.parametrize("words", [["list"], ["show", "refunds.R1"]])
+def test_a_requirement_command_names_what_it_cannot_read_on_main(repository, words):
+    spec = "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    commit_files(repository, {"intent/refunds/spec.md": spec}, "refunds spec")
+    not_utf8(repository / SPEC)
+    git(repository, "add", SPEC)
+    git(repository, "commit", "-q", "-m", "a spec that cannot be read")
+    (repository / SPEC).unlink()
+
+    done = run("requirement", *words, "--root", repository)
+
+    assert done.exit_code == 0, done.output
+    assert "refunds.R1" in done.stdout
+    warned = f"Warning: {SPEC} at main cannot be read: it is not UTF-8 text\n"
+    assert warned in done.stderr
 
 
 def test_spec_new_names_what_it_cannot_read_and_writes_the_spec(repository):
