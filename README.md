@@ -104,7 +104,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
-| `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `revoke`) | Runs a Claude Code hook on the tool call read from standard input |
+| `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `revoke`, `write`) | Runs a Claude Code hook on the tool call read from standard input |
 | `asdlc hook new` | A git hook's name (`pre-push`) | Optional: installs a git hook that runs the guard for pushes made by hand |
 | `asdlc eval list`, `eval start`, `eval show` | none; a case's name, or none; none | The cases, a run of them (it spends money), and the pass rate over time |
 | `asdlc measure list`, `measure show` | none; an indicator's name | The course's indicators, and the changes behind one. `--since` |
@@ -196,7 +196,9 @@ The module hooks no tool call, so it cannot answer in place of the guard or the 
 
 In a repository with `intent/` on its `main`, Claude cannot merge a pull request or push to `main` until a person allows it. To allow it, type `/asdlc:allow-merge` in the session. The grant lasts until the session ends, and covers the session's main agent only: never a subagent, and never another session. Claude cannot type it: the command is one the model cannot run.
 
-What is refused without it: `gh pr merge`, a `gh api` call to a merge route or a GraphQL merge, a GitHub MCP tool that merges, a `git push` that would move `main`, and a command that would record a grant itself. When the hook cannot run, a command that mentions a merge or a push is refused too.
+What is refused without it: `gh pr merge`, a `gh api` call to a merge route or a GraphQL merge, a GitHub MCP tool that merges, a `git push` that would move `main`, a GitHub MCP call to `push_files`, `create_or_update_file` or `delete_file` whose branch is `main`, or that names no branch, and a command that would record a grant itself. When the hook cannot run, a command that mentions a merge or a push is refused too, and so is such a call to one of those three tools, with a grant or without one.
+
+The three tools are judged by the repository the call names, not the one the session is in: one found to have no `intent/` on its `main` is left alone, and one that cannot be looked up is refused. A call to another branch is not refused. `update_pull_request_branch` is not refused.
 
 This stops accidents, and is no sandbox. It judges the command it is shown, so a script, an alias or `bash -c` gets past it, and it knows nothing of what happens outside Claude Code. Require a pull request on `main` in the repository's settings to cover the rest. It needs Claude Code 2.1.295 or later: an older one lets a command through when the hook fails.
 
@@ -257,6 +259,14 @@ A skill tells Claude how to run one stage. Each lands with eval cases that judge
 The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` reads. `just eval` runs them three times each, with the plugin and without it, and writes a report under `plugins/asdlc/evals/results/`. `just eval --tag <skill>` runs one skill's cases. It spends money, so it is not part of `just check`. `just check` does read the cases: it fails when a skill lacks a case where it must act or one where it must stay out, or when a case has no pattern grader.
 
 A second kind of eval replays a real task. A case is `.asdlc/evals/<name>.toml`: a starting commit, a prompt, the checks and the files it may change. `asdlc eval start` runs each in an isolated copy ([how](docs/eval-isolation.md)), with a $15 ceiling unless `--max-cost-usd` says otherwise, and records each run in `.asdlc/eval-results.jsonl`, which `asdlc eval show` and `asdlc measure` read. This repository has no case on `main` yet.
+
+A run is stopped when `eval start` is ended by SIGINT, SIGTERM or SIGHUP, when it runs past its time limit, or when it prints a line that shows it is not isolated. What a stopped run can still leave running ([what was tried](docs/eval-isolation.md#commands-left-by-a-stopped-run)):
+
+- Stopping a run also ends the commands its `claude` started, except one whose parent had already ended.
+- Where `ps` cannot list processes, only `claude`'s process group is killed.
+- Linux was not tried.
+- On macOS, with Claude Code 2.1.358: with `claude` stopped, a command in the background was still its descendant, so it is ended with the rest. At the budget limit, `claude` exited and the background command was not left running. A budget limit reached with a command whose parent had already ended was not tried.
+- A SIGKILL of `asdlc eval start`, or a loss of power, still leaves everything running.
 
 ## Measures and evals
 
