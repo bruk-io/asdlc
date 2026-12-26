@@ -635,20 +635,31 @@ def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool]:
     return link, False
 
 
-def _put_back(root: Path, position: str, branch: str, made: bool) -> None:
+def _put_back(
+    root: Path, position: str, branch: str, made: bool, commit: str = ""
+) -> None:
     """Undo a start, a resume or a `new` that failed after it moved the checkout.
 
     The checkout goes back where it was. The local branch goes when this run
-    made it, and stays when it was there before.
+    made it, and stays when it was there before: at `commit` when one is given,
+    and otherwise as the run left it.
     """
-    if position == branch:
+    if position != branch:
+        if not git.switch_back(root, position):
+            click.echo(
+                text.warning(f"could not put the checkout back on '{position}'"),
+                err=True,
+            )
+        elif made:
+            git.delete_branch(root, branch)
+    if not commit:
         return
-    if not git.switch_back(root, position):
-        click.echo(
-            text.warning(f"could not put the checkout back on '{position}'"), err=True
-        )
-    elif made:
-        git.delete_branch(root, branch)
+    if position == branch:
+        moved = git.move_checkout(root, commit)
+    else:
+        moved = git.move_branch(root, branch, commit)
+    if not moved:
+        click.echo(text.warning(f"could not put '{branch}' back at {commit}"), err=True)
 
 
 @contextmanager
@@ -1627,13 +1638,17 @@ def task_start(options: Options, id: str, resume: bool) -> None:
         raise _fail(decided.reason, _STOPS[decided.stop])
     position = git.position(root)
     branch = decided.task.branch
+    # A start adds to a branch that was there already, so where it was is noted.
+    was = ""
+    if isinstance(decided, build.Start) and decided.reuse:
+        was = git.commit_at(root, f"refs/heads/{branch}")
     try:
         if isinstance(decided, build.Start):
             link, merged = _carry_out(root, decided), True
         else:
             link, merged = _carry_on(root, decided)
     except BaseException:
-        _put_back(root, position, branch, made=not decided.reuse)
+        _put_back(root, position, branch, made=not decided.reuse, commit=was)
         raise
     if not merged:
         left = git.conflicts(root)
