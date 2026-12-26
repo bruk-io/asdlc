@@ -23,14 +23,20 @@ _ESCAPED_IN_QUOTED_BACKTICKS = re.compile(r'\\([`\\$"])')
 _BEFORE_A_COMMENT = frozenset(" \t\r\n;&|()<>")
 # A command that runs another: its options that take a value, and how many
 # words of its own come before the one it runs.
-_WRAPPERS = {
+_WRAPPERS: dict[str, tuple[tuple[str, ...], int]] = {
+    "command": ((), 0),
+    "env": (("-u", "--unset"), 0),
+    "nice": (("-n", "--adjustment"), 0),
+    "sudo": (("-u", "-g"), 0),
+    "time": ((), 0),
     "timeout": (("-s", "--signal", "-k", "--kill-after"), 1),
     "xargs": (("-I", "-n", "-P", "-L", "-d"), 0),
-    "sudo": (("-u", "-g"), 0),
 }
+# The wrappers known by the last part of a path too.
+_KNOWN_BY_PATH = frozenset({"env", "nice"})
 # Words that come before the command they run.
-_BEFORE = frozenset({"!", "{", "command", "do", "else", "env", "exec", "if"})
-_BEFORE_TOO = frozenset({"nohup", "then", "time", "until", "while"})
+_BEFORE = frozenset({"!", "{", "do", "elif", "else", "exec", "if"})
+_BEFORE_TOO = frozenset({"nohup", "then", "until", "while"})
 
 # What `programs` reads a line by. It shares nothing with the reading above.
 # The longest of the operators that start alike comes first.
@@ -173,20 +179,62 @@ def _substituted(word: str) -> list[str]:
     return inside
 
 
+def _takes_the_next_word(wrapper: str, option: str) -> bool:
+    """Say whether the value of a wrapper's option is the word after it."""
+    if option in _WRAPPERS[wrapper][0]:
+        return True
+    # A group such as `-iu`. After its first `u` comes the name that is unset.
+    if wrapper != "env" or option.startswith("--"):
+        return False
+    return option.find("u") == len(option) - 1
+
+
+def _leaves_unread(wrapper: str, option: str) -> bool:
+    """Say whether an option of a wrapper keeps what follows it from being read.
+
+    `command -v` only looks a program up, and `env -C` runs it in a folder that
+    is not followed.
+    """
+    short = "" if option.startswith("--") else option[1:]
+    if wrapper == "command":
+        return bool(set("vV") & set(short))
+    if wrapper != "env":
+        return False
+    chdir = option == "--chdir" or option.startswith("--chdir=")
+    return chdir or "C" in short.partition("u")[0]
+
+
+def _after_wrapper(words: list[str], at: int, wrapper: str) -> int | None:
+    """Give where the command a wrapper runs starts; None when it is left unread.
+
+    `at` is the word after the wrapper's own name.
+    """
+    while at < len(words) and words[at].startswith("-"):
+        if _leaves_unread(wrapper, words[at]):
+            return None
+        at += 2 if _takes_the_next_word(wrapper, words[at]) else 1
+    return at + _WRAPPERS[wrapper][1]
+
+
 def _unwrapped(words: list[str]) -> list[str]:
-    """Drop what comes before the program a command runs."""
+    """Drop what comes before the program a command runs.
+
+    A wrapper whose command is left unread is dropped alone, so that its option
+    is taken for the program.
+    """
     at, before = 0, _BEFORE | _BEFORE_TOO
     while at < len(words):
         if _ASSIGNMENT.match(words[at]) or words[at] in before:
             at += 1
-        elif words[at] in _WRAPPERS:
-            values, skip = _WRAPPERS[words[at]]
-            at += 1
-            while at < len(words) and words[at].startswith("-"):
-                at += 2 if words[at] in values else 1
-            at += skip
-        else:
+            continue
+        last = words[at].rpartition("/")[2]
+        wrapper = last if last in _KNOWN_BY_PATH else words[at]
+        if wrapper not in _WRAPPERS:
             break
+        after = _after_wrapper(words, at + 1, wrapper)
+        if after is None:
+            return words[at + 1 :]
+        at = after
     return words[at:]
 
 
