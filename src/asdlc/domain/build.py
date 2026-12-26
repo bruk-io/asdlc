@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from asdlc.domain.documents import Document
+from asdlc.domain.lint import library, unreadable_of
 from asdlc.domain.tasks import Pull, State, Task, branch_of, stated
 
 CHECKS = ".asdlc/checks"
@@ -46,6 +47,8 @@ class Found:
     uncommitted: tuple[str, ...]  # the paths with a change that is not committed
     unreadable: str | None  # what git said when it could not list them
     texts: tuple[tuple[str, str], ...]  # the documents on the remote's main
+    # `(path, reason)` for each document there that could not be read.
+    unreadable_documents: tuple[tuple[str, str], ...]
     branches: frozenset[str]  # the remote's branches
     merges: tuple[str, ...]  # the subjects of the merges on the remote's main
     cut: bool  # the task's task.md is in the checkout, or on the remote's tasks/<slug>
@@ -325,10 +328,28 @@ def refusal(
     return None
 
 
-def _cannot_finish(found: Found) -> Refused | None:
+def _unread(doing: str, id: str, found: Found) -> Refused | None:
+    """Give the refusal to act on an intent with a document main cannot give.
+
+    It is asked once the remote's main is known to be there, and before anything
+    that is worked out from its documents: an unreadable `task.md` would
+    otherwise be answered with "no task".
+    """
+    _, findings = library((), unreadable=found.unreadable_documents)
+    paths = unreadable_of(findings, id.split("/")[0])
+    if not paths:
+        return None
+    return Refused(
+        f"cannot {doing} {id} while these cannot be read on the remote's main: "
+        f"{', '.join(paths)}"
+    )
+
+
+def _cannot_finish(doing: str, id: str, found: Found) -> Refused | None:
     """Give the reason a start can tell beforehand that it could not finish.
 
-    An uncommitted change is one more such reason, and `_dirty` gives it.
+    An uncommitted change is one more such reason, and `_dirty` gives it. A
+    document of the task's intent that cannot be read is asked about here too.
     """
     if not found.remote:
         return Refused(
@@ -337,6 +358,9 @@ def _cannot_finish(found: Found) -> Refused | None:
         )
     if not found.main:
         return Refused("the remote has no main branch", Stop.NO_MAIN)
+    unread = _unread(doing, id, found)
+    if unread is not None:
+        return unread
     if found.pulls is None:
         return Refused(
             "this repository's pull requests could not be listed, so one could "
@@ -383,7 +407,7 @@ def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refus
     person can act on them: first what the command could not finish with, then
     a target that names nothing, then the task and the branches themselves.
     """
-    stopped = _cannot_finish(found) or _dirty(found)
+    stopped = _cannot_finish("start", id, found) or _dirty(found)
     if stopped is not None:
         return stopped
     known = stated(documents, found.branches, found.pulls or (), found.merges)
@@ -425,7 +449,7 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
     no merge commit, is put at the remote's commit.
     """
     branch = branch_of(id)
-    stopped = _cannot_finish(found)
+    stopped = _cannot_finish("resume", id, found)
     if stopped is not None:
         return stopped
     if found.merging and found.on == branch:
@@ -465,6 +489,9 @@ def stop(id: str, found: Found, documents: Sequence[Document]) -> Stoppable | Re
         return Refused("this repository has no remote named 'origin'")
     if not found.main:
         return Refused("the remote has no main branch", Stop.NO_MAIN)
+    unread = _unread("stop", id, found)
+    if unread is not None:
+        return unread
     known = stated(documents, found.branches, found.pulls or (), found.merges)
     task = next((task for task in known if task.id == id), None)
     if task is None:
