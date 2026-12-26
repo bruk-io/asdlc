@@ -1238,3 +1238,56 @@ def test_ascii_names_that_git_quotes_stay_quoted(repository):
 
     names = {f'"intent/claims/{name}"' for name in odd}
     assert both_readers(repository) == (names, names)
+
+
+# The surrogate reaches git as the byte 0xff, which macOS makes no file for.
+BAD = "intent/claims/bad\udcff.md"
+REPLACED = "intent/claims/bad\ufffd.md"
+
+
+def stage_bad_name(root, text):
+    """Put a document whose name is not UTF-8 in the index, with no file."""
+    (root / "text").write_text(text)
+    blob = run_git(root, "hash-object", "-w", "text").strip()
+    (root / "text").unlink()
+    run_git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},{BAD}")
+    return blob
+
+
+def test_a_document_whose_name_is_not_utf_8_is_read_with_its_text(repository):
+    stage_bad_name(repository, "a note\n")
+    run_git(repository, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    read, unreadable = git.document_texts_at(repository, "HEAD")
+    assert (dict(read)[REPLACED], unreadable) == ("a note\n", ())
+
+
+def test_a_staged_name_that_is_not_utf_8_is_not_committed(repository):
+    stage_bad_name(repository, "a note\n")
+
+    assert git.uncommitted(repository) == ((REPLACED,), None)
+
+
+def test_a_name_in_conflict_that_is_not_utf_8_is_listed(repository):
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    entries = "".join(f"100644 {blob} {stage}\t{BAD}\n" for stage in (1, 2, 3))
+    subprocess.run(
+        ["git", "-C", str(repository), "update-index", "--index-info"],
+        input=entries.encode(errors="surrogateescape"),
+        check=True,
+    )
+    # Git prints the name's own bytes only when it is told not to quote them.
+    run_git(repository, "config", "core.quotePath", "false")
+
+    assert git.conflicts(repository) == (REPLACED,)
+
+
+def test_a_merge_that_prints_a_name_that_is_not_utf_8_gives_false(repository):
+    run_git(repository, "switch", "-q", "-c", "other")
+    stage_bad_name(repository, "theirs\n")
+    run_git(repository, "commit", "-q", "-m", "theirs")
+    run_git(repository, "switch", "-q", "main")
+    stage_bad_name(repository, "ours\n")
+    run_git(repository, "commit", "-q", "-m", "ours")
+
+    assert git.merge(repository, "other") is False

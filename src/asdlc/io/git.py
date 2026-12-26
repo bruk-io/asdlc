@@ -194,7 +194,11 @@ def document_texts_at(
     and one prints the text of each.
     """
     folder = f"{prefix}intent"
-    listed = _git(root, "ls-tree", "-r", "-z", ref, "--", folder) or ""
+    done = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", ref, "--", folder],
+        capture_output=True,
+    )
+    listed = done.stdout.decode(errors="replace") if done.returncode == 0 else ""
     # Each entry is `<mode> <type> <object>`, a tab, then the path.
     entries = (entry.partition("\t") for entry in listed.split("\0"))
     found = sorted(
@@ -469,11 +473,10 @@ def uncommitted(root: Path) -> tuple[tuple[str, ...], str | None]:
         ["git", "-C", str(root), "status", "--porcelain", "-z"]
         + ["--untracked-files=normal"],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
-        return (), done.stderr.strip()
-    entries = done.stdout.split("\0")
+        return (), done.stderr.decode(errors="replace").strip()
+    entries = done.stdout.decode(errors="replace").split("\0")
     paths: list[str] = []
     renamed_from = False
     for entry in entries:
@@ -871,12 +874,17 @@ def merge(root: Path, ref: str) -> bool:
 
     A merge that conflicts is left as git left it.
     """
-    return _git(root, "merge", "--quiet", "--no-edit", ref) is not None
+    # What git prints can name a file in bytes that are not UTF-8, so it is
+    # captured and never decoded.
+    command = ["git", "-C", str(root), "merge", "--quiet", "--no-edit", ref]
+    return subprocess.run(command, capture_output=True).returncode == 0
 
 
 def conflicts(root: Path) -> tuple[str, ...]:
     """List the files a merge left in conflict."""
-    listed = _git(root, "diff", "--name-only", "--diff-filter=U") or ""
+    command = ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=U"]
+    done = subprocess.run(command, capture_output=True)
+    listed = done.stdout.decode(errors="replace") if done.returncode == 0 else ""
     return tuple(line for line in listed.split("\n") if line)
 
 
