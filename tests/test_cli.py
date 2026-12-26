@@ -530,6 +530,26 @@ def test_branch_check_without_asdlc_still_wants_a_branch_and_a_main(without_asdl
     assert run("branch", "check", "--root", without_asdlc).exit_code == 4
 
 
+def test_branch_check_without_asdlc_lets_a_branch_with_no_commits_be(without_asdlc):
+    git(without_asdlc, "switch", "-q", "--orphan", "gh-pages")
+    done = run("branch", "check", "--root", without_asdlc)
+    assert (done.exit_code, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_branch_check_with_asdlc_reports_a_branch_with_no_commits(repository):
+    git(repository, "switch", "-q", "--orphan", "gh-pages")
+    done = run("branch", "check", "--root", repository)
+    assert (done.exit_code, "no branch 'gh-pages'" in done.stderr) == (3, True)
+
+
+@pytest.mark.parametrize("fixture", ["repository", "without_asdlc"])
+def test_branch_check_reports_a_named_branch_with_no_commits(request, fixture):
+    root = request.getfixturevalue(fixture)
+    git(root, "switch", "-q", "--orphan", "gh-pages")
+    done = run("branch", "check", "gh-pages", "--root", root)
+    assert (done.exit_code, "no branch 'gh-pages'" in done.stderr) == (3, True)
+
+
 def test_the_guard_still_judges_the_branch_that_brings_asdlc_in(without_asdlc):
     git(without_asdlc, "switch", "-q", "-c", "spec/claims")
     texts = {"intent/claims/spec.md": "---\nkind: spec\n---\n", "app.py": "1\n"}

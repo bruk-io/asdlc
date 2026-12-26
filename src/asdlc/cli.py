@@ -33,7 +33,14 @@ from asdlc.domain.documents import (
     bullets,
     step_delivers,
 )
-from asdlc.domain.guard import Verdict, closed, guard, uses_asdlc, waiting
+from asdlc.domain.guard import (
+    Verdict,
+    closed,
+    guard,
+    reports_missing,
+    uses_asdlc,
+    waiting,
+)
 from asdlc.domain.lint import (
     about,
     known_slugs,
@@ -2142,10 +2149,11 @@ def branch_check(options: Options, name: str | None) -> None:
         )
     on_main = git.documents_on(root, ref)
     used = _uses_asdlc(root, on_main)
+    named = bool(name)
     name = name or git.current_branch(root)
     if not name and used:
         raise click.UsageError("no branch given, and HEAD is not on one")
-    if name and not git.has_branch(root, name):
+    if name and not git.has_branch(root, name) and reports_missing(named, used):
         raise _fail(f"no branch '{name}'", NO_TARGET)
     found = ()
     if used:
