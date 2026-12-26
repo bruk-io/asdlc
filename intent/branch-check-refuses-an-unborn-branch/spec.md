@@ -40,7 +40,7 @@ No requirement in force is ended. R1 is a case that `guard-leaves-other-reposito
 ### Q1: Should a repository that uses asdlc also let a push of another branch through while HEAD has no commits?
 - answer: carried
 
-The intent's outcome is about a repository that does not use asdlc, and its constraint keeps one that does as now, so this spec changes nothing there. Whether it should change is not decided. It is carried to C1.
+The intent's outcome is about a repository that does not use asdlc, and its constraint keeps one that does as now, so this spec changes nothing there. Whether it should change is not decided. It is carried to C1, where it is decided.
 
 ## Areas of concern
 
@@ -49,4 +49,8 @@ The intent's outcome is about a repository that does not use asdlc, and its cons
 
 With `HEAD` on a branch with no commits, `git push origin main` is refused with `no branch '<name>'`, although the branch being pushed is not the one the command looked for. R2 keeps this, as the intent's constraint asks.
 
-Proposed: leave it. Letting the push through would change how a repository that uses asdlc is judged, which this intent rules out, so it would need an intent of its own.
+**Decided 2026-12-25 by an agent in the owner's place:** leave it. A repository that uses asdlc goes on refusing, as R2 says.
+
+Reason: letting the push through would change how such a repository is judged, which the intent rules out.
+
+Not taken: letting the push of another branch through while `HEAD` has no commits.
