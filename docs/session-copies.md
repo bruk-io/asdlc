@@ -14,7 +14,7 @@ Tried on 2026-12-25 with Claude Code 2.1.358, on macOS 27.0.1 (arm64), from a te
 
 ## The probe
 
-A new folder under `/tmp` for the trials, called `$probe` here. Its `.claude/settings.json` ran one script on both events:
+The trials ran in a new folder under `/tmp`. Its `.claude/settings.json` ran one script on both events:
 
 ```json
 {"hooks": {
