@@ -111,6 +111,12 @@ def test_any_other_branch_leaves_documents_alone():
     assert "archive/<slug>" in ruling.reason
 
 
+@pytest.mark.parametrize("branch", ["fix/x", "fix-typo"])
+@pytest.mark.parametrize("path", ["intent/claims/closed.md", "intent/new/intent.md"])
+def test_any_other_branch_cannot_add_a_new_document(branch, path):
+    assert verdict(branch, path) is Verdict.DENY
+
+
 @pytest.mark.parametrize(
     "path",
     ["intent/claims/spec.md", "intent/claims/tasks/02-panel/task.md"],
@@ -189,6 +195,38 @@ BUILDING = [
     TASK,
     "change/claims",
 ]
+
+
+def test_a_closing_branch_adds_the_closing_and_nothing_else():
+    added = rule("close/claims", "intent/claims/closed.md", ON_MAIN)
+    assert added.verdict is Verdict.ALLOW
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/app.py",
+        "intent/claims/intent.md",
+        "intent/claims/spec.md",
+        "intent/small/closed.md",
+    ],
+)
+def test_a_closing_branch_is_denied_every_other_path(path):
+    assert rule("close/claims", path, ON_MAIN).verdict is Verdict.DENY
+
+
+def test_a_closing_waits_for_its_intent():
+    assert "intent/new/intent.md is not on main" in waiting("close/new", ON_MAIN)
+    ruling = rule("close/new", "intent/new/closed.md", ON_MAIN)
+    assert ruling.verdict is Verdict.DENY
+    assert "intent/new/intent.md is not on main" in ruling.reason
+    assert waiting("close/claims", ON_MAIN) is None
+
+
+def test_a_closing_on_main_is_not_changed_on_a_closing_branch():
+    ruling = rule("close/claims", "intent/claims/closed.md", CLOSED)
+    assert ruling.verdict is Verdict.DENY
+    assert "is closed" in ruling.reason
 
 
 def test_an_intent_is_closed_when_its_closing_is_on_main():

@@ -162,6 +162,22 @@ def tasks(
     return tuple(found)
 
 
+def of_intent(slug: str, pulls: Iterable[Pull]) -> tuple[Pull, ...]:
+    """Pick the pull requests on the branches that build the intent `slug`."""
+    found = []
+    for pull in pulls:
+        match pull.branch.split("/"):
+            case ["intent" | "spec" | "plan" | "tasks" | "change", named]:
+                pass
+            case ["task", named, _]:
+                pass
+            case _:
+                continue
+        if named == slug:
+            found.append(pull)
+    return tuple(found)
+
+
 def stated(
     documents: Sequence[Document],
     branches: frozenset[str],
@@ -192,20 +208,49 @@ def done(known: Iterable[Task]) -> frozenset[str]:
     return frozenset(task.id for task in known if task.state is State.DONE)
 
 
-def _stage(kinds: set[Kind], mine: Sequence[Task]) -> Stage:
+def changed_intents(
+    merges: Iterable[tuple[str, Sequence[str]]], folder: str = "intent/"
+) -> frozenset[str]:
+    """Give the slugs of the intents whose change is merged.
+
+    `merges` pairs the subject of each of main's merge commits with the files it
+    brought in or removed, and `folder` is where the documents are. A change that
+    brought only documents, or no file, has built nothing.
+    """
+    found = set()
+    for subject, files in merges:
+        if all(file.startswith(folder) for file in files):
+            continue
+        for branch in merged_branches([subject]):
+            match branch.split("/"):
+                case ["change", slug]:
+                    found.add(slug)
+    return frozenset(found)
+
+
+def _stage(kinds: set[Kind], mine: Sequence[Task], changed: bool) -> Stage:
     if Kind.CLOSED in kinds:
         return Stage.CLOSED
     if mine and all(task.state is State.DONE for task in mine):
         return Stage.BUILT
     if mine:
         return Stage.TASKS
+    if changed:
+        return Stage.BUILT
     if Kind.PLAN in kinds:
         return Stage.PLAN
     return Stage.SPEC if Kind.SPEC in kinds else Stage.INTENT
 
 
-def intents(documents: Sequence[Document], known: Sequence[Task]) -> tuple[Intent, ...]:
-    """List every intent with how far it has got and the tasks under it."""
+def intents(
+    documents: Sequence[Document],
+    known: Sequence[Task],
+    changed: frozenset[str] = frozenset(),
+) -> tuple[Intent, ...]:
+    """List every intent with how far it has got and the tasks under it.
+
+    `changed` are the slugs of the intents whose change is merged.
+    """
     found = []
     for document in of_kind(documents, Kind.INTENT):
         kinds = {
@@ -220,7 +265,7 @@ def intents(documents: Sequence[Document], known: Sequence[Task]) -> tuple[Inten
                 title=document.title,
                 author=author if isinstance(author, str) else "",
                 parent=parent if isinstance(parent, str) else "",
-                stage=_stage(kinds, mine),
+                stage=_stage(kinds, mine, document.slug in changed),
                 tasks=mine,
             )
         )

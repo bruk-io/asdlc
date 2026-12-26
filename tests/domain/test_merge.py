@@ -25,6 +25,12 @@ def acts(line: str, branch: str = "task/x", destination: str = "") -> set[Act]:
         "gh api repos/o/r/merges -f base=main -f head=x",
         "gh api -XPATCH repos/o/r/git/refs/heads/main -f sha=abc",
         "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'",
+        (
+            "gh api graphql -f query='mutation { "
+            "enablePullRequestAutoMerge(input: {}) { x } }'"
+        ),
+        "gh api graphql -f query='mutation { mergeBranch(input: {}) { x } }'",
+        "gh api repos/o/r/merges --input body.json",
     ],
 )
 def test_each_way_of_merging(line):
@@ -37,6 +43,9 @@ def test_each_way_of_merging(line):
         "git push origin main",
         "git push origin HEAD:main",
         "git push origin +task/x:refs/heads/main",
+        "git push origin +main",
+        "git push --branches origin",
+        "git push origin 'refs/heads/*:refs/heads/*'",
         "git push origin :main",
         "git push --delete origin main",
         "git push --all origin",
@@ -50,7 +59,8 @@ def test_each_way_a_push_moves_main(line):
 
 
 @pytest.mark.parametrize(
-    "line", ["git push", "git push origin", "git push origin HEAD"]
+    "line",
+    ["git push", "git push origin", "git push origin HEAD", "git push origin @"],
 )
 def test_a_bare_push_moves_main_when_that_is_where_it_goes(line):
     assert acts(line, branch="main", destination="main") == {Act.PUSH}

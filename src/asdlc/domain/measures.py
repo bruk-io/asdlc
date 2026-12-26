@@ -6,7 +6,7 @@ comes from times, branch names, the files each commit changed, and what GitHub
 keeps about a pull request.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from statistics import median
@@ -15,9 +15,21 @@ LEADING, LAGGING = "leading", "lagging"
 _START = "Start intent "
 _LATER = "not computed yet"
 _NO_ANSWER = "GitHub did not answer"
+SHALLOW = "the clone is shallow"
+# The indicators worked out from commits a shallow clone may not hold.
+_NEEDS_HISTORY = frozenset(
+    {
+        "time-to-intent",
+        "intent-churn",
+        "intent-to-spec",
+        "spec-rework",
+        "diff-matches-plan",
+        "repeated-mistakes",
+    }
+)
 _WEEK = 7 * 86400
 _BUILD = ("task", "change")
-_GATES = ("intent", "spec", "plan", "tasks", "build")
+_GATES = ("intent", "spec", "plan", "tasks", "build", "close")
 _PASSED = frozenset({"success", "neutral", "skipped"})
 
 
@@ -42,7 +54,8 @@ class Event:
     """One thing on a pull request's timeline.
 
     `kind` is GitHub's name for it, such as `committed`, `reviewed` or
-    `ready_for_review`. A commit has its id, and `merge` says it has two parents.
+    `ready_for_review`. A commit has its id, `merge` says it has two parents,
+    and `parents` holds their ids.
     """
 
     kind: str
@@ -50,6 +63,7 @@ class Event:
     who: str = ""
     sha: str = ""
     merge: bool = False
+    parents: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -65,6 +79,11 @@ class PullRequest:
     events: tuple[Event, ...]
     # What its merge changed on main; None when that merge is not in the clone.
     files: tuple[str, ...] | None = ()
+    # The branch it was merged into, the last commit of its own branch, and the
+    # commit GitHub gives for its merge.
+    base: str = "main"
+    head: str = ""
+    merge: str = ""
 
 
 # Each check run on a commit, as `(name, conclusion, when it started)`; the
@@ -124,12 +143,15 @@ class Measure:
     unit: Unit = Unit.CHANGES
     basis: tuple[Change, ...] = ()
     missing: str = ""
+    # The period asked about, in Unix seconds; no start when no date was given.
+    start: int | None = None
+    end: int = 0
 
     @property
     def value(self) -> float | None:
         if self.missing:
             return None
-        return _worked(self.how, self.basis)
+        return _worked(self.how, self.basis, self.start, self.end)
 
     @property
     def note(self) -> str:
@@ -145,7 +167,7 @@ class Measure:
             if change.group:
                 groups.setdefault(change.group, []).append(change)
         return tuple(
-            (name, _worked(self.how, changes))
+            (name, _worked(self.how, changes, self.start, self.end))
             for name, changes in sorted(groups.items(), key=lambda g: _order(g[0]))
         )
 
@@ -154,7 +176,7 @@ def _order(group: str) -> int:
     return _GATES.index(group) if group in _GATES else len(_GATES)
 
 
-def _worked(how: How, basis: Sequence[Change]) -> float:
+def _worked(how: How, basis: Sequence[Change], start: int | None, end: int) -> float:
     numbers = [change.number for change in basis]
     match how:
         case How.MEDIAN:
@@ -168,8 +190,12 @@ def _worked(how: How, basis: Sequence[Change]) -> float:
         case How.PER_WEEK:
             if not basis:
                 return 0
-            times = [change.when for change in basis]
-            return len(basis) / max((max(times) - min(times)) / _WEEK, 1)
+            if start is None:
+                times = [change.when for change in basis]
+                taken = max(times) - min(times)
+            else:
+                taken = end - start
+            return len(basis) / max(taken / _WEEK, 1)
 
 
 def _from(
@@ -192,7 +218,7 @@ def since(measure: Measure, when: int) -> Measure:
         return measure
     kept = tuple(change for change in measure.basis if change.when >= when)
     none = "" if kept or measure.how is How.COUNT else "no change since then"
-    return replace(measure, basis=kept, missing=none)
+    return replace(measure, basis=kept, missing=none, start=when)
 
 
 _TELEMETRY = "needs telemetry"
@@ -347,13 +373,35 @@ def _ready(pull: PullRequest) -> int | None:
     return None if pull.draft else pull.opened
 
 
+def _ancestors(sha: str, parents: Mapping[str, tuple[str, ...]]) -> set[str]:
+    """Give every commit that one builds on, as far as `parents` goes."""
+    found: set[str] = set()
+    waiting = list(parents.get(sha, ()))
+    while waiting:
+        parent = waiting.pop()
+        if parent not in found:
+            found.add(parent)
+            waiting.extend(parents.get(parent, ()))
+    return found
+
+
 def first_ready_commit(pull: PullRequest) -> str:
-    """Give the commit a build's checks judged first; empty when there is none."""
+    """Give the commit a build's checks judged first; empty when there is none.
+
+    Of commits made in the same second, it is the one the others do not build
+    on, and the last on the timeline where none builds on another.
+    """
     ready = _ready(pull)
     if ready is None or _kind(pull.branch) != "build":
         return ""
     made = [e for e in pull.events if e.kind == "committed" and e.when <= ready]
-    return max(made, key=lambda e: e.when).sha if made else ""
+    if not made:
+        return ""
+    latest = max(e.when for e in made)
+    tied = [e.sha for e in made if e.when == latest]
+    parents = {e.sha: e.parents for e in pull.events if e.kind == "committed"}
+    built_on = set().union(*(_ancestors(sha, parents) for sha in tied))
+    return [sha for sha in tied if sha not in built_on][-1]
 
 
 def _rework(pull: PullRequest) -> int:
@@ -559,12 +607,29 @@ def _gate_waiting(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure
     return _durations(indicator, basis, "no pull request has merged")
 
 
+def _reached_main(pulls: Sequence[PullRequest], held: Set[str]) -> list[PullRequest]:
+    """Give each pull request, as not merged when its work never reached main.
+
+    One merged into another branch reached main when `held`, the commits main
+    holds, has the last commit of its branch or the commit of its merge.
+    """
+    return [
+        p
+        if p.merged is None or p.base == "main" or p.head in held or p.merge in held
+        else replace(p, merged=None)
+        for p in pulls
+    ]
+
+
 def measures(
     history: Sequence[Commit],
     pulls: Sequence[PullRequest] | None = None,
     checks: Mapping[str, Checks | None] | None = None,
     planned: Mapping[str, Sequence[str]] | None = None,
     evaluated: Sequence[Change] = (),
+    end: int = 0,
+    shallow: bool = False,
+    held: Set[str] = frozenset(),
 ) -> tuple[Measure, ...]:
     """Give one measure for each indicator.
 
@@ -573,8 +638,17 @@ def measures(
     them is missing, not zero. `checks` holds the check runs of the commits
     `first_ready_commit` names. `planned` is, for each intent with every task
     done, the files its plan lists. `evaluated` is one change for each eval run
-    recorded: 1 when it passed and 0 when not.
+    recorded: 1 when it passed and 0 when not. `end` is the time the command is
+    run, in Unix seconds, where the period that `since` starts comes to an end.
+    `shallow` says the clone's history is cut off, and then every value that
+    depends on it is missing. `held` is the id of every commit main holds: a pull
+    request merged into another branch is merged only when main holds its work.
+    In a shallow clone that holds too little to say so, and then every value
+    that reads when a pull request was merged is missing as well.
     """
+    reached = None if pulls is None else _reached_main(pulls, held)
+    # A pull request left out of a shallow clone may have reached main after all.
+    cut_off = shallow and pulls is not None and reached != list(pulls)
     from_commits: dict[str, Callable[[Indicator], Measure]] = {
         "time-to-intent": lambda i: _time_to_intent(i, history),
         "intent-churn": lambda i: _changes_after(i, history, "intent.md", "spec.md"),
@@ -586,28 +660,33 @@ def measures(
         ),
     }
     from_pulls: dict[str, Callable[[Indicator], Measure]] = {
-        "intent-survival": lambda i: _survival(i, pulls),
-        "first-pass-merges": lambda i: _first_pass(i, pulls),
-        "plan-to-merge": lambda i: _plan_to_merge(i, pulls),
-        "rework-cycles": lambda i: _rework_cycles(i, pulls),
-        "diff-matches-plan": lambda i: _matches_plan(i, pulls, planned or {}),
-        "time-to-first-merge": lambda i: _first_merge(i, pulls),
-        "merged-per-week": lambda i: _per_week(i, pulls),
-        "first-pass-ci": lambda i: _first_ci(i, pulls, checks or {}),
-        "review-time": lambda i: _review_time(i, pulls),
-        "first-review": lambda i: _first_review(i, pulls),
-        "gate-waiting": lambda i: _gate_waiting(i, pulls),
+        "intent-survival": lambda i: _survival(i, reached),
+        "first-pass-merges": lambda i: _first_pass(i, reached),
+        "plan-to-merge": lambda i: _plan_to_merge(i, reached),
+        "rework-cycles": lambda i: _rework_cycles(i, reached),
+        "diff-matches-plan": lambda i: _matches_plan(i, reached, planned or {}),
+        "time-to-first-merge": lambda i: _first_merge(i, reached),
+        "merged-per-week": lambda i: _per_week(i, reached),
+        "first-pass-ci": lambda i: _first_ci(i, reached, checks or {}),
+        "review-time": lambda i: _review_time(i, reached),
+        "first-review": lambda i: _first_review(i, reached),
+        "gate-waiting": lambda i: _gate_waiting(i, reached),
     }
 
     def one(i: Indicator) -> Measure:
         if i.why_none:
             return Measure(i, missing=i.why_none)
+        if shallow and i.name in _NEEDS_HISTORY:
+            return Measure(i, missing=SHALLOW)
         if i.name in from_commits:
             return from_commits[i.name](i)
         if i.name in from_pulls:
             if pulls is None:
                 return Measure(i, missing=_NO_ANSWER)
+            # Each of these dates its changes by when a pull request was merged.
+            if cut_off:
+                return Measure(i, missing=SHALLOW)
             return from_pulls[i.name](i)
         return Measure(i, missing=_LATER)
 
-    return tuple(one(i) for i in INDICATORS)
+    return tuple(replace(one(i), end=end) for i in INDICATORS)

@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from asdlc.io import files, git
 from tests.conftest import ACCEPTED, commit_files, second_clone
 from tests.conftest import git as run_git
@@ -19,6 +21,17 @@ def test_what_git_knows_about_a_branch(repository):
     assert git.changed_since(repository, "main") == ("app.py", "intent/claims/spec.md")
 
 
+def test_a_clone_cut_to_one_commit_is_shallow_and_a_full_one_is_not(
+    repository, tmp_path_factory
+):
+    clone = tmp_path_factory.mktemp("shallow") / "clone"
+    url = repository.as_uri()
+    run_git(repository, "clone", "-q", "--depth", "1", url, str(clone))
+
+    assert not git.is_shallow(repository)
+    assert git.is_shallow(clone)
+
+
 def test_a_folder_outside_any_repository(tmp_path):
     assert git.repository(tmp_path) is None
     assert git.base(tmp_path) is None
@@ -26,7 +39,8 @@ def test_a_folder_outside_any_repository(tmp_path):
 
 def test_document_texts_are_paths_from_the_root_with_their_text(repository):
     assert files.document_texts(repository) == (
-        ("intent/claims/intent.md", "---\nkind: intent\nauthor: a\n---\n"),
+        (("intent/claims/intent.md", "---\nkind: intent\nauthor: a\n---\n"),),
+        (),
     )
 
 
@@ -51,6 +65,14 @@ def test_changes_are_read_from_a_named_branch_not_only_the_current_one(repositor
     run_git(repository, "commit", "-q", "-m", "code")
     run_git(repository, "switch", "-q", "main")
     assert git.changed_since(repository, "main") == ()
+    assert git.changed_since(repository, "main", "spec/claims") == ("app.py",)
+
+
+def test_files_that_only_main_changed_are_not_the_branchs_changes(repository):
+    run_git(repository, "switch", "-q", "-c", "spec/claims")
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    run_git(repository, "switch", "-q", "main")
+    commit_files(repository, {"newer.py": "y = 2\n"}, "main moves on")
     assert git.changed_since(repository, "main", "spec/claims") == ("app.py",)
 
 
@@ -87,6 +109,46 @@ def test_branches_and_merges_are_read_from_git(repository):
     subject = "Merge pull request #4 from o/task/claims/01-a"
     run_git(repository, "merge", "-q", "--no-ff", "-m", subject, "task/claims/01-a")
     assert git.merge_subjects(repository, "main") == (subject,)
+
+
+def test_each_merge_on_the_line_comes_with_its_subject_and_files(repository):
+    run_git(repository, "switch", "-q", "-c", "change/small")
+    run_git(repository, "switch", "-q", "-c", "side")
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    run_git(repository, "switch", "-q", "change/small")
+    run_git(repository, "merge", "-q", "--no-ff", "-m", "inside the branch", "side")
+    commit_files(repository, {"intent/small/plan.md": "plan\n"}, "plan")
+    run_git(repository, "switch", "-q", "main")
+    assert git.merges(repository, "main") == ()
+    subject = "Merge pull request #4 from o/change/small"
+    run_git(repository, "merge", "-q", "--no-ff", "-m", subject, "change/small")
+    run_git(repository, "switch", "-q", "-c", "change/removal")
+    run_git(repository, "rm", "-q", "app.py")
+    run_git(repository, "commit", "-q", "-m", "remove")
+    run_git(repository, "switch", "-q", "main")
+    removal = "Merge branch 'change/removal'"
+    run_git(repository, "merge", "-q", "--no-ff", "-m", removal, "change/removal")
+
+    assert git.merges(repository, "main") == (
+        (removal, ("app.py",)),
+        (subject, ("app.py", "intent/small/plan.md")),
+    )
+
+
+def test_the_commits_a_ref_holds_include_merges_and_what_they_brought(repository):
+    for branch in ("merged", "left"):
+        run_git(repository, "switch", "-q", "-c", branch, "main")
+        commit_files(repository, {f"{branch}.py": "x = 1\n"}, branch)
+    run_git(repository, "switch", "-q", "main")
+    run_git(repository, "merge", "-q", "--no-ff", "-m", "merge it", "merged")
+
+    held = git.commit_ids(repository, "main")
+
+    def tip(ref):
+        return run_git(repository, "rev-parse", ref).strip()
+
+    assert {tip("main"), tip("merged")} <= held
+    assert tip("left") not in held
 
 
 def test_switching_to_a_branch_that_exists(repository):
@@ -212,7 +274,7 @@ def test_a_fetch_gives_up_at_its_limit(remote, monkeypatch):
 
 def test_documents_are_read_at_a_ref_and_not_from_the_working_tree(remote):
     (remote / "intent" / "claims" / "spec.md").write_text("changed, not committed\n")
-    read = git.document_texts_at(remote, "origin/main")
+    read, _ = git.document_texts_at(remote, "origin/main")
     documents = sorted(path for path in ACCEPTED if path.endswith(".md"))
     assert [path for path, _ in read] == documents
     assert dict(read)["intent/claims/spec.md"] == ACCEPTED["intent/claims/spec.md"]
@@ -228,9 +290,9 @@ def test_each_document_at_a_ref_has_the_text_a_read_of_its_file_gives(remote):
     notes = {"intent/claims/notes.txt": "not a document\n"}
     commit_files(remote, odd | notes, "three odd documents, and one file that is none")
 
-    read = git.document_texts_at(remote, "main")
+    read, unreadable = git.document_texts_at(remote, "main")
 
-    assert read == files.document_texts(remote)
+    assert (read, unreadable) == files.document_texts(remote)
     assert len(read) == 8
     assert [dict(read)[path] for path in odd] == [
         "",
@@ -245,7 +307,7 @@ def test_a_submodule_named_like_a_document_is_left_out_and_the_rest_are_whole(re
     run_git(remote, "update-index", "--add", "--cacheinfo", entry)
     run_git(remote, "commit", "-q", "-m", "a submodule named like a document")
 
-    read = git.document_texts_at(remote, "main")
+    read, _ = git.document_texts_at(remote, "main")
 
     documents = {path: ACCEPTED[path] for path in ACCEPTED if path.endswith(".md")}
     assert dict(read) == documents
@@ -256,10 +318,24 @@ def test_documents_below_a_prefix_come_with_paths_from_that_prefix(remote):
     intent = "---\nkind: intent\nauthor: a\n---\n"
     commit_files(remote, {"examples/demo/intent/x/intent.md": intent}, "an example")
     assert git.document_texts_at(remote, "main", "examples/demo/") == (
-        ("intent/x/intent.md", intent),
+        (("intent/x/intent.md", intent),),
+        (),
     )
-    assert git.document_texts_at(remote, "origin/main", "examples/demo/") == ()
-    assert git.document_texts_at(remote, "no-such-ref") == ()
+    assert git.document_texts_at(remote, "origin/main", "examples/demo/") == ((), ())
+    assert git.document_texts_at(remote, "no-such-ref") == ((), ())
+
+
+def test_a_file_at_a_ref_that_is_not_utf8_is_handed_back_beside_the_others(remote):
+    # It sorts between two documents, so it is in mid-batch.
+    (remote / "intent" / "claims" / "notes.md").write_bytes(b"caf\xe9\n")
+    run_git(remote, "add", "-A")
+    run_git(remote, "commit", "-q", "-m", "a file that is not UTF-8")
+
+    read, unreadable = git.document_texts_at(remote, "main")
+
+    assert unreadable == (("intent/claims/notes.md", "not-utf-8"),)
+    documents = {path: ACCEPTED[path] for path in ACCEPTED if path.endswith(".md")}
+    assert dict(read) == documents
 
 
 def test_a_file_is_read_at_a_ref_and_is_none_when_the_ref_has_none(remote):
@@ -269,8 +345,18 @@ def test_a_file_is_read_at_a_ref_and_is_none_when_the_ref_has_none(remote):
     assert git.file_at(remote, "origin/no-such-branch", ".asdlc/checks") is None
 
 
+def test_a_file_at_a_ref_is_told_apart_as_text_not_utf8_or_not_there(remote):
+    (remote / "notes.md").write_bytes(b"caf\xe9\n")
+    run_git(remote, "add", "-A")
+    run_git(remote, "commit", "-q", "-m", "a file that is not UTF-8")
+
+    assert git.utf8_at(remote, "main", ".asdlc/checks") == ("echo checked\n", False)
+    assert git.utf8_at(remote, "main", "notes.md") == (None, True)
+    assert git.utf8_at(remote, "main", "nothing.md") == (None, False)
+
+
 def test_a_clean_checkout_has_nothing_uncommitted(remote):
-    assert git.uncommitted(remote) == ()
+    assert git.uncommitted(remote) == ((), None)
 
 
 def test_what_is_uncommitted_is_changed_staged_and_untracked_and_not_ignored(remote):
@@ -284,13 +370,37 @@ def test_what_is_uncommitted_is_changed_staged_and_untracked_and_not_ignored(rem
     run_git(remote, "mv", "intent/claims/plan.md", "intent/claims/moved.md")
     run_git(remote, "rm", "-q", ".asdlc/checks")
 
-    assert sorted(git.uncommitted(remote)) == [
+    paths, said = git.uncommitted(remote)
+
+    assert said is None
+    assert sorted(paths) == [
         ".asdlc/checks",
         "a new file.py",
         "intent/claims/moved.md",
         "intent/claims/spec.md",
         "staged.py",
     ]
+
+
+def test_an_untracked_file_is_listed_when_the_user_hides_untracked_files(remote):
+    run_git(remote, "config", "status.showUntrackedFiles", "no")
+    (remote / ".git" / "info" / "exclude").write_text("scratch/\n")
+    (remote / "scratch").mkdir()
+    (remote / "scratch" / "notes.txt").write_text("ignored\n")
+    (remote / "a new file.py").write_text("x = 1\n")
+
+    assert git.uncommitted(remote) == (("a new file.py",), None)
+
+
+def test_a_git_status_that_fails_is_not_an_empty_answer(remote):
+    run_git(remote, "config", "status.showUntrackedFiles", "bogus")
+    (remote / "a new file.py").write_text("x = 1\n")
+
+    paths, said = git.uncommitted(remote)
+
+    assert paths == ()
+    assert said is not None
+    assert "status.showuntrackedfiles" in said.lower()
 
 
 def test_a_position_is_the_branch_or_the_commit_and_the_checkout_goes_back_to_it(
@@ -328,6 +438,66 @@ def test_a_local_branch_is_deleted_merged_or_not(remote):
     assert git.delete_branch(remote, "task/claims/01-endpoint") is True
     assert git.has_branch(remote, "refs/heads/task/claims/01-endpoint") is False
     assert git.delete_branch(remote, "task/claims/01-endpoint") is False
+
+
+def test_a_branch_that_is_not_checked_out_is_moved_to_a_commit(repository):
+    was = run_git(repository, "rev-parse", "main").strip()
+    run_git(repository, "switch", "-q", "-c", "spec/claims")
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    added = run_git(repository, "rev-parse", "HEAD").strip()
+
+    assert git.move_branch(repository, "spec/claims", was) is False
+    assert git.commit_at(repository, "spec/claims") == added
+
+    run_git(repository, "switch", "-q", "main")
+    assert git.move_branch(repository, "spec/claims", was) is True
+    assert git.commit_at(repository, "spec/claims") == was
+    assert git.current_branch(repository) == "main"
+
+
+@pytest.mark.parametrize("checked_out", [False, True], ids=["elsewhere", "on it"])
+def test_a_branch_is_put_at_a_ref_and_loses_the_upstream_it_had(
+    remote, checked_out: bool
+):
+    branch = "task/claims/01-endpoint"
+    run_git(remote, "branch", "--track", branch, "origin/main")
+    other = second_clone(remote)
+    commit_files(other, {"app.py": "x = 1\n"}, "main moves on")
+    run_git(other, "push", "-q", "origin", "main")
+    run_git(remote, "fetch", "-q", "origin")
+    if checked_out:
+        run_git(remote, "switch", "-q", branch)
+
+    assert git.switch_at(remote, branch, "origin/main") is True
+
+    assert git.current_branch(remote) == branch
+    assert git.commit_at(remote, branch) == git.commit_at(remote, "origin/main")
+    assert (remote / "app.py").read_text() == "x = 1\n"
+    assert git.setting(remote, f"branch.{branch}.merge") == ""
+    # A branch with no upstream is put there too, and a ref that is not there
+    # is refused.
+    assert git.switch_at(remote, branch, "origin/main") is True
+    assert git.switch_at(remote, branch, "origin/nothing") is False
+
+
+def test_the_checked_out_branch_is_moved_unless_a_change_would_be_lost(repository):
+    was = run_git(repository, "rev-parse", "HEAD").strip()
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    added = run_git(repository, "rev-parse", "HEAD").strip()
+
+    # A change to the file the move would take away is not written over.
+    (repository / "app.py").write_text("x = 2\n")
+    assert git.move_checkout(repository, was) is False
+    assert git.commit_at(repository, "main") == added
+    assert (repository / "app.py").read_text() == "x = 2\n"
+
+    run_git(repository, "restore", "app.py")
+    (repository / "notes.txt").write_text("not committed\n")
+    assert git.move_checkout(repository, was) is True
+    assert git.current_branch(repository) == "main"
+    assert git.commit_at(repository, "main") == was
+    assert not (repository / "app.py").exists()
+    assert (repository / "notes.txt").read_text() == "not committed\n"
 
 
 def test_each_worktrees_branch_is_listed_with_its_folder(remote):
@@ -416,6 +586,43 @@ def test_a_push_to_a_remote_that_is_gone_says_so_and_answers_nothing(remote):
     pushed = git.push_claim(remote, "task/claims/01-endpoint")
     assert (pushed.ok, pushed.out) == (False, "")
     assert "gone.git" in pushed.err
+
+
+def test_the_remote_gives_the_commit_it_has_a_branch_at(remote):
+    branch = "task/claims/01-endpoint"
+    git.switch_new(remote, branch, "origin/main")
+    git.commit_empty(remote, "Start task claims/01-endpoint")
+    git.push_claim(remote, branch)
+
+    assert git.remote_branch(remote, branch) == git.head(remote)
+
+
+def test_a_branch_the_remote_has_not_is_empty_even_when_a_longer_ref_ends_like_it(
+    remote,
+):
+    branch = "task/claims/01-endpoint"
+    assert git.remote_branch(remote, branch) == ""
+
+    run_git(remote, "push", "-q", "origin", f"main:refs/heads/a/refs/heads/{branch}")
+
+    assert git.remote_branch(remote, branch) == ""
+
+
+def test_a_branch_another_clone_pushed_is_found_without_a_fetch(remote):
+    branch = "task/claims/01-endpoint"
+    other = second_clone(remote)
+    git.switch_new(other, branch, "origin/main")
+    commit_files(other, {"who.txt": "other\n"}, "Start")
+    git.push_claim(other, branch)
+
+    assert git.remote_branch(remote, branch) == git.head(other)
+    assert branch not in git.remote_branches(remote)
+
+
+def test_a_remote_that_cannot_be_asked_gives_no_answer_for_a_branch(remote):
+    run_git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    assert git.remote_branch(remote, "main") is None
 
 
 def test_the_commits_of_a_range_come_oldest_first_with_their_files_and_no_merges(
@@ -609,4 +816,186 @@ def test_a_merge_says_where_its_branch_left_main_and_what_it_brought(repository)
     merge = git.commit_at(repository, "main")
 
     assert git.left_at(repository, merge) == left
-    assert git.merge_changes(repository, merge) == (("A", "a.py"),)
+    assert git.changes_between(repository, f"{merge}^1", merge) == (("A", "a.py"),)
+
+
+def test_changes_give_each_name_exactly(repository):
+    names = ("app/[id]/page.tsx", 'say "hi".txt', "back\\slash.txt", "a\ttab.txt")
+    before = git.commit_at(repository, "HEAD")
+    commit_files(repository, dict.fromkeys(names, "x"), "odd names")
+
+    changes = git.changes_between(repository, before, "HEAD")
+
+    assert sorted(changes) == sorted(("A", name) for name in names)
+
+
+def test_changes_leave_out_a_path_that_is_not_utf_8(repository):
+    before = git.commit_at(repository, "HEAD")
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    # macOS makes no such file on disk, so the commit is built in the index. The
+    # surrogate reaches git as the byte 0xff.
+    for name in ("bad\udcff.txt", "plain.txt"):
+        entry = f"100644,{blob},{name}"
+        run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    run_git(repository, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    assert git.changes_between(repository, before, "HEAD") == (("A", "plain.txt"),)
+
+
+def test_changes_from_a_commit_that_is_not_there_are_none(repository):
+    assert git.changes_between(repository, "no-such-commit", "HEAD") == ()
+
+
+def commit_on(repository, branch, name):
+    """Commit one new file on a branch and give the commit."""
+    run_git(repository, "switch", "-q", branch)
+    commit_files(repository, {name: name}, name)
+    return git.commit_at(repository, "HEAD")
+
+
+def merge_into(repository, branch, ref):
+    """Merge a ref into a branch with a merge commit, and give that commit."""
+    run_git(repository, "switch", "-q", branch)
+    run_git(repository, "merge", "-q", "--no-ff", "--no-edit", ref)
+    return git.commit_at(repository, "HEAD")
+
+
+def test_a_branch_that_had_main_merged_into_it(repository):
+    left = git.commit_at(repository, "main")
+    run_git(repository, "branch", "side")
+    work = commit_on(repository, "side", "a.py")
+    taken = commit_on(repository, "main", "other.py")
+    merge_into(repository, "side", "main")
+    later = commit_on(repository, "main", "later.py")
+    merge = merge_into(repository, "main", "side")
+
+    assert git.merge_bases(repository, merge) == (taken,)
+    assert set(git.merged_parents(repository, merge)) == {work, taken}
+    assert git.first_parents_since(repository, merge, left) == (later, taken)
+
+
+def test_a_branch_that_merged_only_the_branch_it_was_stacked_on(repository):
+    left = git.commit_at(repository, "main")
+    run_git(repository, "branch", "below")
+    commit_on(repository, "below", "base.py")
+    run_git(repository, "branch", "side", "below")
+    work = commit_on(repository, "side", "a.py")
+    below = commit_on(repository, "below", "more.py")
+    merge_into(repository, "side", "below")
+    moved = commit_on(repository, "main", "other.py")
+    merge = merge_into(repository, "main", "side")
+
+    assert git.merge_bases(repository, merge) == (left,)
+    assert set(git.merged_parents(repository, merge)) == {work, below}
+    assert git.first_parents_since(repository, merge, left) == (moved,)
+
+
+def test_a_merge_whose_parents_have_two_best_common_commits(repository):
+    left = git.commit_at(repository, "main")
+    run_git(repository, "branch", "side")
+    work = commit_on(repository, "side", "a.py")
+    other = commit_on(repository, "main", "other.py")
+    merge_into(repository, "side", other)
+    crossed = merge_into(repository, "main", work)
+    merge = merge_into(repository, "main", "side")
+
+    assert sorted(git.merge_bases(repository, merge)) == sorted((work, other))
+    assert set(git.merged_parents(repository, merge)) == {work, other}
+    assert git.first_parents_since(repository, merge, left) == (crossed, other)
+
+
+@pytest.mark.parametrize(
+    ("below", "has_top", "in_git_folder"),
+    [(".", True, False), ("intent/claims", True, False), (".git", False, True)],
+)
+def test_the_top_and_gits_own_folder(repository, below, has_top, in_git_folder):
+    folder = repository / below
+    assert git.top(folder) == (repository if has_top else None)
+    assert git.inside_git_folder(folder) is in_git_folder
+
+
+def test_an_inherited_git_dir_does_not_move_the_top(repository, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", str(repository / ".git"))
+    monkeypatch.delenv("GIT_WORK_TREE", raising=False)
+    assert git.top(repository / "intent") == repository
+    assert git.inside_git_folder(repository / ".git") is True
+
+
+def test_a_range_is_said_to_hold_a_merge_commit_only_when_it_has_one(remote):
+    run_git(remote, "switch", "-q", "-c", "task/claims/01-a")
+    commit_files(remote, {"app.py": "x = 1\n"}, "code")
+    span = "origin/main..task/claims/01-a"
+    assert git.holds_merge(remote, span) is False
+
+    move_main(remote)
+    assert git.fetch(remote) is True
+    run_git(remote, "merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
+
+    assert git.holds_merge(remote, span) is True
+    assert git.holds_merge(remote, "origin/main..task/claims/09-gone") is False
+
+
+CLAIMS = "task/claims/01-endpoint"
+
+
+@pytest.fixture
+def narrow(remote):
+    """A `--single-branch` clone of the `remote` fixture's origin."""
+    origin = remote.parent / "origin.git"
+    folder = remote.parent / "narrow"
+    run_git(remote.parent, "clone", "-q", "--single-branch", str(origin), str(folder))
+    return folder
+
+
+def test_one_branch_is_brought_into_a_single_branch_clone(remote, narrow):
+    before = git.fetch_refspecs(narrow)
+    run_git(second_clone(remote), "push", "-q", "origin", f"main:{CLAIMS}")
+
+    assert git.fetch(narrow) is True
+    assert git.remote_branches(narrow) == {"main"}
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    assert git.remote_branches(narrow) == {"main", CLAIMS}
+    assert git.commit_at(narrow, f"origin/{CLAIMS}") == git.commit_at(narrow, "main")
+    assert before == ("+refs/heads/main:refs/remotes/origin/main",)
+    assert git.fetch_refspecs(narrow) == before
+
+
+def test_a_branch_deleted_on_the_remote_leaves_no_ref(remote, narrow):
+    other = second_clone(remote)
+    run_git(other, "push", "-q", "origin", f"main:{CLAIMS}")
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    run_git(other, "push", "-q", "origin", f":{CLAIMS}")
+
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    assert git.remote_branches(narrow) == {"main"}
+    assert git.drop_remote_ref(narrow, CLAIMS) is True
+
+
+def test_a_remote_that_cannot_be_reached_keeps_the_ref(remote, narrow):
+    run_git(second_clone(remote), "push", "-q", "origin", f"main:{CLAIMS}")
+    assert git.fetch_branch(narrow, CLAIMS, 20) is True
+    run_git(narrow, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    assert git.remote_heads(narrow, (CLAIMS,), 20) is None
+    assert git.fetch_branch(narrow, CLAIMS, 20) is False
+    assert git.remote_branches(narrow) == {"main", CLAIMS}
+
+
+def test_a_longer_ref_that_ends_in_the_name_is_not_the_branch(remote, narrow):
+    run_git(second_clone(remote), "push", "-q", "origin", f"main:x/{CLAIMS}")
+
+    assert git.remote_heads(narrow, (CLAIMS,), 20) == frozenset()
+    assert git.remote_heads(narrow, (CLAIMS, "main"), 20) == {"main"}
+
+
+def test_asking_about_no_branches_does_not_ask_the_remote(remote):
+    run_git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+    assert git.remote_heads(remote, (), 20) == frozenset()
+
+
+def test_asking_the_remote_gives_up_at_its_limit(remote, monkeypatch):
+    run_git(remote, "remote", "set-url", "origin", "ssh://nowhere.invalid/claims.git")
+    monkeypatch.setenv("GIT_SSH_COMMAND", "sleep 5 #")
+    started = time.monotonic()
+    assert git.remote_heads(remote, ("main",), 0.5) is None
+    assert time.monotonic() - started < 4
