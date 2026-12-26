@@ -654,3 +654,149 @@ def test_a_signal_as_the_line_is_written_does_not_write_it_twice(
 
     assert done.exit_code != 0
     assert held_lines(repository) == [("passed", "", 0.5, "m-1")]
+
+
+# As `AS_A_PROCESS`, and says which folders the command made. Tests run in
+# parallel, so `/tmp` holds other commands' folders too.
+TELLING_ITS_FOLDERS = AS_A_PROCESS.replace(
+    "main()\n",
+    """
+import sys
+from asdlc.io import evals
+
+new_folder, said = evals.new_folder, sys.argv.pop(1)
+
+def telling():
+    folder = new_folder()
+    with open(said, "a") as out:
+        print(folder, file=out)
+    return folder
+
+evals.new_folder = telling
+main()
+""",
+)
+NOTE = json.dumps({"type": "note"})
+
+
+@pytest.fixture
+def interrupted(replay, repository):
+    """Interrupt `eval start` while its `claude` sleeps; give what is left."""
+    made, _, seen = replay
+    folders: list[Path] = []
+
+    def interrupt(*args: str, first: str = "true", reader: bool = True):
+        made(
+            f"pwd > {seen}/ran; echo '{NOTE}'; {first}; touch {seen}/asleep; sleep 600"
+        )
+        said = seen / "folders"
+        given = ["eval", "start", "--root", str(repository), "--plugin-dir", str(seen)]
+        command = subprocess.Popen(
+            [sys.executable, "-c", TELLING_ITS_FOLDERS, str(said), *given, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert waited(
+                lambda: (seen / "asleep").exists() or command.poll() is not None
+            )
+            assert (seen / "asleep").exists(), command.communicate()
+            folders.extend(map(Path, said.read_text().splitlines()))
+            if not reader:
+                command.stderr.close()
+            command.send_signal(signal.SIGHUP)
+            out = command.stdout.read()
+            err = command.stderr.read() if reader else ""
+            command.wait(timeout=120)
+        finally:
+            command.kill()
+            command.wait()
+        assert command.returncode == 130, (out, err)
+        ran = Path((seen / "ran").read_text().strip())
+        assert len(folders) == 3 and ran in folders
+        return folders, ran, err
+
+    yield interrupt
+    for folder in folders:
+        evals.remove_folder(folder)
+        output = Path(f"{folder}.jsonl")
+        if output.is_dir():
+            output.rmdir()
+        else:
+            output.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("reader", [True, False], ids=["read", "stderr gone"])
+def test_an_interrupted_run_leaves_none_of_its_copies(interrupted, repository, reader):
+    folders, _, _ = interrupted(reader=reader)
+
+    assert [folder for folder in folders if folder.exists()] == []
+    assert len(held_lines(repository)) == 1
+
+
+def test_an_interrupted_run_keeps_its_copies_and_output_where_it_says(interrupted):
+    folders, ran, err = interrupted("--keep")
+
+    assert all(folder.is_dir() and str(folder) in err for folder in folders)
+    assert f"its output {ran}.jsonl" in err
+    output = Path(f"{ran}.jsonl").read_text().splitlines()
+    assert [json.loads(line)["type"] for line in output] == ["system", "note"]
+
+
+@pytest.mark.parametrize(
+    ("first", "reader"),
+    [("true", False), ('mkdir "$PWD.jsonl"', True)],
+    ids=["stderr gone", "output cannot be written"],
+)
+def test_what_cannot_be_written_does_not_take_the_place_of_the_interrupt(
+    interrupted, repository, first, reader
+):
+    folders, _, _ = interrupted("--keep", first=first, reader=reader)
+
+    assert all(folder.is_dir() for folder in folders)
+    assert [line[:2] for line in held_lines(repository)] == [("failed", "interrupted")]
+
+
+@pytest.mark.parametrize(
+    ("name", "call", "lines", "flags"),
+    [
+        ("new_folder", 2, 0, []),
+        ("new_folder", 3, 0, ["--keep"]),
+        ("remove_folder", 1, 1, []),
+    ],
+    ids=["as the folders are made", "as the last is made", "as they are removed"],
+)
+def test_a_signal_between_two_folders_leaves_none_of_them(
+    replay, repository, monkeypatch, name, call, lines, flags
+):
+    made, start_eval, _ = replay
+    made("echo x > done.txt")
+    new_folder, real = evals.new_folder, getattr(evals, name)
+    folders, calls = [], []
+
+    def noted():
+        folders.append(new_folder())
+        return folders[-1]
+
+    monkeypatch.setattr(evals, "new_folder", noted)
+    wrapped = noted if name == "new_folder" else real
+
+    def with_a_signal(*args):
+        done = wrapped(*args)
+        calls.append(args)
+        if len(calls) == call:
+            os.kill(os.getpid(), signal.SIGINT)
+        return done
+
+    monkeypatch.setattr(evals, name, with_a_signal)
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        done = start_eval(*flags)
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+    # Aborted as the signal has it, and not by an error of the cleanup.
+    assert isinstance(done.exception, SystemExit)
+    assert folders and [folder for folder in folders if folder.exists()] == []
+    assert len(held_lines(repository)) == lines
