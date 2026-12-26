@@ -963,8 +963,9 @@ def _replay(
 ) -> evals.Outcome:
     """Run one case in copies of its own, and judge what the run left.
 
-    A first copy shows the checks do not pass untouched. A second is run in. A
-    third is never touched, and says what the second started as.
+    A first copy shows the programs the checks name are there and the checks do
+    not pass untouched. A second is run in. A third is never touched, and says
+    what the second started as.
 
     The outcome is given to `append` before the copies are removed. So is the one
     of a run interrupted after its program started and before that.
@@ -1015,6 +1016,10 @@ def _replay(
             _whole(untouched, clean)
             if not copies.write_files(untouched, graded):
                 return refused("a grading file would be written outside the copy")
+            named = evals.program_names(case.checks, str(untouched))
+            found = copies.present([name for name, _ in named], untouched, env)
+            if why := evals.missing_refusal(named, found):
+                return refused(why)
             checked = [_run_check(line, untouched, env) for line in case.checks]
             if why := evals.untouched_refusal(checked):
                 return refused(why)

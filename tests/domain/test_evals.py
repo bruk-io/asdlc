@@ -5,7 +5,9 @@ import pytest
 from asdlc.domain.evals import (
     Checked,
     incomplete_copy,
+    missing_refusal,
     plugin_version,
+    program_names,
     untouched_refusal,
 )
 
@@ -71,3 +73,70 @@ def test_checks_that_all_pass_refuse():
 @pytest.mark.parametrize("status", [1, 127])
 def test_a_check_that_fails_by_itself_does_not_refuse(status):
     assert untouched_refusal([PASSED, Checked("./made.sh", status, "", "")]) == ""
+
+
+COPY = "/tmp/copy"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "./made.sh",
+        "bin/tool --check",
+        "/tmp/copy/bin/tool",
+        "/tmp/other/../copy/bin/tool",
+        "-x",
+        "$TOOL test",
+        "/opt/$TOOL",
+        "js*t test",
+        "js?t test",
+        "js[u]t test",
+    ],
+    ids=[
+        "relative",
+        "below a folder",
+        "in the copy",
+        "in the copy after ..",
+        "a dash",
+        "a variable",
+        "a variable in a path",
+        "a star",
+        "a question mark",
+        "a bracket",
+    ],
+)
+def test_a_word_that_is_not_read_as_a_name_is_not_looked_up(line):
+    assert program_names([line], COPY) == ()
+
+
+@pytest.mark.parametrize(
+    "path", ["/opt/jsut", "/tmp/copy/../jsut", "/tmp/copy-too/jsut"]
+)
+def test_a_missing_absolute_path_outside_the_copy_is_refused(path):
+    named = program_names([f"{path} test"], COPY)
+
+    assert missing_refusal(named, ()) == (
+        f"`{path} test` names `{path}`, and there is no such program"
+    )
+
+
+@pytest.mark.parametrize(
+    "checks",
+    [
+        ["true", "jsut test"],
+        ["true && jsut test"],
+        ["true || jsut test"],
+        ["if false; then true; elif jsut; then true; fi"],
+    ],
+    ids=["a second check", "after &&", "after ||", "after elif"],
+)
+def test_a_missing_program_anywhere_in_the_checks_refuses(checks):
+    refusal = missing_refusal(program_names(checks, COPY), {"true", "false"})
+
+    assert refusal == f"`{checks[-1]}` names `jsut`, and there is no such program"
+
+
+def test_programs_that_are_all_there_do_not_refuse():
+    named = program_names(["true && false"], COPY)
+
+    assert missing_refusal(named, {"true", "false"}) == ""
