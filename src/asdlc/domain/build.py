@@ -12,7 +12,14 @@ from enum import StrEnum
 
 from asdlc.domain.documents import Document
 from asdlc.domain.lint import library, unreadable_of
-from asdlc.domain.tasks import Pull, State, Task, branch_of, stated
+from asdlc.domain.tasks import (
+    Pull,
+    State,
+    Task,
+    branch_of,
+    read_past,
+    stated,
+)
 
 CHECKS = ".asdlc/checks"
 
@@ -50,7 +57,12 @@ class Found:
     # `(path, reason)` for each document there that could not be read.
     unreadable_documents: tuple[tuple[str, str], ...]
     branches: frozenset[str]  # the remote's branches
-    merges: tuple[str, ...]  # the subjects of the merges on the remote's main
+    # `(subject, files)` for each merge on the remote's main.
+    merges: tuple[tuple[str, tuple[str, ...]], ...]
+    # The branches with no ref, here or on the remote, holding a commit that the
+    # remote's main lacks.
+    spent: frozenset[str]
+    tip: str | None  # the commit the remote's branch for the task was read at
     cut: bool  # the task's task.md is in the checkout, or on the remote's tasks/<slug>
     on: str  # the branch the checkout is on; empty when it is on none
     held: Mapping[str, str]  # each branch another worktree holds, and its folder
@@ -313,6 +325,13 @@ def _not_started(id: str) -> str:
     )
 
 
+def _plan_alone(id: str) -> str:
+    return (
+        f"it is not started: only its plan was merged from '{branch_of(id)}', and "
+        f"the branch holds nothing that main lacks. Start it: asdlc task start {id}"
+    )
+
+
 def _held_up(task: Task, known: Sequence[Task]) -> str:
     states = {other.id: other.state for other in known}
     waited = [id for id in task.depends if states.get(id) is not State.DONE]
@@ -327,6 +346,7 @@ def refusal(
     on: str = "",
     held: Mapping[str, str] | None = None,
     resume: bool = False,
+    past: frozenset[str] = frozenset(),
 ) -> str | None:
     """Say why a task cannot be started; None when it can.
 
@@ -334,7 +354,8 @@ def refusal(
     alone gives them. A task that is not among them is one whose `task.md` is
     not merged yet: the caller has already found it somewhere. `on` is the
     branch the checkout is on. `held` gives the folder of the worktree for each
-    branch another worktree of the clone has checked out.
+    branch another worktree of the clone has checked out. `past` are the
+    branches that only a plan was merged from, which are read as not there.
 
     With `resume` the question is whether a started task can be picked up. What
     the checkout and the worktrees refuse is the same. A task that is claimed
@@ -364,7 +385,9 @@ def refusal(
         if task.state is State.DONE:
             return "it is done: its branch was merged"
         started = task.state in (State.CLAIMED, State.IN_REVIEW)
-        return None if started else _not_started(id)
+        if started:
+            return None
+        return _plan_alone(id) if branch in past else _not_started(id)
     if task.state is State.WAITING:
         return _held_up(task, known)
     if task.state in (State.CLAIMED, State.IN_REVIEW):
@@ -451,6 +474,11 @@ def _no_task(id: str) -> Refused:
     )
 
 
+def _known(found: Found, documents: Sequence[Document]) -> tuple[Task, ...]:
+    pulls = found.pulls or ()
+    return stated(documents, found.branches, pulls, found.merges, found.spent)
+
+
 def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refused:
     """Decide what `asdlc task start` does: the start, or why there is none.
 
@@ -461,7 +489,7 @@ def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refus
     stopped = _cannot_finish("start", id, found) or _dirty(found)
     if stopped is not None:
         return stopped
-    known = stated(documents, found.branches, found.pulls or (), found.merges)
+    known = _known(found, documents)
     task = next((task for task in known if task.id == id), None)
     if task is None and not found.cut:
         return _no_task(id)
@@ -513,11 +541,12 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
     dirty = _dirty(found)
     if dirty is not None:
         return dirty
-    known = stated(documents, found.branches, found.pulls or (), found.merges)
+    known = _known(found, documents)
     task = next((task for task in known if task.id == id), None)
     if task is None and not found.cut:
         return _no_task(id)
-    reason = refusal(id, known, on=found.on, held=found.held, resume=True)
+    past = read_past(found.merges, found.spent)
+    reason = refusal(id, known, on=found.on, held=found.held, resume=True, past=past)
     if reason is None and branch not in found.branches:
         # A pull request from a fork can name the branch when the remote has none.
         reason = _not_started(id)
@@ -547,7 +576,7 @@ def stop(id: str, found: Found, documents: Sequence[Document]) -> Stoppable | Re
     unread = _unread("stop", id, found)
     if unread is not None:
         return unread
-    known = stated(documents, found.branches, found.pulls or (), found.merges)
+    known = _known(found, documents)
     task = next((task for task in known if task.id == id), None)
     if task is None:
         return Refused(
@@ -564,6 +593,8 @@ def stop(id: str, found: Found, documents: Sequence[Document]) -> Stoppable | Re
     pull = next((pull for pull in found.pulls if pull.branch == branch), None)
     if pull is None and task.state is State.DONE:
         return Refused(refused + "it is done: its branch was merged")
+    if pull is None and branch in read_past(found.merges, found.spent):
+        return Refused(refused + _plan_alone(id))
     if branch not in found.branches:
         return Refused(refused + _not_started(id))
     if pull is None:
@@ -779,17 +810,17 @@ def plan_only(
 
 
 def faults(
-    size: str, commits: Sequence[Commit], slug: str, task: str
+    size: str, has_plan: bool, commits: Sequence[Commit], slug: str, task: str
 ) -> tuple[Fault, ...]:
     """List the commits that break a rule about what a commit may hold.
 
     The intent's plan changes only in a commit with code, and a task of size 8
-    starts with a commit of its own plan alone. `commits` are as `plan_only` has
-    them.
+    starts with a commit of its own plan alone, unless `has_plan` says main has
+    that plan already. `commits` are as `plan_only` has them.
     """
     work = _after_start(commits, f"{slug}/{task}")
     found = []
-    if size == "8" and work and work[0].files != _own_plan(slug, task):
+    if size == "8" and not has_plan and work and work[0].files != _own_plan(slug, task):
         rule = (
             "is the first after the start of a task of size 8, and is not its own "
             "plan alone"
