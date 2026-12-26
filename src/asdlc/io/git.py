@@ -565,14 +565,15 @@ def delete_branch(root: Path, branch: str) -> bool:
     return _git(root, "branch", "--quiet", "-D", branch) is not None
 
 
-def push_claim(root: Path, branch: str) -> Ran:
-    """Push a branch to the remote, only if the remote has no branch of that name.
+def push_claim(root: Path, branch: str, expected: str = "") -> Ran:
+    """Push a branch, only if the remote still has it at `expected`.
 
-    The empty lease is what says "only if". `out` is what `git push --porcelain`
+    An empty `expected` is only if the remote has no branch of that name. The
+    lease is what says "only if". `out` is what `git push --porcelain`
     printed, for `claimed` in `domain/build.py` to read: a push can exit 0 and
     have claimed nothing. Git is told not to ask for credentials.
     """
-    lease = f"--force-with-lease={branch}:"
+    lease = f"--force-with-lease={branch}:{expected}"
     done = subprocess.run(
         ["git", "-C", str(root), "push", "--porcelain", "-u", lease, "origin", branch],
         capture_output=True,

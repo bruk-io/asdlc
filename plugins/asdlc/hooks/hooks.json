@@ -52,14 +52,6 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(git push*)",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate\" guard",
-            "timeout": 60,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "if": "Bash(git -C * push*)",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate\" guard",
             "timeout": 60,
             "onFailure": "block"

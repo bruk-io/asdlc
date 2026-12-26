@@ -106,6 +106,7 @@ class Start:
     reuse: bool  # switch to the branch a start that was cut short left
     started: bool  # the branch is used with the start commit it has already
     stale: bool  # that branch is behind main: put it at main's commit first
+    expected: str  # the commit a kept branch was read at; empty: the push makes it
 
 
 @dataclass(frozen=True)
@@ -222,30 +223,36 @@ def answer(porcelain: str, branch: str) -> str:
     return ""
 
 
-def claimed(porcelain: str, branch: str) -> bool:
-    """Say whether a push made the branch on the remote.
+def claimed(porcelain: str, branch: str, expected: str = "") -> bool:
+    """Say whether a push claimed the task.
 
-    Only that is a claim. A branch that was there already, and a push the
-    remote refused, claimed nothing.
+    With no `expected` commit, only a push that made the branch is a claim.
+    With one, the push was to move a kept branch from that commit, and only a
+    fast-forward is. A branch that was there already with the new commit, and a
+    push the remote refused, claimed nothing.
     """
-    return answer(porcelain, branch) == "*"
+    return answer(porcelain, branch) == (" " if expected else "*")
 
 
-def lost_claim(id: str, flag: str, pulls: Sequence[Pull], held: str | None) -> str:
+def lost_claim(
+    id: str, flag: str, pulls: Sequence[Pull], held: str | None, expected: str = ""
+) -> str:
     """Say why a start whose push claimed nothing is not a start.
 
     `flag` is what the push answered for the branch. `pulls` are the open pull
     requests, read after the push: when another start made the branch first,
     the reason gives that start's pull request. `held` is what the remote,
     asked after the push, has the branch at: a commit, `""` for no such branch,
-    or None when it could not be asked. A refused push only ever tried to make
-    the branch, so one the remote has now was made by another start.
+    or None when it could not be asked. `expected` is the commit the push was to
+    move a kept branch from, empty when it was to make the branch. A refused
+    push of a branch the remote now has at any other commit lost to another
+    start.
     """
     branch = branch_of(id)
     if flag not in ("=", "!"):
         return f"the push did not make '{branch}' on the remote, so {id} is not started"
     refused = f"the remote refused the push of '{branch}', so {id} is not started"
-    if flag == "!" and held == "":
+    if flag == "!" and held in ("", expected):
         return refused
     if flag == "!" and held is None:
         return (
@@ -508,11 +515,13 @@ def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refus
     if reason is not None or task is None:
         return Refused(f"cannot start {id}: {reason}")
     # A stale branch is moved to main, so it gets a new start commit there.
+    kept = task.branch in read_past(found.merges, found.spent)
     return Start(
         task,
         reuse=found.left is not None,
         started=not found.stale and has_start(found.left or (), id),
         stale=found.stale,
+        expected=(found.tip or "") if kept else "",
     )
 
 

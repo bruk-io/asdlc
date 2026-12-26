@@ -217,12 +217,16 @@ def fences(
     Give too the opening run of a fence left open, or None. A fence is closed by a
     run of the same character at least as long as the one that opened it. A run is
     read at the start of a line, or also after spaces or tabs when `indented` is true.
+    A run of backticks with another backtick later on its line is inline code: that
+    line opens no fence and closes none.
     """
     pattern = _INDENTED_RUN if indented else _RUN
     fenced = set()
     opened: str | None = None
     for index, line in enumerate(lines):
         found = pattern.match(line)
+        if found and found[1].startswith("`") and "`" in line[found.end() :]:
+            found = None
         if opened is None:
             if found is None:
                 continue
