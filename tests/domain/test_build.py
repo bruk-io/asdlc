@@ -315,7 +315,9 @@ TEXTS = (
     ),
 )
 DOCUMENTS, FINDINGS = library(TEXTS)
-MERGED = "Merge pull request #4 from owner/task/claims/01-endpoint"
+SUBJECT_OF_MERGE = "Merge pull request #4 from owner/task/claims/01-endpoint"
+MERGED = (SUBJECT_OF_MERGE, ("api/status.py",))
+PLANNED = (SUBJECT_OF_MERGE, ("intent/claims/tasks/01-endpoint/plan.md",))
 
 # A start with nothing in its way: a remote with a main and checks, pull
 # requests that can be listed, a clean checkout on main, and no branch yet.
@@ -330,6 +332,8 @@ CLEAR = Found(
     texts=TEXTS,
     branches=frozenset({"main"}),
     merges=(),
+    spent=frozenset(),
+    tip=None,
     cut=True,
     on="main",
     held={},
@@ -689,6 +693,33 @@ def test_asked_about_a_resume_a_task_that_is_done_is_refused():
     )
 
 
+# Only the task's plan was merged, and its branch was kept on the remote.
+KEPT = {
+    "merges": (PLANNED,),
+    "branches": frozenset({"main", BRANCH}),
+    "spent": frozenset({"main", BRANCH}),
+    "tip": "abc123",
+    "pulls": (),
+}
+PLAN_ALONE = (
+    f"it is not started: only its plan was merged from '{BRANCH}', and the branch "
+    "holds nothing that main lacks. Start it: asdlc task start claims/01-endpoint"
+)
+
+
+def test_a_resume_of_a_branch_that_only_a_plan_was_merged_from_is_refused():
+    assert pick_up(**KEPT) == Refused(f"cannot resume claims/01-endpoint: {PLAN_ALONE}")
+
+
+def test_a_stop_of_a_branch_that_only_a_plan_was_merged_from_names_a_start():
+    decided = stop("claims/01-endpoint", replace(CLEAR, **KEPT), DOCUMENTS)
+    assert decided == Refused(f"cannot stop claims/01-endpoint: {PLAN_ALONE}")
+
+
+def test_a_task_whose_plan_alone_was_merged_is_started_though_its_branch_is_kept():
+    assert isinstance(decide(**KEPT), Start)
+
+
 def test_a_merge_in_progress_on_the_tasks_branch_is_answered_with_its_conflicts():
     files = ("api/status.py", "notes.txt")
     decided = pick_up(on=BRANCH, merging=True, conflicts=files, uncommitted=files)
@@ -976,8 +1007,9 @@ WITH_CODE = Commit("f6", "depart", ("intent/claims/plan.md", "ui/panel.py"))
 BEGUN = Commit("a1", "Start task claims/02-panel", ())
 
 
-def at_fault(size: str, *commits: Commit) -> list[Commit]:
-    return [one.commit for one in faults(size, commits, "claims", "02-panel")]
+def at_fault(size: str, *commits: Commit, has_plan: bool = False) -> list[Commit]:
+    found = faults(size, has_plan, commits, "claims", "02-panel")
+    return [one.commit for one in found]
 
 
 @pytest.mark.parametrize(
@@ -993,6 +1025,21 @@ def at_fault(size: str, *commits: Commit) -> list[Commit]:
 )
 def test_the_commits_that_break_a_rule(size, commits, expected):
     assert at_fault(size, *commits) == expected
+
+
+@pytest.mark.parametrize(
+    ("has_plan", "commits", "expected"),
+    [
+        (False, (BEGUN, CODE), [CODE]),
+        (True, (BEGUN, CODE), []),
+        (True, (BEGUN, INTENT_PLAN), [INTENT_PLAN]),
+        (True, (BEGUN, CODE, INTENT_PLAN), [INTENT_PLAN]),
+    ],
+)
+def test_a_plan_on_main_lets_a_task_of_size_8_start_with_code(
+    has_plan, commits, expected
+):
+    assert at_fault("8", *commits, has_plan=has_plan) == expected
 
 
 @pytest.mark.parametrize(
@@ -1017,7 +1064,7 @@ def test_code_that_only_a_merge_commit_holds_is_not_a_plan_alone():
 
 
 def test_a_commit_at_fault_is_named_with_its_rule():
-    [fault] = faults("2", (INTENT_PLAN,), "claims", "02-panel")
+    [fault] = faults("2", False, (INTENT_PLAN,), "claims", "02-panel")
 
     assert named(fault).startswith("commit e5 'replan' changes the intent's plan.md")
 

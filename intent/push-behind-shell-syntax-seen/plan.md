@@ -43,7 +43,7 @@ Tests in `tests/domain/test_shell.py`. The tests of `push_folder` stay unchanged
 
 - The intent's five forms, plain and with `git -C <folder>`, give one folder each. A line with two pushes to two folders gives both.
 - A plain push gives what `push_folder` gives: with assignments, with `-C`, and `git push -o 'a;b'`, `git -C 'a;b' push` and `A=$(date -u) git push`, which give nothing.
-- Empty: a comment; each of the five operators quoted and escaped before `git push`; `echo '$(git push)'` and `echo "\$(git push)"`; `a=(git push)`; `(git push)` on its own line inside a quoted `echo` argument, a `git commit -m` message, a `cat <<'EOF'` body, a `cat <<\EOF` body and the body of `git commit -m "$(cat <<'EOF'`.
+- Empty: a comment; each of the five operators quoted and escaped before `git push` (today's reading takes `echo \; git push` and `echo \| git push` for a push and keeps doing so, so an escaped `;` or `|` is shown with `env git push`); `echo '$(git push)'` and `echo "\$(git push)"`; `a=(git push)`; `(git push)` on its own line inside a quoted `echo` argument, a `git commit -m` message, a `cat <<'EOF'` body, a `cat <<\EOF` body and the body of `git commit -m "$(cat <<'EOF'`.
 - One folder each: `(git push)` in the body of `bash <<EOF` and of `sh <<'EOF'`; `git -c user.name=$(id -un) push`; `git push` on its own line in the body of `bash <<EOF`; `(git push)` on the line after `echo $((1<<n))`.
 
 ### Step 2: Judge each folder, and start the guard for every Bash command
