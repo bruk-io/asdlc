@@ -483,6 +483,34 @@ def test_the_guard_hook_is_silent_for_an_allowed_push_and_for_other_commands(
     assert guard_hook(repository, "git commit -m 'git push later'") == {}
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "(git push)",
+        "if true; then git push; fi",
+        "true & git push",
+        "time git push",
+        "env git push",
+    ],
+)
+def test_the_guard_hook_judges_a_push_behind_shell_syntax(repository, command):
+    spec_and_code(repository)
+    denied = guard_hook(repository, command)["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+
+
+def test_the_guard_hook_judges_a_second_push_after_one_it_passes_over(
+    repository, tmp_path_factory
+):
+    spec_and_code(repository)
+    other = tmp_path_factory.mktemp("other")
+    git(other, "init", "-q", "-b", "main")
+    commit_files(other, {"README.md": "mine\n"}, "first")
+    assert guard_hook(repository, f"git -C {other} push") == {}
+    denied = guard_hook(repository, f"git -C {other} push; git push")
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 @pytest.fixture
 def without_asdlc(tmp_path):
     """A repository whose main and history hold no document of asdlc's."""
