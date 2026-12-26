@@ -75,6 +75,22 @@ def test_a_bare_push_moves_main_when_that_is_where_it_goes(line):
     assert acts(line) == set()
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push -fo ci.skip origin",
+        "git push --recurse-submodules check origin",
+        "git push --push-opt ci.skip origin",
+    ],
+)
+def test_the_value_of_an_option_is_not_taken_for_the_remote(line):
+    assert acts(line, branch="main", destination="main") == {Act.PUSH}
+
+
+def test_a_dry_run_cut_short_is_not_let_through():
+    assert acts("git push --dry origin main") == {Act.PUSH}
+
+
 def test_a_branch_set_to_push_to_main_moves_it_with_no_refspec():
     assert acts("git push", destination="main") == {Act.PUSH}
 

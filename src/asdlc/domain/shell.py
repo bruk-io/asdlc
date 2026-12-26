@@ -1561,7 +1561,19 @@ def commits_before_push(command: str) -> tuple[CommittedPush, ...]:
 
 
 # Options of `git push` that take the word after them.
-_PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
+_PUSH_VALUES = (
+    *("-o", "--push-option", "--repo", "--receive-pack", "--exec"),
+    "--recurse-submodules",
+)
+# Every long option of `git push`: git takes any start of one that no other has.
+_PUSH_OPTIONS = (
+    *("--all", "--atomic", "--branches", "--delete", "--dry-run", "--exec"),
+    *("--follow-tags", "--force", "--force-if-includes", "--force-with-lease"),
+    *("--ipv4", "--ipv6", "--mirror", "--no-verify", "--porcelain", "--progress"),
+    *("--prune", "--push-option", "--quiet", "--receive-pack"),
+    *("--recurse-submodules", "--repo", "--set-upstream", "--signed", "--tags"),
+    *("--thin", "--verbose", "--verify"),
+)
 
 
 class PushSplit(NamedTuple):
@@ -1572,18 +1584,42 @@ class PushSplit(NamedTuple):
     repo: str  # what `--repo` names, or ""
 
 
+def _in_full(word: str) -> str:
+    """Write out a long option of `git push` that is cut short, its value kept.
+
+    `--dry-run` is left as written: the merge gate lets a dry run through, and
+    only the whole word, or `-n`, is taken for one.
+    """
+    name, equals, value = word.partition("=")
+    if not name.startswith("--") or name in _PUSH_OPTIONS:
+        return word
+    found = [option for option in _PUSH_OPTIONS if option.startswith(name)]
+    if len(found) != 1 or found == ["--dry-run"]:
+        return word
+    return f"{found[0]}{equals}{value}"
+
+
+def _ends_in_o(option: str) -> bool:
+    """Say whether a bundle of short options, such as `-fo`, takes the next word."""
+    # What follows the first `o` is its value, so only a last `o` has none yet.
+    return not option.startswith("--") and option.find("o") == len(option) - 1
+
+
 def split_push(words: Sequence[str]) -> PushSplit:
     """Split the words after `push` into the options and the rest."""
     options, rest, repo = [], [], ""
     left = iter(words)
     for word in left:
-        if word in _PUSH_VALUES:
+        option = _in_full(word)
+        if option in _PUSH_VALUES:
             value = next(left, "")
-            repo = value if word == "--repo" else repo
-        elif word.startswith("--repo="):
-            repo = word.removeprefix("--repo=")
-        elif word.startswith("-"):
-            options.append(word)
+            repo = value if option == "--repo" else repo
+        elif option.startswith("--repo="):
+            repo = option.removeprefix("--repo=")
+        elif option.startswith("-"):
+            options.append(option)
+            if _ends_in_o(option):
+                next(left, "")
         else:
             rest.append(word)
     return PushSplit(tuple(options), tuple(rest), repo)
