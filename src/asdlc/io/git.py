@@ -298,6 +298,29 @@ def documents_on(root: Path, ref: str) -> frozenset[str]:
     return frozenset(listed.split())
 
 
+def paths_held(root: Path) -> frozenset[str] | None:
+    """List the paths under `intent/` and `.asdlc/` that commits have held.
+
+    The commits are those reached from `HEAD`, a branch, a remote's branch or a
+    tag, so a path deleted since is listed, and one that only a stash or a note
+    holds is not. Give None when git fails.
+    """
+    # --ignore-missing covers only what is named after it, so it goes before HEAD.
+    done = subprocess.run(
+        ["git", "-C", str(root), "log", "--ignore-missing"]
+        + ["HEAD", "--branches", "--remotes", "--tags"]
+        + ["--full-history", "--diff-merges=separate", "--root"]
+        + ["--no-renames", "--no-show-signature", "-z", "--name-only", "--format="]
+        + ["--", "intent", ".asdlc"],
+        capture_output=True,
+    )
+    if done.returncode != 0:
+        return None
+    # A name is the bytes git holds, which need not be UTF-8.
+    names = done.stdout.decode(errors="replace").split("\0")
+    return frozenset(name.lstrip("\n") for name in names) - {""}
+
+
 def create_branch(root: Path, name: str, ref: str) -> bool:
     """Make a branch at `ref` and switch to it; False when git refuses."""
     return _git(root, "switch", "--quiet", "--create", name, ref) is not None
