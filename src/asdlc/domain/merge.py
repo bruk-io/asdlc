@@ -40,6 +40,25 @@ def _after_options(words: Sequence[str], with_value: Sequence[str]) -> list[str]
     return list(words[at:])
 
 
+def _settings(words: Sequence[str]) -> list[tuple[str, str]]:
+    """Give the name and value of each `-c` among git's own options.
+
+    A name's section and variable are lowered, as git matches them in any case.
+    What is between them, such as a remote's name, stays as written.
+    """
+    found = []
+    at = 0
+    while at < len(words) and words[at].startswith("-"):
+        if words[at] == "-c" and at + 1 < len(words):
+            key, equals, value = words[at + 1].partition("=")
+            section, *names = key.split(".")
+            if equals and names:
+                key = ".".join([section.lower(), *names[:-1], names[-1].lower()])
+                found.append((key, value))
+        at += 2 if words[at] in _GIT_VALUES else 1
+    return found
+
+
 def _method(words: Sequence[str]) -> str:
     """Give the HTTP method `gh api` would use for these arguments."""
     for at, word in enumerate(words):
@@ -66,7 +85,9 @@ def _gh_merges(words: Sequence[str]) -> bool:
 
 
 def _names_main(refspec: str, branch: str) -> bool:
-    """Say whether a refspec's destination is `main`."""
+    """Say whether a refspec takes `main`: as its destination, or by matching."""
+    if refspec.removeprefix("+") == ":":
+        return True
     source, colon, target = refspec.removeprefix("+").partition(":")
     name = target if colon else source
     # A variable or a substitution is taken for the branch it usually names.
@@ -75,12 +96,20 @@ def _names_main(refspec: str, branch: str) -> bool:
     return name == MAIN or name == "*"
 
 
-def _push_moves(args: Sequence[str], branch: str, destination: str) -> bool:
-    flags, positional = [], []
+def _push_moves(
+    args: Sequence[str],
+    settings: Sequence[tuple[str, str]],
+    branch: str,
+    destination: str,
+) -> bool:
+    flags, positional, repo = [], [], ""
     words = iter(args)
     for word in words:
         if word in _PUSH_VALUES:
-            next(words, None)
+            value = next(words, "")
+            repo = value if word == "--repo" else repo
+        elif word.startswith("--repo="):
+            repo = word.removeprefix("--repo=")
         elif word.startswith("-"):
             flags.append(word)
         else:
@@ -94,6 +123,12 @@ def _push_moves(args: Sequence[str], branch: str, destination: str) -> bool:
         return any(_names_main(refspec, branch) for refspec in refspecs)
     if "--tags" in flags:
         return False
+    remote = positional[0] if positional else repo
+    configured = [value for key, value in settings if key == "remote.origin.push"]
+    if remote in ("", "origin") and configured:
+        return any(_names_main(refspec, branch) for refspec in configured)
+    if dict(settings).get("push.default") == "matching":
+        return True
     return (destination or branch) == MAIN
 
 
@@ -125,7 +160,9 @@ def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
     if program != "git":
         return None
     rest = _after_options(args, _GIT_VALUES)
-    if rest[:1] == ["push"] and _push_moves(rest[1:], branch, destination):
+    if rest[:1] != ["push"]:
+        return None
+    if _push_moves(rest[1:], _settings(args), branch, destination):
         return Act.PUSH
     return None
 

@@ -52,6 +52,14 @@ def test_each_way_of_merging(line):
         "git push --mirror",
         "cd sub && git -C other push origin main",
         "git -c a=b push -o skip origin main",
+        "git push origin :",
+        "git push origin +:",
+        "git -c push.default=matching push",
+        "git -c remote.origin.push=refs/heads/*:refs/heads/* push",
+        "git -c remote.origin.push=refs/heads/*:refs/heads/* push origin",
+        "git -c remote.origin.push=: push",
+        "git -c remote.origin.push=task/x:main push",
+        "git -c Remote.origin.Push=refs/heads/*:refs/heads/* push",
     ],
 )
 def test_each_way_a_push_moves_main(line):
@@ -84,6 +92,16 @@ def test_a_branch_set_to_push_to_main_moves_it_with_no_refspec():
         "gh api repos/o/r/pulls/5/merge",
         "git merge main",
         "claude -p 'hello'",
+        "git -c push.default=matching push origin task/x",
+        "git -c remote.origin.push=refs/heads/*:refs/heads/* push origin task/x",
+        "git push --dry-run origin :",
+        "git -c push.default=matching push -n",
+        "git -c push.default=matching push --tags",
+        "git -c remote.origin.push=task/x push",
+        "git -c push.default=matching -c push.default=current push",
+        "git -c remote.origin.push=refs/heads/*:refs/heads/* push other",
+        "git -c remote.origin.push=refs/heads/*:refs/heads/* push --repo other",
+        "git -c remote.origin.push=refs/heads/*:refs/heads/* push --repo=other",
     ],
 )
 def test_what_needs_no_grant(line):
