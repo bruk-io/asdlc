@@ -48,10 +48,10 @@ Tests, each a unit test on plain strings:
 - A place the reading passes over and does not record leaves a push continued there unjudged. This is the riskiest part, and the reason the tests continue the line at each place R1 names.
 - Too many places taken out would refuse a line that pushes nothing (R2). On a line the reading finishes, only recorded places are taken out.
 - On a line the reading cannot finish, the three one-line forms can refuse text that is not a push. The spec accepts that for such a line (C2), and R2 covers only a line read to its end.
-- The three forms do not cover every unfinished line, which R1 does. A continued push stays unjudged when all of these hold: a stray quote misleads the scan, a comment before the push ends in a backslash, and a physical line of the push that ends in a backslash holds a `#` as the third form reads it, such as in `echo '#'; git push origin \`. The spec does not accept this miss.
+- The three forms do not cover every unfinished line, which R1 does. A continued push stays unjudged when all of these hold: a stray quote misleads the scan, a comment before the push ends in a backslash, and a physical line of the push that ends in a backslash holds a `#` as the third form reads it, such as in `git push -o 'a #1' origin \`. The spec does not accept this miss.
 - C2: a continued push that reaches a shell in a way the second reading does not follow, such as `cat <<EOF | bash`, stays unjudged. This work does not try to follow it.
 - C1: a continued push of the checked-out branch to the same name is judged after this work, so it can be refused where it was not. The spec reads `guard-judges-what-is-pushed.R5` as leaving that open.
-- The second reading runs again on each one-line form, so a long continued line costs up to twice as much to read, and one the reading cannot finish up to four times, or five when the `patterns` reading off finds a push in it. `_MOST_READ` still bounds each reading.
+- The second reading runs again on each one-line form. There are at most two of them for a line it reads to its end and five for one it cannot finish, so a long continued line costs that many more readings. `_MOST_READ` still bounds each reading.
 
 ## Proof
 
