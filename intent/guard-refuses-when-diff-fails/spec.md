@@ -7,6 +7,8 @@ kind: spec
 
 In these, "the diff fails" means git exits non-zero when asked what a branch changed since it left `origin/main`, or `main` where there is no remote. A `--depth 1` clone with no merge base is one such state.
 
+R1 and R2 apply to a repository that uses asdlc, as `guard-leaves-other-repositories-alone.R1` describes it. In one that does not and has a `main`, `asdlc branch check` still prints nothing and exits 0, so the git `pre-push` hook refuses no push there.
+
 ### R1: `asdlc branch check` exits 1 when the diff fails
 
 It prints nothing on stdout, with or without `--json` and `-q`. The git `pre-push` hook that `asdlc hook new` writes exits with the same status, so it stops the push too.
@@ -44,7 +46,7 @@ The verdicts, what is printed and the exit status are the ones given today.
 - `changed_since` in `src/asdlc/io/git.py` gives the files and, when `git diff` fails, what git printed on stderr, as `uncommitted` in the same file does. An empty list with nothing said is a branch that changes nothing.
 - The wording of the reason is a function on plain data in `src/asdlc/domain/guard.py`, so that all three callers say the same thing.
 - In `src/asdlc/cli.py`, each of the four calls looks at the failure before it looks at the files:
-  - `branch_check` fails with status 1 before it prints any ruling. It does not use status 4, which the `pre-push` hook allows through when there is no main.
+  - `branch_check` fails with status 1 before it prints any ruling. It does not use status 4, which the `pre-push` hook allows through when there is no main. It still takes the diff only after it has found that the repository uses asdlc, so in one that does not it prints nothing and exits 0, as now.
   - `_guard_hook` answers with a denial. It does so after it has found that the repository uses asdlc.
   - `_guarded`, which `task stop` calls before it merges `main`, fails before it says the branch changes no file.
   - `task_stop` fails on the second read, the one after `main` is merged, before it runs a check or pushes.
