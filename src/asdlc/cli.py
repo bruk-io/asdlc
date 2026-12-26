@@ -438,7 +438,7 @@ def _record_start(root: Path, ref: str, slug: str, branch: str) -> None:
     The time from that commit to the one that adds `intent.md` is how long the
     intent took to capture. A branch that has a commit already has its start.
     """
-    written = files.read_text(root / scaffold.path(Kind.INTENT, slug)) is not None
+    written = files.has_file(root / scaffold.path(Kind.INTENT, slug))
     if written or git.ahead(root, ref):
         return
     if not git.commit_empty(root, f"Start intent {slug}"):
@@ -497,7 +497,7 @@ def read_start(root: Path, id: str) -> build.Found:
     slug, name = id.split("/")
     branch = f"refs/heads/{branch_of(id)}"
     document = scaffold.path(Kind.TASK, slug, name)
-    here = files.read_text(root / document) is not None
+    here = files.has_file(root / document)
     main = git.REMOTE_MAIN
     left = (
         git.commits(root, f"{main}..{branch}") if git.has_branch(root, branch) else None
@@ -517,7 +517,7 @@ def read_start(root: Path, id: str) -> build.Found:
         unreadable_documents=unreadable_documents,
         branches=git.remote_branches(root),
         merges=git.merge_subjects(root, main),
-        cut=here or git.file_at(root, f"origin/tasks/{slug}", document) is not None,
+        cut=here or document in git.documents_on(root, f"origin/tasks/{slug}"),
         on=git.current_branch(root),
         held=git.held_elsewhere(root),
         left=None if left is None else tuple(build.Commit(*row) for row in left),
@@ -1329,7 +1329,10 @@ def eval_new(options: Options, name: str, number: int) -> None:
     task = None
     if branch.startswith("task/"):
         slug, _, folder = branch.removeprefix("task/").partition("/")
-        task = git.file_at(root, start, scaffold.path(Kind.TASK, slug, folder))
+        document = scaffold.path(Kind.TASK, slug, folder)
+        task, undecodable = git.utf8_at(root, start, document)
+        if undecodable:
+            raise _fail(f"{document} at {start[:7]} is not UTF-8 text", FAILED)
     changed = git.changes_between(root, found.before, found.after)
     pull = evals.Merged(number, branch, title, body, start, found.after, changed, task)
     path = f"{evals.FOLDER}/{name}.toml"
