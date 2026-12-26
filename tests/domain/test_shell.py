@@ -1042,9 +1042,9 @@ def test_the_commands_inside_a_substitution_after_cd_are_still_read():
 
 
 def test_a_cd_in_what_is_tried_as_arithmetic_is_taken_once():
-    (push,) = read_pushes("echo $(( echo $(cd a) ) ) && git push")
+    line = "echo $(( echo $(cd a && git push) ) ) && git push"
 
-    assert push.folder == "a"
+    assert [push.folder for push in read_pushes(line)] == ["a", ""]
 
 
 @pytest.mark.parametrize(
@@ -1222,6 +1222,37 @@ def test_an_or_and_a_redirection_are_no_pipe_and_no_background(line):
 )
 def test_the_end_of_a_case_pattern_closes_no_subshell(line, folder):
     assert runs(line) == [folder]
+
+
+@pytest.mark.parametrize(
+    ("line", "folder"),
+    [
+        ("case a in a|b) cd x;; esac; git push", "x"),
+        ("case a in a|b) cd x && git push;; esac", "x"),
+        ("case $1 in -h|--help) cd /tmp/c && git push;; esac", "/tmp/c"),
+        ("case a in b) ls;; a|c) cd x\ngit push;; esac", "x"),
+        ("case a in\nb) ls\n;;\na | c)\ncd x\n;;\nesac\ngit push", "x"),
+        ("case a in b) ls;& a|c) cd x; git push;; esac", "x"),
+        ("case a in b) ls;;& a|c) cd x; git push;; esac", "x"),
+        ("case a in b) ls;| a|c) cd x; git push;; esac", "x"),
+        ("case a in (a|b) cd x;; esac; git push", "x"),
+        ("(case a in a|b) cd x;; esac); git push", ""),
+    ],
+)
+def test_the_bar_between_two_case_patterns_is_no_pipe(line, folder):
+    assert runs(line) == [folder]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "case a in a) cd x | cat; git push;; esac",
+        "case a in b) ls;; a|c) cd x | cat; git push;; esac",
+        "case a in (a|b) cd x | cat; git push;; esac",
+    ],
+)
+def test_a_pipe_in_an_arm_of_a_case_is_still_a_pipe(line):
+    assert runs(line) == [""]
 
 
 def test_a_push_after_a_cd_that_ended_was_not_moved():

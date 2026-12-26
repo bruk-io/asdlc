@@ -898,6 +898,7 @@ class _Scope:
     listed: _Where  # where the `&&` and `||` list being read started
     pipeline: _Where  # where the pipeline being read started
     piped: bool = False
+    pattern: bool = False  # a pattern of a `case` is being read
 
 
 @dataclass
@@ -918,7 +919,8 @@ class _Scopes:
         where = self.reading.where
         # A `cd` in a subshell or in the body of a function ends with it.
         back = where if closer == ")" or self.body else None
-        self.stack.append(_Scope(closer, back, where, where))
+        scope = _Scope(closer, back, where, where, pattern=closer == "esac")
+        self.stack.append(scope)
         self.subshells += closer == ")"
         self.body = False
 
@@ -955,6 +957,8 @@ class _Scopes:
     def ended(self, operator: str) -> None:
         """Put the folder back as `operator`, which ended a command, does."""
         scope = self.stack[-1]
+        if operator == "|" and scope.pattern:  # between two patterns, no pipe
+            return
         if operator == "|":  # each command of a pipeline has a shell of its own
             self.reading.where, scope.piped = scope.pipeline, True
             return
@@ -1169,14 +1173,16 @@ def _read_commands(
                 (operator == "&" and joined == "|")
                 or (operator == "\n" and joined in _GOES_ON)
             )
-            if operator == "(":
+            if operator == "(" and scopes.stack[-1].pattern:
+                pass  # the one a pattern of a `case` can start with
+            elif operator == "(":
                 closes = _CLOSES_AT_ONCE.match(line, end)
                 if closes and command.words:  # `f()` starts a function
                     scopes.body, operator, end = True, "()", closes.end()
                 else:
                     scopes.open(")")
             elif operator == ")" and scopes.stack[-1].closer == "esac":
-                pass  # it ends a pattern of a `case`
+                scopes.stack[-1].pattern = False  # it ends a pattern of a `case`
             elif operator == ")" and scopes.subshells:
                 scopes.close_subshell()
             elif operator == ")" and closer:
@@ -1186,6 +1192,10 @@ def _read_commands(
                 return end
             elif operator != ")" and not goes_on:
                 scopes.ended(operator)
+                # `;;`, `;&` and `;|` end an arm of a `case`: a pattern is next.
+                if operator == ";" and line.startswith((";", "&", "|"), end):
+                    arm = scopes.stack[-1]
+                    arm.pattern = arm.closer == "esac"
             if operator == "\n":
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
