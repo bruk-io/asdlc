@@ -1110,3 +1110,40 @@ def test_the_paths_held_are_read_when_head_is_unborn(repository):
 
 def test_a_history_git_cannot_read_gives_no_paths_held(tmp_path):
     assert git.paths_held(tmp_path) is None
+
+
+def both_readers(repository):
+    """Give what each reader of names lists under `intent/` for the branch `docs`."""
+    changed = frozenset(git.changed_since(repository, "main", "docs"))
+    return changed, git.documents_on(repository, "docs") - git.documents_on(
+        repository, "main"
+    )
+
+
+def test_names_that_are_not_ascii_or_hold_a_space_are_given_as_they_are(repository):
+    names = {f"intent/claims/{name}" for name in ("noté.md", "a note.md", 'noté"x.md')}
+    run_git(repository, "switch", "-q", "-c", "docs")
+    commit_files(repository, {name: "x" for name in names}, "documents")
+
+    assert both_readers(repository) == (names, names)
+
+
+def test_a_name_that_is_not_utf_8_keeps_its_folder(repository):
+    run_git(repository, "switch", "-q", "-c", "docs")
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    # The surrogate reaches git as the byte 0xff, which macOS makes no file for.
+    entry = f"100644,{blob},intent/claims/bad\udcff.md"
+    run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    run_git(repository, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    names = {"intent/claims/bad\ufffd.md"}
+    assert both_readers(repository) == (names, names)
+
+
+def test_ascii_names_that_git_quotes_stay_quoted(repository):
+    odd = ('a"b.md', "a\\b.md", "a\nb.md", "a\x7fb.md")
+    run_git(repository, "switch", "-q", "-c", "docs")
+    commit_files(repository, {f"intent/claims/{name}": "x" for name in odd}, "odd")
+
+    names = {f'"intent/claims/{name}"' for name in odd}
+    assert both_readers(repository) == (names, names)

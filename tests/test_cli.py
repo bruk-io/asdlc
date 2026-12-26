@@ -483,6 +483,48 @@ def test_the_guard_hook_is_silent_for_an_allowed_push_and_for_other_commands(
     assert guard_hook(repository, "git commit -m 'git push later'") == {}
 
 
+NOTE = "intent/claims/noté.md"
+
+
+def note_and_code_on_a_task(repository):
+    task = "intent/claims/tasks/01-endpoint/task.md"
+    commit_files(repository, {task: task_text(1, "R1", 2, "the endpoint")}, "task")
+    git(repository, "switch", "-q", "-c", "task/claims/01-endpoint")
+    commit_files(repository, {NOTE: "a note\n", "app.py": "ok = True\n"}, "build")
+    return repository
+
+
+def test_branch_check_judges_a_document_whose_name_is_not_ascii(repository):
+    done = run("branch", "check", "--root", note_and_code_on_a_task(repository))
+
+    assert done.exit_code == 1, done.output
+    verdict, path, _ = done.stdout.strip().split("\t")
+    assert (verdict, path) == ("deny", NOTE)
+
+
+def test_the_guard_hook_judges_a_document_whose_name_is_not_ascii(repository):
+    note_and_code_on_a_task(repository)
+
+    pushed = guard_hook(repository, "git push origin task/claims/01-endpoint")
+
+    denied = pushed["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+    assert f"- {NOTE}: " in denied["permissionDecisionReason"]
+
+
+def test_archiving_a_document_whose_name_is_not_ascii_is_marked(repository):
+    commit_files(repository, {NOTE: "a note\n"}, "note")
+    git(repository, "switch", "-q", "-c", "archive/claims")
+    git(repository, "rm", "-q", NOTE)
+    git(repository, "commit", "-q", "-m", "archive")
+
+    done = run("branch", "check", "--root", repository)
+
+    assert done.exit_code == 0, done.output
+    verdict, path, _ = done.stdout.strip().split("\t")
+    assert (verdict, path) == ("mark", NOTE)
+
+
 @pytest.fixture
 def without_asdlc(tmp_path):
     """A repository whose main and history hold no document of asdlc's."""
