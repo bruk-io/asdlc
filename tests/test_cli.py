@@ -5,6 +5,7 @@ The grammar is `asdlc <noun> <verb> [target] [flags]`.
 
 import json
 import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from click.testing import CliRunner
 
 from asdlc.cli import cli
 from asdlc.io.git import fetch_branch
+from asdlc.presentation import hook
 from tests.conftest import (
     ACCEPTED,
     UNREADABLE,
@@ -568,7 +570,7 @@ def test_hook_new_installs_the_git_hook_and_prints_where(repository):
     done = run("hook", "new", "pre-push", "--root", repository)
     path = repository / ".git" / "hooks" / "pre-push"
     assert (done.exit_code, done.stdout.strip()) == (0, str(path))
-    assert "exec asdlc branch check" in path.read_text()
+    assert "\nasdlc branch check\n" in path.read_text()
     assert run("hook", "new", "pre-push", "--root", repository).exit_code == 0
 
 
@@ -581,7 +583,7 @@ def test_hook_new_leaves_a_hook_it_did_not_write_unless_forced(repository):
     assert (
         run("hook", "new", "pre-push", "--force", "--root", repository).exit_code == 0
     )
-    assert "exec asdlc branch check" in path.read_text()
+    assert "\nasdlc branch check\n" in path.read_text()
 
 
 def test_the_installed_git_hook_stops_a_push_the_guard_denies(
@@ -593,8 +595,6 @@ def test_the_installed_git_hook_stops_a_push_the_guard_denies(
     git(repository, "push", "-q", "origin", "main")
     spec_and_code(repository)
     run("hook", "new", "pre-push", "--root", repository)
-    import subprocess
-
     if shutil.which("asdlc") is None:
         pytest.skip("asdlc is not on PATH, so the hook would let the push through")
     pushed = subprocess.run(
@@ -604,6 +604,57 @@ def test_the_installed_git_hook_stops_a_push_the_guard_denies(
     )
     assert pushed.returncode != 0
     assert "app.py" in pushed.stdout + pushed.stderr
+
+
+@pytest.mark.parametrize("state", ["spec branch", "detached HEAD", "no main"])
+def test_the_installed_git_hook_lets_a_repository_without_asdlc_push(
+    without_asdlc, tmp_path_factory, state
+):
+    remote = tmp_path_factory.mktemp("remote")
+    git(remote, "init", "-q", "--bare")
+    git(without_asdlc, "remote", "add", "origin", str(remote))
+    git(without_asdlc, "switch", "-q", "-c", "spec/claims")
+    commit_files(without_asdlc, {"app.py": "1\n"}, "unrelated")
+    source = "spec/claims"
+    if state == "detached HEAD":
+        git(without_asdlc, "switch", "-q", "--detach")
+        source = "HEAD:refs/heads/spec/claims"
+    if state == "no main":
+        git(without_asdlc, "branch", "-q", "-D", "main")
+    run("hook", "new", "pre-push", "--root", without_asdlc)
+    if shutil.which("asdlc") is None:
+        pytest.skip("asdlc is not on PATH, so the hook would let the push through")
+    pushed = subprocess.run(
+        ["git", "-C", str(without_asdlc), "push", "origin", source],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert pushed.returncode == 0, pushed.stderr
+    assert git(remote, "branch", "--list", "spec/claims")
+
+
+def stand_in(folder: Path, name: str, body: str) -> None:
+    """Put a shell script in a folder, to run in place of a command."""
+    path = folder / name
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize("status", [0, 1, 2, 3, 4, 130])
+@pytest.mark.parametrize("main", ["", "origin/main", "main"], ids=["no", "o", "m"])
+def test_the_git_hook_script_passes_on_every_status_but_4_with_no_main(
+    tmp_path, status, main
+):
+    stand_in(tmp_path, "asdlc", f"exit {status}")
+    # `git rev-parse --verify --quiet <ref>` finds the one ref that is there.
+    stand_in(tmp_path, "git", f'[ "$4" = "{main}" ]')
+    done = subprocess.run(
+        ["/bin/sh", "-c", hook.git_hook("pre-push")],
+        env={"PATH": str(tmp_path)},
+        check=False,
+    )
+    assert done.returncode == (0 if status == 4 and not main else status)
 
 
 def known_to_git(repository):
