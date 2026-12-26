@@ -28,6 +28,31 @@ INIT = {
     "model": "m-1",
 }
 RESULT = {"type": "result", "total_cost_usd": 0.5, "is_error": False}
+# A child that moves to a group of its own, as a command of `claude`'s does, and
+# only then says its pid.
+OWN_GROUP = (
+    "import os, sys, time; os.setpgrp(); said = sys.argv[1]; "
+    'open(said + ".part", "w").write(str(os.getpid())); '
+    'os.replace(said + ".part", said); time.sleep(600)'
+)
+
+
+def starts_apart(said: Path) -> str:
+    """Give the shell that starts that child, and waits until it has said its pid."""
+    return (
+        f"'{sys.executable}' -c '{OWN_GROUP}' '{said}' & "
+        f"while [ ! -e '{said}' ]; do sleep 0.02; done"
+    )
+
+
+@pytest.fixture
+def apart(tmp_path):
+    """Give where the child in a group of its own says its pid, and end it after."""
+    said = tmp_path / "apart"
+    yield said
+    if said.exists():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(said.read_text()), signal.SIGKILL)
 
 
 @pytest.fixture
@@ -210,6 +235,26 @@ def test_a_run_that_is_not_isolated_is_stopped_and_fails(replay):
     done = start_eval()
 
     assert (verdict(done)[1], "permission mode" in done.stdout) == ("failed", True)
+
+
+@pytest.mark.parametrize("stopped_by", ["its time limit", "a line it printed"])
+def test_a_stopped_run_leaves_no_child_in_a_group_of_its_own(
+    replay, apart, monkeypatch, stopped_by
+):
+    made, start_eval, _ = replay
+    then, why = "true", "it ran for more than 5 seconds"
+    if stopped_by == "a line it printed":
+        # A second first line, printed once the child is up.
+        then = f"echo '{json.dumps(INIT | {'permissionMode': 'acceptEdits'})}'"
+        why = "permission mode"
+    else:
+        monkeypatch.setattr("asdlc.cli._RUN_SECONDS", 5)
+    made(f"{starts_apart(apart)}; {then}; sleep 600")
+
+    done = start_eval()
+
+    assert (verdict(done)[1], why in done.stdout) == ("failed", True)
+    assert waited(lambda: not running(int(apart.read_text())), 10)
 
 
 def test_no_run_starts_that_could_pass_the_ceiling(replay):
@@ -463,13 +508,14 @@ def waited(done, seconds: float = 120) -> bool:
 
 
 @pytest.fixture
-def sleeping(replay, repository):
+def sleeping(replay, repository, apart):
     """Start `eval start --runs 2`, and wait for its `claude` to be asleep."""
     made, _, seen = replay
     pids, commands = seen / "pids", []
     made(
-        f"sleep 600 &\necho $$ $! > {pids}.part; echo ran >> {seen}/started; "
-        f"mv {pids}.part {pids}; wait"
+        f"{starts_apart(apart)}\n"
+        f"sleep 600 &\necho $$ $! $(cat '{apart}') > {pids}.part; "
+        f"echo ran >> {seen}/started; mv {pids}.part {pids}; wait"
     )
 
     def stood_in() -> list[int]:

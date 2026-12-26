@@ -4,6 +4,7 @@ import pytest
 
 from asdlc.domain.evals import (
     Checked,
+    descendants,
     incomplete_copy,
     missing_refusal,
     plugin_version,
@@ -140,3 +141,35 @@ def test_programs_that_are_all_there_do_not_refuse():
     named = program_names(["true && false"], COPY)
 
     assert missing_refusal(named, {"true", "false"}) == ""
+
+
+# As `ps -A -o pid=,ppid=` prints: 10 has two children, and one of them a child.
+# 20 and its child are outside that tree.
+PROCESSES = """\
+    1     0
+   13    11
+   10     1
+   11    10
+   12    10
+   20     1
+   21    20
+"""
+
+
+def test_every_descendant_is_given_each_parent_before_its_children():
+    assert descendants(PROCESSES, 10) == (11, 12, 13)
+
+
+@pytest.mark.parametrize("pid", [13, 99], ids=["no child", "not listed"])
+def test_a_process_with_no_children_has_no_descendants(pid):
+    assert descendants(PROCESSES, pid) == ()
+
+
+def test_a_line_that_cannot_be_read_is_passed_over():
+    listing = "PID PPID\n\n11\nx 10\n12 10 7\n13 10\n"
+
+    assert descendants(listing, 10) == (13,)
+
+
+def test_a_circle_in_a_listing_gives_each_process_once():
+    assert descendants("11 10\n10 11\n", 10) == (11,)
