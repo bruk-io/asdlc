@@ -49,7 +49,7 @@ def test_help_works_on_the_program_and_on_any_command(help_flag):
 
 def test_version_prints_the_version_alone():
     done = run("version")
-    assert (done.exit_code, done.stdout.strip()) == (0, "2.0.3.dev0")
+    assert (done.exit_code, done.stdout.strip()) == (0, "2.0.4.dev0")
 
 
 @pytest.mark.parametrize(
