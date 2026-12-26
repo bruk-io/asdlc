@@ -3,10 +3,13 @@ import time
 import pytest
 
 from asdlc.domain.shell import (
+    CommittedPush,
+    Folder,
     Part,
     Push,
     PushSplit,
     PushWords,
+    commits_before_push,
     parts,
     programs,
     push_folder,
@@ -1069,3 +1072,167 @@ def test_where_the_push_word_starts_is_given(line):
 )
 def test_a_line_that_cannot_be_read_or_has_no_push_gives_none(line):
     assert read_pushes(line) == ()
+
+
+HERE = Folder("", True)
+
+
+def committed(line: str) -> list[tuple[Folder, tuple[Folder, ...]]]:
+    return [(push.folder, push.commits) for push in commits_before_push(line)]
+
+
+@pytest.mark.parametrize(
+    "commit",
+    [
+        "git commit -m x",
+        "git commit --dry-run",
+        "git merge x",
+        "git merge --ff-only x",
+        "git merge --abort x",
+        "git rebase main",
+        "git cherry-pick abc",
+        "git revert abc",
+        "git am fix.patch",
+        "git pull",
+        "git pull --ff-only origin x",
+        "git pull -q",
+        "git commit-tree abc -m x",
+        "git subtree add --prefix=v url main",
+        "git subtree merge --prefix v main",
+        "git subtree pull -P v url main",
+        "git subtree -P v split",
+        "git -c user.name=t commit -m x",
+        "( git commit -m x )",
+        "if true; then git commit -m x; fi",
+        "env git commit -m x",
+        "time git commit -m x",
+        "A=1 git commit -m x",
+        "echo $(git commit -m x)",
+        'echo "$(git commit -m x)"',
+        "echo `git commit -m x`",
+        'echo "`git commit -m x`"',
+        "echo ${X:-`git commit -m x`}",
+        "cat <<EOF\n$(git commit -m x)\nEOF\n",
+        "cat <<EOF\n`git commit -m x`\nEOF\n",
+        "bash <<'EOF'\ngit commit -m x\nEOF\n",
+        "git commit -m \"$(cat <<'EOF'\nit's a `fix` (one\nEOF\n)\"",
+        "git commit -m x >log 2>&1",
+    ],
+)
+def test_a_command_that_can_commit_before_a_push_is_found(commit):
+    assert committed(f"{commit}\ngit push") == [(HERE, (HERE,))]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push",
+        "git add -A && git push",
+        "git push && git commit -m x",
+        "git commit -m x",
+        "git pull --ff-only && git push",
+        "git pull --ff-only -q --quiet && git push",
+        "git merge --abort && git push",
+        "git rebase --quit && git push",
+        "git cherry-pick --abort && git push",
+        "git revert --quit && git push",
+        "git am --abort && git push",
+        "git subtree push -P v url merge && git push",
+        "git stash && git push",
+        "git push # git commit -m x",
+        "# git commit -m x\ngit push",
+        "echo 'git commit -m x' && git push",
+        'echo "then; git commit -m x" && git push',
+        "cat <<EOF\ngit commit -m x\nEOF\ngit push",
+        "cat <<'EOF'\n$(git commit -m x)\nEOF\ngit push",
+        "cat <<EOF\n\\$(git commit -m x)\nEOF\ngit push",
+        "echo '$(git commit)' && git push",
+        "echo '`git commit`' && git push",
+        r"echo \$\(git commit\) && git push",
+        r"echo \`git commit\` && git push",
+        "echo ';' git commit x && git push",
+        "a=(git commit) && git push",
+        "",
+    ],
+)
+def test_nothing_is_given_without_a_commit_before_a_push(line):
+    assert commits_before_push(line) == ()
+
+
+def test_a_substitution_in_a_word_keeps_the_word_whole():
+    unknown = Folder("$(pwd)", False)
+
+    assert committed("git -C $(pwd) commit -m x && git push") == [(HERE, (unknown,))]
+
+
+@pytest.mark.parametrize(
+    ("line", "push", "commit"),
+    [
+        ("cd a && git commit && git -C b push", "a/b", "a"),
+        ("git -C a commit && git push", "", "a"),
+        ("git -C a -C b commit && git -C /x push", "/x", "a/b"),
+        ("cd /x && git commit && cd y && git push", "/x/y", "/x"),
+        ("cd && git commit && git push", "~", "~"),
+        ("cd -P a && git commit && git push", "a", "a"),
+        ("(cd a && git commit) && git push", "", "a"),
+        ("echo $(cd a && git commit) && git push", "", "a"),
+        ("echo `cd a && git commit` && git push", "", "a"),
+        ("bash <<EOF\ncd a\ngit commit\nEOF\ngit push", "", "a"),
+        ("((cd a); git commit) && git push", "", ""),
+    ],
+)
+def test_each_folder_is_where_cd_and_dash_c_put_it(line, push, commit):
+    assert committed(line) == [(Folder(push, True), (Folder(commit, True),))]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        'cd "$DIR"',
+        "cd $(pwd)",
+        "cd `pwd`",
+        "cd -",
+        "pushd a",
+        "popd",
+        'cd "$DIR" && cd sub',
+    ],
+)
+def test_a_folder_that_cannot_be_worked_out(change):
+    ((push, (commit,)),) = committed(f"{change} && git commit && git push")
+
+    assert (push.known, commit.known) == (False, False)
+
+
+@pytest.mark.parametrize("path", ["/x", "~/x"])
+def test_an_absolute_path_is_known_after_a_folder_that_is_not(path):
+    line = f"popd && git commit && cd {path} && git push"
+    ((push, (commit,)),) = committed(line)
+
+    assert (push, commit.known) == (Folder(path, True), False)
+
+
+@pytest.mark.parametrize("dash_c", ['"$DIR"', "`pwd`"])
+def test_dash_c_that_cannot_be_worked_out(dash_c):
+    ((push, (commit,)),) = committed(f"git commit && git -C {dash_c} push")
+
+    assert (push.known, commit.known) == (False, True)
+
+
+def test_each_push_is_given_the_commits_before_it():
+    found = commits_before_push(
+        "git push; git -C a commit; git push; git -C b merge x; git push"
+    )
+
+    assert found == (
+        CommittedPush(HERE, (Folder("a", True),)),
+        CommittedPush(HERE, (Folder("a", True), Folder("b", True))),
+    )
+
+
+@pytest.mark.parametrize("rest", ["echo 'open", "echo $(", "echo `open"])
+def test_what_comes_before_a_fault_in_a_line_still_counts(rest):
+    assert committed(f"git commit && git push; {rest}") == [(HERE, (HERE,))]
+
+
+def test_a_line_that_takes_too_much_reading_does_not_raise():
+    assert commits_before_push("$((" * 5000) == ()
