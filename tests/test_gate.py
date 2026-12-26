@@ -45,7 +45,17 @@ def install(data: Path, script: str, folder: Path | None = None) -> Path:
     asdlc.parent.mkdir(parents=True)
     asdlc.write_text(f"#!/bin/sh\n{script}\n")
     asdlc.chmod(0o755)
+    python = asdlc.parent / "python"
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
     return asdlc
+
+
+def lose_python(asdlc: Path) -> None:
+    """Leave the command where it is, with a Python that is not there."""
+    python = asdlc.parent / "python"
+    python.unlink()
+    python.symlink_to(asdlc.parent / "removed")
 
 
 def install_marked(data: Path, name: str, when: int, script: str = "") -> Path:
@@ -177,6 +187,16 @@ def test_without_one_of_its_own_the_newest_marked_command_is_chosen(tmp_path):
     assert choose(tmp_path) == str(newest)
 
 
+def test_a_command_whose_python_has_gone_is_passed_over(tmp_path):
+    own = install(tmp_path, "", own_folder(tmp_path))
+    good = install_marked(tmp_path, "a", 1_000)
+    newest = install_marked(tmp_path, "b", 3_000)
+    lose_python(own)
+    lose_python(newest)
+
+    assert choose(tmp_path) == str(good)
+
+
 def test_with_none_marked_the_command_in_asdlc_venv_is_chosen(tmp_path):
     old = install(tmp_path, "")
     install(tmp_path, "", tmp_path / "asdlc" / "by" / "unmarked")
@@ -209,11 +229,10 @@ def run_hook(command: str, data: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_the_hooks_that_run_asdlc_themselves_are_lint_grant_and_both_revokes():
+def test_the_hooks_that_run_asdlc_themselves_are_lint_grant_and_revoke():
     assert sorted(HOOKS) == [
         "PostToolUse lint",
         "SessionEnd revoke",
-        "SessionStart revoke",
         "UserPromptExpansion grant",
     ]
 
