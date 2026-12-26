@@ -179,6 +179,12 @@ PINNED = (
     "spec-waits-for-the-merge",
     "plan-waits-for-the-merge",
     "tasks-wait-for-the-merge",
+    "intent-in-their-words",
+    "spec-from-an-accepted-intent",
+    "plan-from-an-accepted-spec",
+    "tasks-from-an-accepted-plan",
+    "tasks-with-a-spike",
+    "tasks-with-a-handed-over-step",
 )
 
 

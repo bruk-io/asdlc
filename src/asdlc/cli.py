@@ -265,7 +265,7 @@ def _drop_gone(root: Path, deadline: float) -> bool:
 
 
 def _fetched(options: Options, must: bool) -> float:
-    """Fetch from the remote before a `task` command reads what is on it.
+    """Fetch from the remote before a command reads what is on it.
 
     A repository with no remote is not fetched, and that is no failure. When the
     fetch fails the command says so. With `must` it stops there, and without it
@@ -286,6 +286,19 @@ def _fetched(options: Options, must: bool) -> float:
         raise _fail(failed, FAILED)
     click.echo(text.warning(f"{failed}, so this is as of the last fetch"), err=True)
     return deadline
+
+
+def _brought_in(root: Path, id: str, deadline: float) -> None:
+    """Bring the branch of the task a command names in from the remote.
+
+    The fetch before this follows the clone's settings, which in a single-branch
+    or `--depth 1` clone leave the branch out. It has until `deadline`, which it
+    shares with that fetch. A repository with no remote is not asked.
+    """
+    if not git.has_remote(root):
+        return
+    if not git.fetch_branch(root, branch_of(id), deadline - time.monotonic()):
+        raise _fail("could not fetch from the remote", FAILED)
 
 
 def _remote_library(
@@ -1244,16 +1257,16 @@ def eval_show(options: Options) -> None:
 @universal
 def eval_new(options: Options, name: str, number: int) -> None:
     """Write an eval case from a merged pull request, for a person to read over."""
-    root, ref = _repository(options)
     if not scaffold.well_named(name):
         raise click.UsageError(f"'{name}' is not lowercase words joined by hyphens")
+    _fetched(options, must=False)
+    root, ref = _repository(options)
     checks = build.check_lines(git.file_at(root, ref, build.CHECKS))
     if not checks:
         raise _fail(
             f"main has no {build.CHECKS}, so there is nothing to judge a run by",
             FAILED,
         )
-    _fetched(options, must=False)
     read = github.merged_pull(root, number)
     if read is None:
         raise _fail(
@@ -1474,6 +1487,7 @@ def spec_new(options: Options, slug: str, title: str) -> None:
     if task is not None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
     root, ref = _repository(options)
+    _fetched(options, must=False)
     branch = f"spec/{slug}"
     with _putting_back(root, branch):
         _on_branch(root, ref, branch)
@@ -1538,6 +1552,7 @@ def plan_new(options: Options, target: str, title: str) -> None:
     slug, task = _split(target)
     branch = f"plan/{slug}" if task is None else f"task/{slug}/{task}"
     root, ref = _repository(options)
+    _fetched(options, must=False)
     with _putting_back(root, branch):
         _on_branch(root, ref, branch)
         if not title and task is None:
@@ -1638,7 +1653,7 @@ def task_start(options: Options, id: str, resume: bool) -> None:
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
     documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _note(options, f"read {len(documents)} documents at {git.REMOTE_MAIN}")
@@ -1850,7 +1865,7 @@ def task_stop(options: Options, id: str, message: str) -> None:
             f"{build.MESSAGE_LIMIT}"
         )
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
     documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _warn_of(findings, git.REMOTE_MAIN)
@@ -1938,6 +1953,7 @@ def task_new(
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root, ref = _repository(options)
+    _fetched(options, must=False)
     branch = f"tasks/{slug}"
     with _putting_back(root, branch):
         _on_branch(root, ref, branch)
@@ -2109,6 +2125,7 @@ def branch_new(options: Options, name: str) -> None:
             f"{options.root} is not a git repository with a main branch",
             NO_REPOSITORY,
         )
+    _fetched(options, must=False)
     reason = waiting(name, git.documents_on(root, ref))
     if reason is not None:
         raise _fail(f"cannot start '{name}': {reason}", FAILED)
