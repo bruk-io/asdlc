@@ -8,6 +8,7 @@ from asdlc.domain.guard import (
     closed,
     guard,
     judged,
+    named_by_git,
     plan_branch,
     prerequisite,
     reports_missing,
@@ -739,3 +740,20 @@ def test_the_remote_is_the_one_git_chooses(line, facts, remote):
     push = {remote: (f"work:{remote}-got-it",)}
     refs = sent(read_push(line.split()), _facts(remote_push=push, **facts))
     assert [ref.destination for ref in refs] == [f"refs/heads/{remote}-got-it"]
+
+
+@pytest.mark.parametrize(
+    ("local_ref", "current", "branch"),
+    [
+        ("refs/heads/spec/a", "work", "spec/a"),
+        ("HEAD", "work", "work"),
+        ("@", "work", "work"),
+        ("HEAD", "", ""),
+        ("refs/tags/v1", "work", ""),
+        ("1" * 40, "work", ""),
+    ],
+)
+def test_the_local_branch_of_what_git_names(local_ref, current, branch):
+    assert named_by_git(local_ref, "c0", "refs/heads/x", current) == PushedRef(
+        "c0", branch, "refs/heads/x"
+    )

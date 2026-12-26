@@ -35,6 +35,25 @@ def unreadable_line(finding: Finding, ref: str | None = None) -> str:
     return warning(f"{finding.path}{at} {finding.message}")
 
 
+def push_denied(branch: str, denied: Sequence[Ruling]) -> str:
+    """Word the git hook's refusal of a branch that changes files it may not."""
+    head = (
+        f"asdlc guard: the branch '{branch}' changes files it may not, so nothing "
+        "was pushed."
+    )
+    return "\n".join([head, *(f"- {one.path}: {one.reason}" for one in denied)])
+
+
+def push_unread(branch: str, sent: str, said: str) -> str:
+    """Word the git hook's refusal of a ref whose changes git could not give."""
+    return (
+        f"asdlc guard: what '{sent}', sent to be judged as '{branch}', changes since "
+        "main could not be read, so nothing was pushed. Make the branch or fetch the "
+        "history first, then push as a command of its own.\n"
+        f"git said: {said or 'nothing'}"
+    )
+
+
 def requirement_line(requirement: Requirement) -> str:
     r = requirement
     return f"{r.id}\t{state(r)}\t{r.title}"

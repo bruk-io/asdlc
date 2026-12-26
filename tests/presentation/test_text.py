@@ -183,26 +183,41 @@ def test_a_clean_document_gives_claude_nothing_to_read():
 def test_the_git_hook_runs_the_guard_and_is_recognised_as_ours():
     script = hook.git_hook("pre-push")
     assert script.startswith("#!/bin/sh\n")
-    assert "\nasdlc branch check\n" in script
     assert "uv tool install" in script
     assert hook.ours(script)
     assert not hook.ours("#!/bin/sh\nnpm test\n")
 
 
-def test_the_git_hook_lets_status_4_through_only_with_no_main():
+def test_the_git_hook_ends_by_handing_over_to_the_pre_push_hook():
     script = hook.git_hook("pre-push")
-    after = script[script.index("\nasdlc branch check\n") :]
-    code = [line for line in after.splitlines() if line and not line.startswith("#")]
-    assert code == [
-        "asdlc branch check",
-        "status=$?",
-        'if [ "$status" -eq 4 ] &&',
-        "    ! git rev-parse --verify --quiet origin/main >/dev/null &&",
-        "    ! git rev-parse --verify --quiet main >/dev/null; then",
-        "    exit 0",
-        "fi",
-        'exit "$status"',
+    assert script.endswith("\nfi\nexec asdlc hook run pre-push\n")
+    assert "asdlc branch check" not in script
+
+
+def test_a_denied_push_names_the_branch_and_each_file_with_its_reason():
+    denied = [
+        Ruling("app.py", Verdict.DENY, "only the spec"),
+        Ruling("lib.py", Verdict.DENY, "nor this"),
     ]
+    assert text.push_denied("spec/claims", denied).splitlines() == [
+        "asdlc guard: the branch 'spec/claims' changes files it may not, so nothing "
+        "was pushed.",
+        "- app.py: only the spec",
+        "- lib.py: nor this",
+    ]
+
+
+def test_an_unread_push_names_what_was_sent_and_says_what_to_do():
+    said = text.push_unread("spec/claims", "abc123", "fatal: no merge base")
+    assert "what 'abc123', sent to be judged as 'spec/claims'" in said
+    assert "since main could not be read" in said
+    assert "Make the branch or fetch the history first" in said
+    assert "push as a command of its own" in said
+    assert said.endswith("git said: fatal: no merge base")
+
+
+def test_an_unread_push_says_so_when_git_printed_nothing():
+    assert text.push_unread("a", "a", "").endswith("git said: nothing")
 
 
 TASK = Task(
