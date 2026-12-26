@@ -51,7 +51,7 @@ In `plugins/asdlc/scripts/install`, after the session's own copy is in place and
 
 The restart time is `btime` in `/proc/stat`, read with `awk`, or else `sysctl -n kern.boottime`. Call `sysctl` with `/usr/sbin` added to the end of `PATH`, because `/usr/bin:/bin` does not hold it. "Made before the last restart" means `find "$folder" -maxdepth 0 -mmin +<minutes>` matches, where the minutes are the time since the restart rounded up, plus one, so that rounding keeps. When the time cannot be read, no copy counts as made before it.
 
-A failure to remove prints nothing and does not fail the start. Finish the marker rules step 1 left: leave out exited processes, and add the unknown process only for an unmarked copy made since the restart. Rewrite the header comment to say what a start removes.
+A failure to remove prints nothing and does not fail the start. Finish the marker rules step 1 left: leave out exited processes, record those of a marker from another host or namespace as one unknown process, and add the unknown process only for an unmarked copy made since the restart. Rewrite the header comment to say what a start removes.
 
 Tests, in `tests/test_install.py`, with copies built by hand: a process that has exited (`subprocess.Popen(["true"])` and `wait`), one that is running, process 1 for another user's, `os.utime` to a date in 2000 for a copy made before the restart, and stand-in `awk` and `sysctl` that fail for a time that cannot be read.
 
