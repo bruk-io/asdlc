@@ -1840,6 +1840,16 @@ def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
     assert ".asdlc/policies.md: [policy-list]" in context
 
 
+def test_spec_set_refuses_a_spec_that_is_not_utf8(repository):
+    spec = a_spec(repository, b"---\nkind: spec\n---\n# Spec \xff\n")
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "pii-in-logs")
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "intent/claims/spec.md" in done.stderr
+    assert spec.read_bytes() == before
+
+
 def test_task_list_names_what_it_cannot_read_on_main_and_at_which_ref(remote):
     spec = "intent/claims/spec.md"
     not_utf8(remote / spec)

@@ -1479,13 +1479,15 @@ def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
     root, ref = _repository(options)
     relative = scaffold.path(Kind.SPEC, slug)
     listed, undecodable = files.read_utf8(root / policies.PATH)
+    spec, spec_undecodable = files.read_exact(root / relative)
     decided = policies.spec_set(
         slug,
-        files.read_exact(root / relative),
+        spec,
         relative in git.documents_on(root, ref),
         listed,
         names,
         list_undecodable=undecodable,
+        spec_undecodable=spec_undecodable,
     )
     if isinstance(decided, policies.Refusal):
         raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
