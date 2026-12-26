@@ -1653,16 +1653,57 @@ def _refspecs(words: Sequence[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _negated(option: str) -> str:
+    """Give the long option that a `--no-` one takes back, or "".
+
+    It may be cut short, as long as no other option has the same start.
+    """
+    if not option.startswith("--no-"):
+        return ""
+    name = "--" + option.removeprefix("--no-")
+    names = [known for known in _PUSH_OPTIONS if known != "--no-verify"]
+    if name in names:
+        return name
+    found = [known for known in names if known.startswith(name)]
+    return found[0] if len(found) == 1 else ""
+
+
+def _still_set(options: Sequence[str]) -> set[str]:
+    """Give what the options leave set, each `--no-` taking back what came before.
+
+    `-d` is given as `--delete`. `--all` and `--branches` are one switch in git,
+    so the negation of either takes both back.
+    """
+    found: set[str] = set()
+    for option in options:
+        if taken := _negated(option):
+            same = {"--all", "--branches"}
+            found -= same if taken in same else {taken}
+        else:
+            found.add("--delete" if _short_delete(option) else option)
+    return found
+
+
+def _repo_left(words: Sequence[str]) -> str:
+    """Give what `--repo` names once each `--no-repo` has taken it back."""
+    after = 0
+    for at, word in enumerate(words):
+        if _negated(word) == "--repo":
+            after = at + 1
+    return split_push(words[after:]).repo
+
+
 def read_push(words: Sequence[str]) -> PushWords:
     """Read what the words after `push` name.
 
     A dry run is read as the push it rehearses.
     """
-    options, rest, repo = split_push(words)
+    options, rest, _ = split_push(words)
+    given = _still_set(options)
     return PushWords(
-        remote=rest[0] if rest else repo,
+        remote=rest[0] if rest else _repo_left(words),
         refspecs=_refspecs(rest[1:]),
-        delete="--delete" in options or any(map(_short_delete, options)),
-        tags="--tags" in options,
-        every_branch=bool({"--all", "--branches", "--mirror"} & set(options)),
+        delete="--delete" in given,
+        tags="--tags" in given,
+        every_branch=bool({"--all", "--branches", "--mirror"} & given),
     )

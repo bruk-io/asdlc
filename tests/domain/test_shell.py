@@ -1464,3 +1464,37 @@ def test_a_push_after_a_case_in_a_substitution_is_judged(line):
 )
 def test_a_push_the_first_reading_misses_beside_one_it_finds_is_judged(line):
     assert push_folders(line) == ("", "d")
+
+
+@pytest.mark.parametrize(
+    ("words", "delete", "tags", "every_branch"),
+    [
+        ("--no-delete --delete", True, False, False),
+        ("--delete --no-delete -d", True, False, False),
+        ("-fd --no-delete", False, False, False),
+        ("--delete --no-d", True, False, False),
+        ("--no-tags --tags", False, True, False),
+        ("--all --no-mirror", False, False, True),
+        ("--mirror --no-all", False, False, True),
+        ("--all --no-all --mirror", False, False, True),
+    ],
+)
+def test_the_last_of_a_flag_and_its_negation_is_read(words, delete, tags, every_branch):
+    found = read_push(words.split())
+    assert (found.delete, found.tags, found.every_branch) == (
+        delete,
+        tags,
+        every_branch,
+    )
+
+
+@pytest.mark.parametrize(
+    ("words", "remote"),
+    [
+        ("--repo up --no-repo", ""),
+        ("--repo=up --no-repo --repo=fork", "fork"),
+        ("--no-repo --repo up", "up"),
+    ],
+)
+def test_no_repo_takes_back_the_repo_before_it(words, remote):
+    assert read_push(words.split()).remote == remote

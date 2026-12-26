@@ -26,11 +26,11 @@ one does.
 """
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from asdlc.domain.shell import PushWords
+from asdlc.domain.shell import PushWords, read_push
 
 
 class Verdict(StrEnum):
@@ -551,15 +551,21 @@ def judged(refs: tuple[PushedRef, ...]) -> tuple[Judged, ...]:
     return tuple(found)
 
 
-def judged_push(words: PushWords | None, facts: PushFacts) -> tuple[Judged, ...]:
+def judged_push(words: Sequence[str] | None, facts: PushFacts) -> tuple[Judged, ...]:
     """List what to judge of one push, as the hook before Claude's push reads it.
 
-    A push whose words are not known, `None`, is judged as the checked-out
-    branch on what `HEAD` holds.
+    `words` are those after `push`. A push whose words are not known, `None`, is
+    judged as the checked-out branch on what `HEAD` holds. So, beside what its
+    words name, is a push with a `$` or a backtick in a word: the shell may make
+    another word of it than the one read here.
     """
+    checked_out = Judged(facts.current, "HEAD")
     if words is None:
-        return (Judged(facts.current, "HEAD"),)
-    return judged(sent(words, facts))
+        return (checked_out,)
+    found = judged(sent(read_push(words), facts))
+    if any("$" in word or "`" in word for word in words):
+        return (*found, checked_out)
+    return found
 
 
 def undiffed(branch: str, ref: str, said: str) -> str:

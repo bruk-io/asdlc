@@ -683,6 +683,25 @@ def test_the_guard_hook_sends_no_branch_for_head_on_a_detached_head(repository):
     assert guard_hook(repository, "git push origin HEAD") == {}
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin HEAD:$B",
+        "git push origin HEAD:${B}",
+        'git push origin "HEAD:$(git branch --show-current)"',
+        "git push origin HEAD:`git branch --show-current`",
+        "git push --delete --no-delete",
+        "git push --tags --no-tags",
+    ],
+)
+def test_the_guard_hook_judges_the_branch_checked_out_for_words_it_cannot_take(
+    repository, command
+):
+    spec_and_code(repository)
+
+    assert "the branch 'spec/claims'" in denial(repository, command)
+
+
 def test_the_guard_hook_judges_a_push_to_another_name_under_that_name(repository):
     spec_and_code(repository)
     git(repository, "switch", "-q", "--detach")

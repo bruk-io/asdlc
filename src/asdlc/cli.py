@@ -76,7 +76,7 @@ from asdlc.domain.requirements import (
     requirement_ids,
     requirements,
 )
-from asdlc.domain.shell import parts, pushes, read_push
+from asdlc.domain.shell import parts, pushes
 from asdlc.domain.tasks import (
     Pull,
     State,
@@ -2280,8 +2280,7 @@ def _guard_hook() -> None:
         on_main = git.documents_on(root, ref)
         if not _uses_asdlc(root, on_main):
             continue  # not a repository that uses asdlc, so there is nothing to guard
-        words = None if push.words is None else read_push(push.words)
-        for one in judged_push(words, _push_facts(root)):
+        for one in judged_push(push.words, _push_facts(root)):
             changed, said = git.changed_since(root, ref, one.diff)
             if said is not None:
                 unread[one.diff, undiffed(one.name, ref, said)] = None

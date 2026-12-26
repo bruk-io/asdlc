@@ -808,5 +808,42 @@ def test_a_push_with_no_words_is_judged_as_the_checked_out_branch():
 
 
 def test_a_push_with_words_is_judged_on_what_it_sends():
-    words = read_push(["origin", "work"])
+    words = ("origin", "work")
     assert judged_push(words, _facts()) == (Judged("work", "refs/heads/work"),)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ("origin", "HEAD:$B"),
+        ("origin", "HEAD:${B}"),
+        ("origin", "HEAD:$(git branch --show-current)"),
+        ("origin", "HEAD:`git", "branch", "--show-current`"),
+        ("origin", "work", "$B"),
+        ("$REMOTE", "work"),
+        ("-o", "$NOTE", "origin", "work"),
+        ("--delete", "origin", "$B"),
+    ],
+)
+def test_a_push_with_an_expansion_is_judged_as_the_checked_out_branch_too(words):
+    assert Judged("spec/a", "HEAD") in judged_push(words, _facts())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "--delete --no-delete",
+        "-d --no-delete",
+        "--delete --no-del",
+        "--tags --no-tags",
+        "--tags --no-ta",
+        "--all --no-all",
+        "--all --no-branches",
+        "--branches --no-all",
+        "--mirror --no-mirror",
+    ],
+)
+def test_a_flag_taken_back_leaves_the_checked_out_branch_judged(line):
+    assert judged_push(line.split(), _facts()) == (
+        Judged("spec/a", "refs/heads/spec/a"),
+    )
