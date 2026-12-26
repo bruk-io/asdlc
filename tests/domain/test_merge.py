@@ -252,6 +252,14 @@ def test_another_branch_is_not_main():
         ('echo "${x:-${y:-`git push origin \\"main\\"`}}"', Act.PUSH),
         ('echo $((`git push origin \\"main\\"`))', Act.PUSH),
         ('echo "${x:-`echo \\"; git push origin main; echo \\"`}"', Act.PUSH),
+        # bash 3.2 keeps the backslash in quotes inside a `${...}` in quotes.
+        (
+            'echo $\'\\\'"\'; echo "${u+"`echo \\"; gh pr merge 1 #\\"`"}" # "',
+            Act.MERGE,
+        ),
+        ('echo "${u+"${v+"`echo \\"; gh pr merge 1 #\\"`"}"}"', Act.MERGE),
+        ('echo ${u+"${v+"`echo \\"; gh pr merge 1 #\\"`"}"}', Act.MERGE),
+        (': $(( "`echo \\"; gh pr merge 1 >&2 #\\"`" ))', Act.MERGE),
     ],
 )
 def test_a_merge_or_a_push_in_backticks_needs_a_grant(line, done):

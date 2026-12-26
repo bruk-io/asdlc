@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from asdlc.domain.shell import Part, parts, programs, push_folder, push_folders
@@ -596,6 +598,24 @@ def test_a_cd_inside_backticks_ends_with_them():
 )
 def test_backticks_the_shell_does_not_run_add_nothing(line, given):
     assert words(line) == given
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "((" * 50_000,  # each `((` asks where it closes
+        "$((`a`" * 20_000,  # the same for `$((`
+        "${" * 80_000 + "`a` " * 40_000,  # each pair asks what it is in
+    ],
+    ids=["parentheses", "arithmetic", "braces"],
+)
+def test_a_long_line_is_read_in_linear_time(line):
+    start = time.process_time()
+
+    parts(line)
+
+    # Under a second of processor time when linear, and far over this when not.
+    assert time.process_time() - start < 10
 
 
 def test_the_characters_that_mark_a_backtick_are_taken_out_of_a_line():

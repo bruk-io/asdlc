@@ -231,17 +231,22 @@ def _past_single_quotes(line: str, at: int, escapes: bool) -> int:
     return at + 1
 
 
-def _is_arithmetic(line: str, at: int) -> bool:
+def _matched(line: str) -> dict[int, int]:
+    """Give where each parenthesis of a line closes, by where it opens."""
+    open_at: list[int] = []
+    closes: dict[int, int] = {}
+    for at, char in enumerate(line):
+        if char == "(":
+            open_at.append(at)
+        elif char == ")" and open_at:
+            closes[open_at.pop()] = at
+    return closes
+
+
+def _is_arithmetic(line: str, at: int, closes: dict[int, int]) -> bool:
     """Say whether the `((` whose inside starts at `at` ends in `))`."""
-    depth = 0
-    for index in range(at, len(line)):
-        if line[index] == "(":
-            depth += 1
-        elif line[index] == ")":
-            if not depth:
-                return line.startswith(")", index + 1)
-            depth -= 1
-    return False
+    close = closes.get(at - 1)
+    return close is not None and line.startswith(")", close + 1)
 
 
 def _delimiter(line: str, at: int) -> tuple[str, bool, int]:
@@ -269,20 +274,37 @@ def _delimiter(line: str, at: int) -> tuple[str, bool, int]:
     return word, quoted, at
 
 
-def _inside_readings(opened: list[tuple[str, int]], inside: str) -> tuple[str, ...]:
+class _Open(NamedTuple):
+    """One thing that is open where `_marked` reads."""
+
+    # What closes it. "" is the line itself, ")" a `$(...)` and "))" arithmetic.
+    closer: str
+    around: str  # the closer of the innermost one, itself included, not a `${`
+    depth: int = 0  # the parentheses open inside it
+
+
+def _inside_readings(opened: list[_Open], inside: str) -> tuple[str, ...]:
     """Give what a shell may run for the backticks that hold `inside`.
 
-    Where the pair is decides it. In a `${...}` between double quotes, or in
-    arithmetic, shells differ over `\\"`, so both readings are given.
+    Where the pair is decides it. In a `${...}` between double quotes or in
+    arithmetic, double quotes there included, shells differ over `\\"`, so both
+    readings are given.
     """
     plain = _ESCAPED_IN_BACKTICKS.sub(r"\1", inside)
     quoted = _ESCAPED_IN_QUOTED_BACKTICKS.sub(r"\1", inside)
-    if opened[-1][0] == '"':
-        return (quoted,)
-    around = next(closer for closer, _ in reversed(opened) if closer != "}")
-    if around in ('"', "))") and quoted != plain:
+    closer, around, _ = opened[-1]
+    if closer == '"':
+        under = opened[-2]
+        differ = under.closer == "))" or (
+            under.closer == "}" and under.around in ('"', "))")
+        )
+        only = quoted
+    else:
+        differ = around in ('"', "))")
+        only = plain
+    if differ and quoted != plain:
         return (plain, quoted)
-    return (plain,)
+    return (only,)
 
 
 def _marked(command: str) -> tuple[str, tuple[str, ...]]:
@@ -295,15 +317,14 @@ def _marked(command: str) -> tuple[str, tuple[str, ...]]:
     line = command.translate(_MARKER_ENDS)
     read: list[str] = []
     kept: list[str] = []
-    # What is open: what closes it, and the parentheses open inside it. "" is the
-    # line itself, ")" a `$(...)` and "))" arithmetic.
-    opened: list[tuple[str, int]] = [("", 0)]
+    opened = [_Open("", "")]  # the line itself, then what is open in it
+    closes = _matched(line)
     bodies: list[tuple[str, bool, bool]] = []  # delimiter, quoted, `<<-`
     fresh, at = True, 0  # whether a `#` here would start a comment
     while at < len(line):
-        closer, depth = opened[-1]
+        closer, around, depth = opened[-1]
         code = closer in ("", ")")
-        quotes = code or (closer == "}" and opened[-2][0] != '"')
+        quotes = code or (closer == "}" and opened[-2].closer != '"')
         char, end, after = line[at], at + 1, False
         if char == "\\":
             end = at + 2
@@ -322,14 +343,14 @@ def _marked(command: str) -> tuple[str, tuple[str, ...]]:
             continue
         elif line.startswith("$$", at):
             end = at + 2
-        elif line.startswith("$((", at) and _is_arithmetic(line, at + 3):
-            opened.append(("))", 0))
+        elif line.startswith("$((", at) and _is_arithmetic(line, at + 3, closes):
+            opened.append(_Open("))", "))"))
             end = at + 3
         elif line.startswith("$(", at):
-            opened.append((")", 0))
+            opened.append(_Open(")", ")"))
             end, after = at + 2, True
         elif line.startswith("${", at):
-            opened.append(("}", 0))
+            opened.append(_Open("}", around))
             end = at + 2
         elif quotes and line.startswith("$'", at):
             end = _past_single_quotes(line, at + 2, escapes=True)
@@ -338,14 +359,14 @@ def _marked(command: str) -> tuple[str, tuple[str, ...]]:
         elif char == '"' and closer == '"':
             opened.pop()
         elif char == '"':
-            opened.append(('"', 0))
+            opened.append(_Open('"', '"'))
         elif char == "}" and closer == "}":
             opened.pop()
         elif closer == "))" and char in "()":
             if char == "(":
-                opened[-1] = (closer, depth + 1)
+                opened[-1] = _Open(closer, around, depth + 1)
             elif depth:
-                opened[-1] = (closer, depth - 1)
+                opened[-1] = _Open(closer, around, depth - 1)
             else:
                 opened.pop()
                 end = at + 2
@@ -360,18 +381,18 @@ def _marked(command: str) -> tuple[str, tuple[str, ...]]:
             tabs = line.startswith("-", at + 2)
             word, quoted, end = _delimiter(line, at + 2 + tabs)
             bodies.append((word, quoted, tabs))
-        elif line.startswith("((", at) and _is_arithmetic(line, at + 2):
-            opened.append(("))", 0))
+        elif line.startswith("((", at) and _is_arithmetic(line, at + 2, closes):
+            opened.append(_Open("))", "))"))
             end = at + 2
         elif char == "\n":
             for body in bodies:
                 end = _body(line, end, *body)
             bodies, after = [], True
         elif char == "(":
-            opened[-1] = (closer, depth + 1)
+            opened[-1] = _Open(closer, around, depth + 1)
             after = True
         elif char == ")" and depth:
-            opened[-1] = (closer, depth - 1)
+            opened[-1] = _Open(closer, around, depth - 1)
             after = True
         elif char == ")" and closer:
             opened.pop()
