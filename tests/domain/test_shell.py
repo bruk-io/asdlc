@@ -781,7 +781,7 @@ def test_what_the_words_of_a_push_name(words, found):
         "echo \"$(echo '^$(a)')\"",
         "echo $(echo '^$(a)')",
         "echo \"$(git commit -m '^$(a)')\"",
-        'cd "$(dirname "$0")" && git commit -m \'^$(a)\'',
+        'cd "$(dirname "$HOME")" && git commit -m \'^$(a)\'',
         "echo ${HOME} \"${x}\" '^$(a)'",
         "echo \\` '^$(a) `b`'",
     ],
