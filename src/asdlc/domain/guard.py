@@ -20,6 +20,9 @@ is made or changes any file, and no archive branch changes what is under its fol
 `prerequisite` says what a branch waits for, and is asked when the branch is made.
 `rule` says whether a branch may change one file. It is asked before each push and
 on the pull request, so the two cannot disagree.
+
+A repository that does not use asdlc is not guarded, and `uses_asdlc` says whether
+one does.
 """
 
 import re
@@ -40,6 +43,12 @@ class Ruling:
     verdict: Verdict
     reason: str
 
+
+_ASDLC_PATH = re.compile(
+    r"\.asdlc/.+"
+    r"|intent/[^/]+/(?:intent|spec|plan|closed)\.md"
+    r"|intent/[^/]+/tasks/[^/]+/task\.md"
+)
 
 _WAITS = "Merging it is the approval this branch waits for."
 
@@ -73,6 +82,20 @@ def _adds(
             "accepts exactly that and nothing else",
         )
     return _allow(path)
+
+
+def uses_asdlc(on_main: frozenset[str], held: frozenset[str] | None) -> bool:
+    """Say whether a repository uses asdlc.
+
+    `on_main` is the files under `intent/` at main, and any one of them is enough.
+    `held` is the paths under `intent/` and `.asdlc/` that commits have held, of
+    which only an asdlc document or a file under `.asdlc/` counts. It is None when
+    the history could not be read, and the repository then counts as using asdlc,
+    so that it is judged and not let through.
+    """
+    if on_main or held is None:
+        return True
+    return any(_ASDLC_PATH.fullmatch(path) for path in held)
 
 
 def prerequisite(branch: str) -> str | None:
