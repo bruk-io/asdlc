@@ -13,12 +13,18 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
+from asdlc.domain.build import ROOM as COMMENT_ROOM
 from tests.conftest import (
+    NARROW,
+    UNREADABLE,
     calls,
+    clone_of,
     commit_files,
     git,
     held_pulls,
+    narrow_clone,
     pull_row,
+    ran_without_traceback,
     second_clone,
     write_pulls,
 )
@@ -128,6 +134,25 @@ def test_a_check_that_leaves_a_file_leaves_a_draft_that_names_it(started, gh, li
     assert f"\n{named}\n" in comments(gh)[0].split("changed or untracked")[1]
 
 
+@pytest.mark.parametrize("draft", [True, False], ids=["draft", "ready"])
+def test_a_git_status_that_fails_after_the_checks_stops_it(started, gh, draft):
+    build(started, status="ok = True\n")
+    if not draft:
+        write_pulls(gh, pull_row(BRANCH, 1, draft=False))
+    checks_on_main(started, "git config status.showUntrackedFiles bogus\n")
+    before = theirs(started)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert done.stdout == ""
+    assert "git could not tell what is uncommitted: " in done.stderr
+    assert "status.showuntrackedfiles" in done.stderr.lower()
+    assert (theirs(started), comments(gh)) == (before, [])
+    assert held_pulls(gh)[0]["draft"] is draft
+    assert [call for call in calls(gh) if call[:2] == ["pr", "ready"]] == []
+
+
 def test_main_and_the_remotes_branch_are_merged_in_before_the_checks(started, gh):
     other = second_clone(started)
     git(other, "switch", "-q", BRANCH)
@@ -161,15 +186,21 @@ def test_a_conflict_is_left_and_named_and_nothing_is_pushed(started, gh):
     assert (theirs(started), comments(gh)) == (before, [])
 
 
-def test_a_denied_file_is_printed_and_nothing_is_pushed_or_merged(started, gh):
+@pytest.mark.parametrize("flags", [(), ("--json",), ("-q",)])
+def test_a_denied_file_is_printed_and_nothing_is_pushed_or_merged(started, gh, flags):
     checks_on_main(started, "echo again\n")
     commit_files(started, {"intent/claims/spec.md": "changed\n"}, "spec")
     before, mine = theirs(started), head(started)
 
-    done = stop(started)
+    done = stop(started, *flags)
 
     assert done.exit_code == 1, done.output
-    assert done.stdout.startswith("deny\tintent/claims/spec.md\t")
+    assert done.stdout == ""
+    assert (
+        "deny\tintent/claims/spec.md\ta task changes its own plan and, when it must, "
+        "its intent's plan. intent/claims/spec.md is another "
+        "document, and changes on a branch of its own\n" in done.stderr
+    )
     assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
 
 
@@ -477,6 +508,20 @@ def test_long_output_message_and_commit_still_fit_in_a_comment(started, gh):
         assert words in comment
 
 
+def test_a_long_last_line_with_no_newline_leaves_the_comment_whole(started, gh):
+    checks_on_main(started, "seq 1 20000 | tr '\\n' ' '\n")
+    build(started, status="ok = True\n")
+
+    done = stop(started)
+
+    assert done.exit_code == 0, done.output
+    [comment] = comments(gh)
+    assert "19999 20000 \n```" in comment
+    assert "and the start of one" in comment
+    assert len(comment) <= COMMENT_ROOM
+    assert "the middle of this comment is cut" not in comment
+
+
 def test_a_message_that_is_too_long_is_bad_usage_and_nothing_is_done(started, gh):
     build(started, status="ok = True\n")
     before = theirs(started)
@@ -623,3 +668,93 @@ def test_a_plan_alone_on_a_ready_pull_request_makes_it_a_draft(panel, gh):
 
     assert done.stdout == f"{LINK}\tplan\n", done.output
     assert held_pulls(gh)[0]["draft"] is True
+
+
+def test_an_unreadable_document_on_main_refuses_and_merges_and_pushes_nothing(
+    started, gh
+):
+    build(started, status="ok = True\n")
+    spec = "intent/claims/spec.md"
+    other = second_clone(started)
+    (other / spec).write_bytes(b"\xff\xfe")
+    git(other, "commit", "-q", "-a", "-m", "a spec that is not UTF-8")
+    git(other, "push", "-q", "origin", "main")
+    before = (head(started), theirs(started))
+
+    done = stop(started)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert f"Warning: {spec} at origin/main cannot be read" in done.stderr
+    assert f"cannot be read on the remote's main: {spec}" in done.stderr
+    assert (head(started), theirs(started)) == before
+    assert comments(gh) == []
+    assert held_pulls(gh)[0]["draft"] is True
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_a_task_md_in_the_checkout_that_cannot_be_read_raises_nothing(remote, gh, make):
+    # Ignored, so it is no uncommitted change: the stop only asks what is there.
+    (remote / ".git" / "info" / "exclude").write_text("05-local/\n")
+    make(remote / "intent" / "claims" / "tasks" / "05-local" / "task.md")
+
+    done = run("task", "stop", "claims/05-local", "--root", remote)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 3, done.output
+    assert "no task 'claims/05-local' on the remote's main" in done.stderr
+
+
+def move_on(root) -> tuple[str, str]:
+    """Move main and the task's branch on from another clone; give both commits."""
+    other = clone_of(root.parent / "origin.git", root.parent / "mover")
+    commit_files(other, {"main.py": "moved = 1\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    git(other, "switch", "-q", BRANCH)
+    commit_files(other, {"theirs.py": "theirs = 1\n"}, "theirs")
+    git(other, "push", "-q", "origin", BRANCH)
+    return theirs(root, "main"), theirs(root)
+
+
+@pytest.fixture(params=NARROW)
+def narrow(request, remote, gh):
+    """A narrow clone on the branch of a task that was started in it."""
+    clone = narrow_clone(remote, request.param)
+    done = run("task", "start", ENDPOINT, "--root", clone)
+    assert done.exit_code == 0, done.output
+    return clone
+
+
+def test_a_narrow_clone_stops_the_task_it_started(narrow, gh):
+    build(narrow, status="ok = True\n")
+
+    done = stop(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{LINK}\tready\n"
+    assert theirs(narrow) == head(narrow)
+    assert held_pulls(gh)[0]["draft"] is False
+    assert "Exit status 0." in comments(gh)[0]
+
+
+def test_a_stop_in_a_narrow_clone_merges_what_the_remote_gained(narrow, gh):
+    build(narrow, status="ok = True\n")
+    main, moved = move_on(narrow)
+
+    done = stop(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{LINK}\tready\n"
+    assert theirs(narrow) == head(narrow)
+    for commit_ in (main, moved):
+        git(narrow, "merge-base", "--is-ancestor", commit_, "HEAD")
+
+
+def test_a_narrow_clone_is_refused_a_stop_once_the_branch_is_deleted(narrow, gh):
+    build(narrow, status="ok = True\n")
+    assert stop(narrow).exit_code == 0
+    git(narrow.parent / "origin.git", "branch", "-q", "-D", BRANCH)
+
+    done = stop(narrow)
+
+    assert done.exit_code == 1, done.output
+    assert "is not on the remote" in done.stderr

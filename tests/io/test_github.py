@@ -321,18 +321,19 @@ def test_a_comment_that_cannot_be_added_gives_what_the_program_said(gh, remote):
     assert (added.ok, "told to fail" in added.err) == (False, True)
 
 
-PULLS = """[{"number": 7, "head": {"ref": "task/a/01-x"}, "user": {"login": "ann"},
+PULLS = """[{"number": 7, "head": {"ref": "task/a/01-x", "sha": "def"},
+ "base": {"ref": "main"}, "user": {"login": "ann"},
  "created_at": "2026-01-01T00:00:00Z", "merged_at": "2026-01-01T01:00:00Z",
  "merge_commit_sha": "abc", "draft": false}]"""
-TIMELINE = """[{"event": "committed", "sha": "s1", "parents": [{}],
+TIMELINE = """[{"event": "committed", "sha": "s1", "parents": [{"sha": "s0"}],
  "committer": {"date": "2026-01-01T00:10:00Z"}},
  {"event": "ready_for_review", "created_at": "2026-01-01T00:20:00Z",
   "actor": {"login": "ann"}},
  {"event": "reviewed", "submitted_at": "2026-01-01T00:30:00Z",
   "user": {"login": "bo"}},
  {"event": "line-commented"}]"""
-CHECKS = """{"check_runs": [{"name": "check", "conclusion": null,
- "started_at": "2026-01-01T00:21:00Z"}]}"""
+CHECKS = """{"total_count": 1, "check_runs": [{"id": 1, "name": "check",
+ "conclusion": null, "started_at": "2026-01-01T00:21:00Z"}]}"""
 NEW_YEAR = 1767225600
 
 
@@ -362,8 +363,30 @@ def test_closed_pull_requests_are_plain_rows(repository, answers):
     (answers / "pulls").write_text(PULLS)
 
     assert github.closed_pulls(repository) == (
-        (7, "task/a/01-x", "ann", NEW_YEAR, NEW_YEAR + 3600, "abc", False),
+        (
+            7,
+            "task/a/01-x",
+            "ann",
+            NEW_YEAR,
+            NEW_YEAR + 3600,
+            "abc",
+            False,
+            "main",
+            "def",
+        ),
     )
+
+
+@pytest.mark.parametrize("missing", [("base", "ref"), ("head", "sha")])
+def test_a_closed_pull_request_without_its_base_or_last_commit_is_no_answer(
+    repository, answers, missing
+):
+    rows = json.loads(PULLS)
+    outer, inner = missing
+    del rows[0][outer][inner]
+    (answers / "pulls").write_text(json.dumps(rows))
+
+    assert github.closed_pulls(repository) is None
 
 
 def test_a_timeline_gives_each_dated_event_with_who_and_the_commit(repository, answers):
@@ -371,9 +394,9 @@ def test_a_timeline_gives_each_dated_event_with_who_and_the_commit(repository, a
 
     assert github.timelines(repository, [7]) == {
         7: (
-            ("committed", NEW_YEAR + 600, "", "s1", False),
-            ("ready_for_review", NEW_YEAR + 1200, "ann", "", False),
-            ("reviewed", NEW_YEAR + 1800, "bo", "", False),
+            ("committed", NEW_YEAR + 600, "", "s1", False, ("s0",)),
+            ("ready_for_review", NEW_YEAR + 1200, "ann", "", False, ()),
+            ("reviewed", NEW_YEAR + 1800, "bo", "", False, ()),
         )
     }
 
@@ -384,6 +407,76 @@ def test_check_runs_are_name_conclusion_and_start(repository, answers):
     assert github.check_runs(repository, ["s1"]) == {
         "s1": (("check", "", NEW_YEAR + 1260),)
     }
+
+
+def checks_page(total: int, *ids: int) -> str:
+    """Give one page of check runs, each named for its `id`."""
+    runs = [{"id": n, "name": f"c{n}", "conclusion": "success"} for n in ids]
+    return json.dumps({"total_count": total, "check_runs": runs})
+
+
+def passed(*ids: int) -> tuple[tuple[str, str, int], ...]:
+    return tuple((f"c{n}", "success", 0) for n in ids)
+
+
+@pytest.mark.parametrize(
+    ("printed", "runs"),
+    [
+        (checks_page(3, 1, 2) + checks_page(3, 3), passed(1, 2, 3)),
+        (checks_page(3, 1, 2) + "\n" + checks_page(3, 2, 3), passed(1, 2, 3)),
+        (checks_page(0), ()),
+    ],
+)
+def test_the_check_runs_of_every_page_are_given_each_once(
+    repository, answers, printed, runs
+):
+    (answers / "checks").write_text(printed)
+
+    assert github.check_runs(repository, ["s1"]) == {"s1": runs}
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        checks_page(3, 1, 2),
+        # A run listed twice does not make up for the one that is missing.
+        checks_page(3, 1, 2) + checks_page(3, 2),
+        # Any page's count will do, not only the first or the last.
+        checks_page(1, 1) + checks_page(3, 2),
+        checks_page(3, 1) + checks_page(1, 2),
+    ],
+)
+def test_fewer_check_runs_than_a_page_says_are_no_answer(repository, answers, printed):
+    (answers / "checks").write_text(printed)
+
+    assert github.check_runs(repository, ["s1"]) == {"s1": None}
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        "x",
+        "[]",
+        '{"message": "Server Error"}',
+        '{"total_count": 1}',
+        '{"check_runs": []}',
+        '{"total_count": "1", "check_runs": []}',
+        '{"total_count": 1, "check_runs": {}}',
+        '{"total_count": 1, "check_runs": ["a"]}',
+        '{"total_count": 1, "check_runs": [{"name": "a"}]}',
+        '{"total_count": 1, "check_runs": [{"id": "2"}]}',
+    ],
+)
+def test_a_later_page_that_is_not_check_runs_is_no_answer(repository, answers, later):
+    (answers / "checks").write_text(checks_page(1, 1) + later)
+
+    assert github.check_runs(repository, ["s1"]) == {"s1": None}
+
+
+def test_an_answer_with_no_page_of_check_runs_is_no_answer(repository, answers):
+    (answers / "checks").write_text("\n")
+
+    assert github.check_runs(repository, ["s1"]) == {"s1": None}
 
 
 def test_an_answer_not_given_is_none_not_empty(repository, answers):

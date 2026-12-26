@@ -27,6 +27,7 @@ class Progress(StrEnum):
     PLANNED = "planned"
     IN_TASKS = "in tasks"
     BUILT = "built"
+    NOT_ACCEPTED = "not accepted"
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,11 @@ def _standing(
     return Standing.IN_FORCE
 
 
-def _progress(tasks: Sequence[str], planned: bool, done: frozenset[str]) -> Progress:
+def _progress(
+    tasks: Sequence[str], planned: bool, done: frozenset[str], merged_small: bool
+) -> Progress:
+    if merged_small:
+        return Progress.BUILT
     if tasks and all(task in done for task in tasks):
         return Progress.BUILT
     if tasks:
@@ -60,16 +65,43 @@ def _progress(tasks: Sequence[str], planned: bool, done: frozenset[str]) -> Prog
     return Progress.PLANNED if planned else Progress.APPROVED
 
 
+def requirement_ids(documents: Sequence[Document]) -> frozenset[str]:
+    """Give the id of every requirement in the specs among the documents."""
+    return frozenset(
+        qualify(spec.slug, label(item))
+        for spec in of_kind(documents, Kind.SPEC)
+        for item in spec.items
+        if item.mark is Mark.REQUIREMENT
+    )
+
+
+def in_default_list(requirement: Requirement) -> bool:
+    """Say whether a requirement is one to list without being asked for all."""
+    return (
+        requirement.standing is Standing.IN_FORCE
+        and requirement.progress is not Progress.NOT_ACCEPTED
+    )
+
+
 def requirements(
-    documents: Sequence[Document], done: frozenset[str] = frozenset()
+    documents: Sequence[Document],
+    done: frozenset[str] = frozenset(),
+    changed: frozenset[str] = frozenset(),
+    accepted: frozenset[str] | None = None,
 ) -> tuple[Requirement, ...]:
     """List every requirement in every spec, with what replaced it and how far it got.
 
     `done` is the tasks already merged, as `<slug>/<task>`. Git knows that, so the
-    caller supplies it.
+    caller supplies it. `changed` is the slugs of the intents whose change is
+    merged, supplied the same way. Every requirement of such an intent is built when
+    the intent has no task at all.
 
     A closed intent's requirements are retired, unless replaced. What its spec
     replaces and retires is left as it is.
+
+    `accepted` is the ids of the requirements on `main`, which the caller supplies
+    too. A requirement not among them has the progress `not accepted`, however far
+    it got otherwise, and keeps its standing. With `None`, none is marked.
     """
     specs = of_kind(documents, Kind.SPEC)
     closed = {d.slug for d in of_kind(documents, Kind.CLOSED)}
@@ -94,6 +126,7 @@ def requirements(
         for ref in listed(task, "delivers"):
             name = f"{task.slug}/{task.task}"
             tasks.setdefault(qualify(task.slug, ref), []).append(name)
+    tasked = {task.slug for task in of_kind(documents, Kind.TASK)}
     found = []
     for spec in specs:
         for item in spec.items:
@@ -112,7 +145,16 @@ def requirements(
                     steps=tuple(steps.get(id, ())),
                     tasks=mine,
                     standing=_standing(id, replaced, retired, spec.slug in closed),
-                    progress=_progress(mine, id in steps, done),
+                    progress=(
+                        Progress.NOT_ACCEPTED
+                        if accepted is not None and id not in accepted
+                        else _progress(
+                            mine,
+                            id in steps,
+                            done,
+                            spec.slug in changed and spec.slug not in tasked,
+                        )
+                    ),
                 )
             )
     return tuple(found)

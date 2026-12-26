@@ -97,12 +97,17 @@ def _row_problems(policy: Policy, retired: str) -> tuple[str, ...]:
     return tuple(problems)
 
 
-def policies(text: str | None) -> tuple[tuple[Policy, ...], tuple[Finding, ...]]:
+def policies(
+    text: str | None, undecodable: bool = False
+) -> tuple[tuple[Policy, ...], tuple[Finding, ...]]:
     """Read the declared policies from the list's text; None when there is no file.
 
     Give the policies in the file's order, and what is wrong with the list. With
     anything wrong it gives no policy, so look at the findings first.
+    `undecodable` says the file is there and is not UTF-8, so there is no text.
     """
+    if undecodable:
+        return (), (Finding(PATH, _RULE_NAME, "the file is not UTF-8"),)
     if text is None:
         return (), ()
     tables = _tables(text)
@@ -140,19 +145,24 @@ def spec_set(
     on_main: bool,
     listed: str | None,
     names: Sequence[str],
+    list_undecodable: bool = False,
+    spec_undecodable: bool = False,
 ) -> str | Refusal:
     """Decide what `spec set` writes, or why it writes nothing.
 
     `spec` is the spec's text, None when there is no file, and `listed` is the
     policy list's, None when there is no list. Give the spec's new text, with
-    the names in the order given and each once.
+    the names in the order given and each once. `spec_undecodable` says the spec
+    is there and is not UTF-8, so there is no text.
     """
     path = scaffold.path(Kind.SPEC, slug)
     if on_main:
         return Refusal(f"{path} is on main, and an accepted spec is not edited")
+    if spec_undecodable:
+        return Refusal(f"{path} cannot be read: the file is not UTF-8")
     if spec is None:
         return Refusal(f"'{slug}' has no spec: there is no {path}", no_spec=True)
-    declared, found = policies(listed)
+    declared, found = policies(listed, list_undecodable)
     if found:
         wrong = "; ".join(finding.message for finding in found)
         return Refusal(f"{PATH} cannot be read: {wrong}")

@@ -55,6 +55,39 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
+def not_utf8(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(b"\xff\xfe")
+
+
+def dangling(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.symlink_to("no-such-file")
+
+
+def folder(entry: Path) -> None:
+    entry.mkdir(parents=True)
+
+
+def locked(entry: Path) -> None:
+    """Make a file nobody may read. Root reads it all the same, so it skips there."""
+    if os.geteuid() == 0:
+        pytest.skip("root may read any file")
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text("---\nkind: task\n---\n")
+    entry.chmod(0o000)
+
+
+# Each way an entry under `intent/` named `.md` cannot be read.
+UNREADABLE = [not_utf8, dangling, folder, locked]
+
+
+def ran_without_traceback(done) -> None:
+    """Check that a command run in process ended by its own exit, with no error."""
+    assert done.exception is None or isinstance(done.exception, SystemExit), done
+    assert "Traceback" not in done.output
+
+
 @pytest.fixture
 def example() -> Path:
     """The worked example: four intents, two replacing a requirement of the first."""
@@ -120,8 +153,14 @@ def commit_files(root: Path, texts: dict[str, str], subject: str) -> None:
     git(root, "commit", "-q", "-m", subject)
 
 
-def clone_of(origin: Path, folder: Path) -> Path:
+def clone_of(
+    origin: Path, folder: Path, *flags: str, address: str | None = None
+) -> Path:
     """Clone a bare repository into a new folder, with a name and an email set.
+
+    `flags` are more flags for `git clone`, and `address` is what to clone from
+    when that is not the repository's path: `--depth` is ignored for a path, so
+    it needs a `file://` address.
 
     The clone's `asdlc.gh` names `gh/gh` beside the bare repository. Nothing is
     there until the `gh` fixture puts its stand-in there, so a command run on the
@@ -133,8 +172,28 @@ def clone_of(origin: Path, folder: Path) -> Path:
         "asdlc.gh": str(origin.parent / "gh" / "gh"),
     }
     kept = [word for key in settings for word in ("-c", f"{key}={settings[key]}")]
-    git(origin.parent, "clone", "-q", *kept, str(origin), str(folder))
+    source = address or str(origin)
+    git(origin.parent, "clone", "-q", *flags, *kept, source, str(folder))
     return folder
+
+
+# The flags of each kind of clone that does not fetch every branch.
+NARROW = {"single-branch": ("--single-branch",), "depth-1": ("--depth", "1")}
+
+
+def narrow_clone(remote: Path, kind: str) -> Path:
+    """Give a clone of the `remote` fixture's origin of a kind in `NARROW`.
+
+    The remote's main gets a second commit first, so that a `--depth 1` clone
+    holds less history than there is.
+    """
+    origin = remote.parent / "origin.git"
+    seeder = clone_of(origin, remote.parent / "seeder")
+    commit_files(seeder, {"older.txt": "older\n"}, "more history")
+    git(seeder, "push", "-q", "origin", "main")
+    address = origin.as_uri()
+    folder = remote.parent / "narrow"
+    return clone_of(origin, folder, *NARROW[kind], address=address)
 
 
 def second_clone(remote: Path) -> Path:
