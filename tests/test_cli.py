@@ -455,6 +455,74 @@ def test_the_guard_hook_is_silent_for_an_allowed_push_and_for_other_commands(
     assert guard_hook(repository, "git commit -m 'git push later'") == {}
 
 
+@pytest.fixture
+def without_asdlc(tmp_path):
+    """A repository whose main and history hold no document of asdlc's."""
+    root = tmp_path.resolve()
+    git(root, "init", "-q", "-b", "main")
+    commit_files(root, {"README.md": "mine\n"}, "first")
+    return root
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "spec/claims",
+        "plan/claims",
+        "tasks/claims",
+        "task/claims/01-a",
+        "change/claims",
+        "close/claims",
+        "intent/claims",
+    ],
+)
+def test_a_repository_without_asdlc_is_not_guarded(without_asdlc, branch):
+    git(without_asdlc, "switch", "-q", "-c", branch)
+    commit_files(without_asdlc, {"app.py": "1\n"}, "unrelated")
+    assert guard_hook(without_asdlc, "git push") == {}
+    done = run("branch", "check", "--root", without_asdlc)
+    assert (done.exit_code, done.stdout, done.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize(
+    ("flags", "printed"), [((), ""), (("--json",), "[]\n"), (("-q",), "")]
+)
+def test_branch_check_without_asdlc_prints_what_a_clean_branch_does(
+    without_asdlc, flags, printed
+):
+    git(without_asdlc, "switch", "-q", "--detach")
+    done = run("branch", "check", *flags, "--root", without_asdlc)
+    assert (done.exit_code, done.stdout, done.stderr) == (0, printed, "")
+
+
+def test_branch_check_without_asdlc_still_wants_a_branch_and_a_main(without_asdlc):
+    done = run("branch", "check", "nothing", "--root", without_asdlc)
+    assert (done.exit_code, "no branch 'nothing'" in done.stderr) == (3, True)
+    git(without_asdlc, "branch", "-m", "main", "trunk")
+    assert run("branch", "check", "--root", without_asdlc).exit_code == 4
+
+
+def test_the_guard_still_judges_the_branch_that_brings_asdlc_in(without_asdlc):
+    git(without_asdlc, "switch", "-q", "-c", "spec/claims")
+    texts = {"intent/claims/spec.md": "---\nkind: spec\n---\n", "app.py": "1\n"}
+    commit_files(without_asdlc, texts, "spec and code")
+    denied = guard_hook(without_asdlc, "git push")["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+    reason = denied["permissionDecisionReason"]
+    assert "intent/claims/intent.md is not on main yet" in reason
+    assert run("branch", "check", "--root", without_asdlc).exit_code == 1
+
+
+def test_the_history_is_not_read_when_main_holds_documents(repository, monkeypatch):
+    def read(root):
+        raise AssertionError("the history was read")
+
+    monkeypatch.setattr("asdlc.io.git.paths_held", read)
+    spec_and_code(repository)
+    assert "hookSpecificOutput" in guard_hook(repository, "git push")
+    assert run("branch", "check", "--root", repository).exit_code == 1
+
+
 def lint_hook(repository, file) -> dict:
     payload = {
         "tool_name": "Write",

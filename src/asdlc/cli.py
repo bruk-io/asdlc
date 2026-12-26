@@ -33,7 +33,7 @@ from asdlc.domain.documents import (
     bullets,
     step_delivers,
 )
-from asdlc.domain.guard import Verdict, closed, guard, waiting
+from asdlc.domain.guard import Verdict, closed, guard, uses_asdlc, waiting
 from asdlc.domain.lint import (
     about,
     known_slugs,
@@ -229,6 +229,12 @@ def _warn_of(found: tuple[Finding, ...], ref: str | None = None) -> None:
             "wrong. Run: asdlc document check",
             err=True,
         )
+
+
+def _uses_asdlc(root: Path, on_main: frozenset[str]) -> bool:
+    """Say whether the repository uses asdlc, reading its history only if need be."""
+    held = None if on_main else git.paths_held(root)
+    return uses_asdlc(on_main, held)
 
 
 def _main(options: Options) -> tuple[Path, str] | None:
@@ -2118,6 +2124,7 @@ def branch_check(options: Options, name: str | None) -> None:
 
     The target is a branch. Without it, the current branch is judged.
     Prints one line per file it should not change freely: verdict, path, reason.
+    A repository that does not use asdlc is not judged, so nothing is printed.
     """
     root = git.repository(options.root)
     ref = git.base(root) if root else None
@@ -2126,14 +2133,17 @@ def branch_check(options: Options, name: str | None) -> None:
             f"{options.root} is not a git repository with a main branch",
             NO_REPOSITORY,
         )
+    on_main = git.documents_on(root, ref)
+    used = _uses_asdlc(root, on_main)
     name = name or git.current_branch(root)
-    if not name:
+    if not name and used:
         raise click.UsageError("no branch given, and HEAD is not on one")
-    if not git.has_branch(root, name):
+    if name and not git.has_branch(root, name):
         raise _fail(f"no branch '{name}'", NO_TARGET)
-    _note(options, f"judging '{name}' against {ref}")
-    changed = git.changed_since(root, ref, name)
-    found = guard(name, changed, git.documents_on(root, ref))
+    found = ()
+    if used:
+        _note(options, f"judging '{name}' against {ref}")
+        found = guard(name, git.changed_since(root, ref, name), on_main)
     _emit(
         output.listing(
             found,
@@ -2194,8 +2204,11 @@ def _guard_hook() -> None:
     ref = git.base(root) if root else None
     if root is None or ref is None:
         return  # no repository or no main, so nothing has been accepted yet
+    on_main = git.documents_on(root, ref)
+    if not _uses_asdlc(root, on_main):
+        return  # not a repository that uses asdlc, so there is nothing to guard
     name = git.current_branch(root)
-    found = guard(name, git.changed_since(root, ref), git.documents_on(root, ref))
+    found = guard(name, git.changed_since(root, ref), on_main)
     denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
     if denied:
         click.echo(hook_text.push_denial(name, denied))
