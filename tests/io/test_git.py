@@ -430,6 +430,41 @@ def test_a_local_branch_is_deleted_merged_or_not(remote):
     assert git.delete_branch(remote, "task/claims/01-endpoint") is False
 
 
+def test_a_branch_that_is_not_checked_out_is_moved_to_a_commit(repository):
+    was = run_git(repository, "rev-parse", "main").strip()
+    run_git(repository, "switch", "-q", "-c", "spec/claims")
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    added = run_git(repository, "rev-parse", "HEAD").strip()
+
+    assert git.move_branch(repository, "spec/claims", was) is False
+    assert git.commit_at(repository, "spec/claims") == added
+
+    run_git(repository, "switch", "-q", "main")
+    assert git.move_branch(repository, "spec/claims", was) is True
+    assert git.commit_at(repository, "spec/claims") == was
+    assert git.current_branch(repository) == "main"
+
+
+def test_the_checked_out_branch_is_moved_unless_a_change_would_be_lost(repository):
+    was = run_git(repository, "rev-parse", "HEAD").strip()
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    added = run_git(repository, "rev-parse", "HEAD").strip()
+
+    # A change to the file the move would take away is not written over.
+    (repository / "app.py").write_text("x = 2\n")
+    assert git.move_checkout(repository, was) is False
+    assert git.commit_at(repository, "main") == added
+    assert (repository / "app.py").read_text() == "x = 2\n"
+
+    run_git(repository, "restore", "app.py")
+    (repository / "notes.txt").write_text("not committed\n")
+    assert git.move_checkout(repository, was) is True
+    assert git.current_branch(repository) == "main"
+    assert git.commit_at(repository, "main") == was
+    assert not (repository / "app.py").exists()
+    assert (repository / "notes.txt").read_text() == "not committed\n"
+
+
 def test_each_worktrees_branch_is_listed_with_its_folder(remote):
     tree = remote.parent / "tree"
     loose = remote.parent / "loose"
