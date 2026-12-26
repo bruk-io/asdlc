@@ -530,3 +530,84 @@ def test_a_merged_pull_request_is_its_branch_title_body_and_merge(repository, an
     assert github.merged_pull(repository, 7) == ("task/a/01-x", "T", "", "abc")
     (answers / "pull").write_text('{"merged_at": null, "merge_commit_sha": "abc"}')
     assert github.merged_pull(repository, 7) is None
+
+
+INTENT = "repos/someone/thing/contents/intent?ref=main"
+BRANCH = "repos/someone/thing/branches/main"
+FOLDER = '[{"name": "claims", "type": "dir"}]'
+FILE = '{"name": "intent", "type": "file"}'
+
+
+def holds(root) -> bool | None:
+    return github.holds_intent(root, "someone", "thing")
+
+
+def test_a_main_with_an_intent_folder_holds_it(remote, gh):
+    gh.intent.write_text(FOLDER)
+    assert holds(remote) is True
+    assert calls(gh) == [["api", INTENT]]
+
+
+def test_a_file_named_intent_is_not_the_folder(remote, gh):
+    gh.intent.write_text(FILE)
+    assert holds(remote) is False
+    assert calls(gh) == [["api", INTENT]]
+
+
+def test_no_intent_on_a_main_that_can_be_read_is_a_no(remote, gh):
+    gh.main.write_text('{"name": "main"}')
+    assert holds(remote) is False
+    assert calls(gh) == [["api", INTENT], ["api", BRANCH]]
+
+
+def test_no_intent_and_a_main_that_cannot_be_read_is_not_known(remote, gh):
+    assert holds(remote) is None
+    assert calls(gh) == [["api", INTENT], ["api", BRANCH]]
+    gh.main.write_text('{"name": "main"}')
+    gh.fail.write_text("main\n")
+    assert holds(remote) is None
+
+
+def test_a_failure_that_is_not_a_404_is_not_known(remote, gh):
+    gh.intent.write_text(FOLDER)
+    gh.main.write_text('{"name": "main"}')
+    gh.fail.write_text("intent\n")
+    assert holds(remote) is None
+    assert calls(gh) == [["api", INTENT]]
+
+
+@pytest.mark.parametrize("printed", ["", "not json", "[]", '"intent"', "3"])
+def test_an_answer_about_intent_that_cannot_be_read_is_not_known(remote, gh, printed):
+    gh.intent.write_text(printed)
+    assert holds(remote) is None
+
+
+def test_an_answer_about_intent_that_is_not_text_is_not_known(remote, gh):
+    gh.intent.write_bytes(b"\xff\xfe")
+    assert holds(remote) is None
+
+
+def test_no_program_leaves_it_not_known(remote, gh):
+    run_git(remote, "config", "asdlc.gh", str(gh.program.parent / "no-such-program"))
+    assert holds(remote) is None
+
+
+def test_a_folder_that_is_not_there_leaves_it_not_known(tmp_path):
+    assert holds(tmp_path / "gone") is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", ".", "..", "a/b", "a b", "a?ref=x", "{owner}", "a#b", "a%2e", "a\n", "é"],
+)
+def test_a_name_that_cannot_be_one_part_of_a_route_runs_nothing(remote, gh, name):
+    gh.intent.write_text(FOLDER)
+    assert github.holds_intent(remote, name, "thing") is None
+    assert github.holds_intent(remote, "someone", name) is None
+    assert calls(gh) == []
+
+
+def test_a_name_may_hold_dots_dashes_and_underscores(remote, gh):
+    gh.intent.write_text(FOLDER)
+    assert github.holds_intent(remote, "Some-one_2", ".github") is True
+    assert calls(gh) == [["api", "repos/Some-one_2/.github/contents/intent?ref=main"]]
