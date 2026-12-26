@@ -17,14 +17,54 @@ This holds however long that session has been open.
 
 The script still prints nothing.
 
+### R4: A session start removes the session copies whose sessions have ended
+
+A session copy is a folder that a session start made in `TMPDIR` to hold a session's `asdlc`. Here a session has ended when the Claude Code process that ran its start has exited. The next start, or the restore after `/clear`, removes a copy once that is so for every session that used it. This holds whatever the copy's age. R6 covers the cases where the script cannot tell.
+
+### R5: A copy made by an earlier version is removed by the first session start after the machine has restarted
+
+Such a copy holds no marker, so nothing says which process used it. No process lives through a restart, so no open session can be using a copy made before the last one and not made again since. Until then the copy is kept.
+
+### R6: A session start keeps a copy when it cannot tell that no open session uses it
+
+This holds at least in these cases:
+
+- The copy was made since the last restart, or the time of that restart cannot be read, and it records no process ID, or a recorded ID is in use, even by another program. A copy with no marker records none.
+- The copy was made under another host name or PID namespace.
+
 ## Design
 
 All of it is in `plugins/asdlc/scripts/install`, with tests in `tests/test_install.py`.
 
-- The `find` line that removes `asdlc-*` entries more than a week old goes. The script removes no entry in `TMPDIR` but what this session's own earlier start put at its path. This meets R2 without having to tell whether another session is open. It also means that no left behind copy is removed, which is a proposal and not an answer to Q1 (C1).
-- Each copy gets a marker file, `.asdlc-copy`, at its top, so that asdlc can tell its copy from another folder of the same name.
-- A new copy is built in a folder that `mktemp -d` makes, named `asdlc-<session>.new.XXXXXX`, so nothing has to be removed first. Today the script removes whatever is at `asdlc-<session>.new`.
-- The entry at `asdlc-<session>` is replaced only when it is a folder, not a link, and either holds the marker or has the layout earlier versions made: `bin/asdlc` is a link to `../venv/bin/asdlc`. The second case lets a session that started before this change be resumed or cleared.
+### Telling that a session is open
+
+The script uses `CLAUDE_PID`. The [environment variable reference](https://code.claude.com/docs/en/env-vars) says Claude Code sets it to its own process ID in hook commands, from version 2.1.214. A `SessionStart` hook also gets `session_id` and `source` on stdin ([hooks reference](https://code.claude.com/docs/en/hooks)), and neither says which other sessions are open. So each copy records the process that uses it, and a later start asks whether that process is still there.
+
+What was checked: in a Bash tool command, `CLAUDE_PID` named a running `claude` process. What was not tried: reading it in a `SessionStart` hook; its value on Linux, in the desktop app, an IDE, a background or cloud session; and whether a session can move to another process without a `SessionStart` hook running. If it can, R2 fails for that session, so the build has to try the cases it can.
+
+### The marker
+
+Each copy gets a file, `.asdlc-copy`, at its top. It records the folder's own name, one line for each process that uses the copy, and on Linux the host name (`uname -n`) and PID namespace (`/proc/self/ns/pid`). macOS records neither: its `TMPDIR` is taken to be local to the machine.
+
+- When `CLAUDE_PID` is unset or not a number, the process is recorded as unknown.
+- When a start replaces a copy for the same session, the new marker keeps the old marker's process lines, leaving out processes that have exited. Two processes that share a session id are then both recorded. Replacing a copy with no marker, made since the last restart, records one unknown process.
+
+### What a start removes
+
+The `find` line that removes `asdlc-*` entries more than a week old goes. After making its own copy, and inside the lock the script already takes, a start looks at each other `asdlc-*` entry in `TMPDIR`. It considers one only when it is a folder, not a link, that the current user owns, holding nothing at its top but `.asdlc-copy`, `bin` and `venv`.
+
+- A marked copy is one whose `.asdlc-copy` names the folder it is in. It is removed when the host and namespace recorded are this start's, and either it was made before the last restart, or every process line is a number that `kill -0` says is not running.
+- An unmarked copy is one of earlier versions' layout: `bin` holds only `asdlc`, a link to `../venv/bin/asdlc`, and `venv/pyvenv.cfg` is there. It is removed when it was made before the last restart.
+- Everything else is left.
+
+"Made before the last restart" means the folder's modification time is older than the machine's uptime (`find -mmin`), rounded towards keeping. The restart time is `btime` in `/proc/stat` on Linux and `sysctl -n kern.boottime` on macOS. A failure to remove prints nothing and does not fail the start.
+
+This runs at startup, resume, fork and after `/clear`. It does not use `SessionEnd`: that hook's time budget is 1.5 seconds by default, a plugin's `timeout` does not raise it, and a session that is killed may never run it.
+
+### Making this session's copy
+
+- A new copy is built in a folder that `mktemp -d` makes, named `asdlc-<session>.new.XXXXXX`, with the marker written first. Nothing has to be removed to make room, and a half-built folder left by a killed start is removed like any other marked copy.
+- The entry at `asdlc-<session>` is replaced only when it is a marked or unmarked copy as above, whether or not its process is running.
 - When something else is there, it is left alone, and the folder just built stays where it is and is the copy that goes on `PATH` (R3). The `/asdlc` pane looks for the copy at `asdlc-<session>` (`candidates` in `plugins/asdlc/hooks/model.ts`), does not run what is not asdlc, and goes on to `asdlc` on `PATH`. If that entry holds a runnable `bin/asdlc` of the user's own, the pane runs it, as it would today after a failed start.
 
 The accepted spec `merged-changes-reach-installs` also changes this script: which environment the copy is made from. It does not change where the copy goes or what is removed from `TMPDIR`. It does remove unused folders under the plugin's data folder, which this spec does not cover.
@@ -34,44 +74,48 @@ The accepted spec `merged-changes-reach-installs` also changes this script: whic
 | Constraint | Met by |
 |---|---|
 | Each session still gets its own copy of `asdlc`, first on its `PATH`. | As today, at `asdlc-<session>`. R3 covers a path that is taken. |
-| The script prints nothing when it works. | Nothing added prints. A taken path (R3) is not a failure and prints nothing either. |
+| The script prints nothing when it works. | Nothing added prints. A taken path (R3) and a copy that cannot be removed are not failures and print nothing either. |
 
 ## Open questions from intent
 
 ### Q1: Should copies that ended sessions left behind still be removed, and after how long?
-- answer: carried
+- answer: answered
 
-To C1. The design removes none.
+Yes, by the owner's decision (C1). They are removed by the first session start after the session's process has exited, with no waiting period (R4).
 
 ### Q2: How can the script tell that a session is still open?
-- answer: carried
+- answer: answered
 
-To C2. The design does not need to, as long as it removes no other session's copy.
+By the process ID Claude Code gives the hook, recorded in the copy (Design, C2). Not tried in a `SessionStart` hook.
 
 ### Q3: What should happen to copies already in `TMPDIR` that earlier versions of the script made?
-- answer: carried
+- answer: answered
 
-To C3. The design leaves them.
+Each is removed by the first session start after the machine has restarted, and kept until then (R5, C3).
 
 ## Areas of concern
 
-### C1: Copies that ended sessions left behind are never removed
+### C1: Copies that ended sessions left behind take up space
 - owner: Bruk Habtu
 
-Each session leaves a whole environment in `TMPDIR`, and with the cleanup gone asdlc removes none of them. How much space that takes was not measured, and it depends on the machine whether anything else clears `TMPDIR`. Whether they should still be removed, and after how long, is open. Proposed: accept the pile-up in this work, because removing a copy safely needs C2 answered. A new requirement would be needed for the cleanup.
+Each session leaves a whole environment in `TMPDIR`. How much space that takes was not measured.
 
-Decided 2026-12-25 by an agent in the owner's place: accept that left behind copies are no longer removed in this work, as proposed, and capture their cleanup as an intent of its own. Not taken: removing marked copies by age, which could remove the copy of a session still open and so break R2.
+Decided 2026-12-25 by the owner: keep cleaning up old session copies, and keep a copy only while it is needed, which is while an open session is using it. This replaces an agent's decision of the same day, to remove no left behind copy, which the draft proposed.
 
-### C2: Nothing tells the script that another session is still open
+### C2: Telling that a session is open rests on its process
 - owner: Bruk Habtu
 
-A folder's age does not say it: an open session does not change its copy. The hooks register a `SessionEnd` entry, so a session could remove its own copy as it ends. That was not tried: whether it runs when a session is killed, or what it does around `/clear` and resume, is not known. Also not tried: whether two open processes can share a session id. If they can, the second start replaces the copy of the first, as it does today, and R2 fails for that case.
+The owner's decision (C1) needs a way to tell. The one designed here is an agent's choice, open to the owner in review. It errs towards keeping:
 
-Decided 2026-12-25 by an agent in the owner's place: add nothing to tell whether a session is open, since no other session's copy is removed. Two processes that share a session id count as one session, and replace the copy as today. Not taken: removing a session's copy from a `SessionEnd` hook, which was not tried.
+- After `/clear` or a switch with `/resume`, the old session's copy is kept until the process exits, though that session is no longer open. Its background commands may still have the copy on `PATH`, which was not tried.
+- A process ID that another program has taken over keeps a copy until the machine restarts.
+- With a Claude Code older than 2.1.214, copies are removed only after a restart.
 
-### C3: Copies made by earlier versions stay where they are
+It can still remove a copy in use in these cases, none tried: a session that moves to another process without a start hook; a clock set forward after a copy was made, which can make the copy look older than the restart; a `TMPDIR` shared between machines on macOS; and two plugin installs with separate data folders, which do not share the lock, where one removes a dead copy while the other is replacing it. Not taken: removing copies by age, which can remove an open session's copy.
+
+### C3: Copies made by earlier versions are known only by their layout
 - owner: Bruk Habtu
 
-They hold no marker. They can only be recognised by their layout, and whether their sessions are still open is not known. Proposed: leave them, and say in the pull request that builds this that a person can delete `asdlc-*` folders from `TMPDIR` once no session is open. The same folder names are used by eval runs under `/tmp` (`asdlc-eval-*`, `new_folder` in `src/asdlc/io/evals.py`), so that advice has to tell them apart.
+Removing them after a restart follows the owner's decision (C1) as far as the script can tell what is needed. On a machine that is not restarted they stay. A folder someone else built with that exact layout under an `asdlc-*` name would be removed, against R1; it is taken as too unlikely to guard against. Half-built folders that earlier versions left (`asdlc-<session>.new`) match only if they were built as far as the link, and are otherwise left. A session still running an earlier version of the plugin still removes week-old `asdlc-*` entries as before.
 
-Decided 2026-12-25 by an agent in the owner's place: leave copies made by earlier versions where they are, and say in the pull request that builds this how to delete them, keeping them apart from `asdlc-eval-*`. Not taken: removing them by their layout, which could remove an open session's copy.
+Eval folders (`asdlc-eval-*`, `new_folder` in `src/asdlc/io/evals.py`) are not session copies. Where `TMPDIR` is `/tmp`, the week-old line removes them today, and after this change a session start does not.
