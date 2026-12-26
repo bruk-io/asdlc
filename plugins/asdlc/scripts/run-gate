@@ -6,7 +6,7 @@
 # through, so that a broken install can still be repaired from the session.
 
 input=$(cat)
-asdlc="${CLAUDE_PLUGIN_DATA:-}/asdlc/venv/bin/asdlc"
+asdlc=$("${0%/*}/command")
 if [ -x "$asdlc" ] && printf '%s' "$input" | "$asdlc" hook run "$1"; then
     exit 0
 fi

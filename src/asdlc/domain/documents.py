@@ -11,7 +11,7 @@ place to be written here: an unknown key or property is a finding.
 """
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -22,6 +22,7 @@ class Kind(StrEnum):
     SPEC = "spec"
     PLAN = "plan"
     TASK = "task"
+    CLOSED = "closed"
 
 
 class Mark(StrEnum):
@@ -40,6 +41,8 @@ class Finding:
     path: str
     rule: str
     message: str
+    # The other intents this concerns: those a finding was left out for because of it.
+    concerns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -71,7 +74,12 @@ CONSTRAINTS = "Constraints"
 CONSTRAINTS_MET = "How each constraint in the intent is met"
 
 _FILES = frozendict(
-    {"intent.md": Kind.INTENT, "spec.md": Kind.SPEC, "plan.md": Kind.PLAN}
+    {
+        "intent.md": Kind.INTENT,
+        "spec.md": Kind.SPEC,
+        "plan.md": Kind.PLAN,
+        "closed.md": Kind.CLOSED,
+    }
 )
 _REQUIRED = frozendict(
     {
@@ -79,6 +87,7 @@ _REQUIRED = frozendict(
         Kind.SPEC: (),
         Kind.PLAN: (),
         Kind.TASK: ("step", "delivers"),
+        Kind.CLOSED: ("author",),
     }
 )
 _OPTIONAL = frozendict(
@@ -87,6 +96,7 @@ _OPTIONAL = frozendict(
         Kind.SPEC: ("policies", "retires"),
         Kind.PLAN: (),
         Kind.TASK: ("depends", "size"),
+        Kind.CLOSED: (),
     }
 )
 _LISTS = frozenset({"policies", "retires", "delivers", "depends"})
@@ -96,6 +106,7 @@ _MARKS = frozendict(
         Kind.SPEC: (Mark.REQUIREMENT, Mark.QUESTION, Mark.CONCERN),
         Kind.PLAN: (Mark.STEP,),
         Kind.TASK: (),
+        Kind.CLOSED: (),
     }
 )
 _PROPS = frozendict(
@@ -119,10 +130,22 @@ _KEY = re.compile(r"([a-z][a-z-]*): (\S.*)")
 _ITEM = re.compile(r"### (Step |[RQC])(\d+): (\S.*)")
 _NEARLY_ITEM = re.compile(r"### (Step |[RQC]) ?\d")
 _PROP = re.compile(r"- ([a-z][a-z-]*): (\S.*)")
-_TITLE = re.compile(r"# (?:(?:Intent|Spec|Plan|Task): )?(\S.*)")
+_TITLE = re.compile(r"# (?:(?:Intent|Spec|Plan|Task|Closed): )?(\S.*)")
 _SECTION = re.compile(r"## (\S.*)")
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r":?-+:?")
+# A list item that names a requirement to replace, however it is spelt.
+_REPLACES = re.compile(
+    r"\s*[-*+]\s+replaces\s*:\s*`?(?:[\w-]+\.)?r\d+\b", re.IGNORECASE
+)
+# The run that opens or closes a fence, and the same with spaces or tabs before it.
+_RUN = re.compile(r"(`{3,}|~{3,})")
+_INDENTED_RUN = re.compile(r"[ \t]*(`{3,}|~{3,})")
+# The list markers a constraint may have besides '- ', and the '*' line that is not one.
+_OTHER_MARKER = re.compile(r"(?:[*+]|[0-9]+[.)]) ")
+_STAR_BREAK = re.compile(r"\*(?:\s*\*){2,}\s*")
+# A title or a value that is still a template's: the whole of it is in brackets.
+_PLACEHOLDER = re.compile(r"\s*<[^<>]*>\s*")
 
 
 def label(item: Item) -> str:
@@ -186,16 +209,43 @@ def frontmatter(
     return meta, "\n".join(lines[end + 1 :]), tuple(problems)
 
 
-def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...]]:
-    """Find the cited headings in a body, and the headings that nearly were one."""
+def fences(
+    lines: Sequence[str], *, indented: bool = False
+) -> tuple[frozenset[int], str | None]:
+    """Give the indices of the lines in a code fence, its opening and closing included.
+
+    Give too the opening run of a fence left open, or None. A fence is closed by a
+    run of the same character at least as long as the one that opened it. A run is
+    read at the start of a line, or also after spaces or tabs when `indented` is true.
+    """
+    pattern = _INDENTED_RUN if indented else _RUN
+    fenced = set()
+    opened: str | None = None
+    for index, line in enumerate(lines):
+        found = pattern.match(line)
+        if opened is None:
+            if found is None:
+                continue
+            opened = found[1]
+        # A run holds one character, so this asks for the same one, as many times.
+        elif found is not None and found[1].startswith(opened):
+            opened = None
+        fenced.add(index)
+    return frozenset(fenced), opened
+
+
+def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...], frozenset[int]]:
+    """Find the cited headings in a body, and the headings that nearly were one.
+
+    Give too the indices, in `body.split("\\n")`, of the lines read as properties.
+    """
     lines = body.split("\n")
     found = []
     problems = []
-    fenced = False
+    read = set()
+    fenced, _ = fences(lines)
     for index, line in enumerate(lines):
-        if line.startswith("```"):
-            fenced = not fenced
-        if fenced:
+        if index in fenced:
             continue
         heading = _ITEM.fullmatch(line)
         if heading is None:
@@ -214,6 +264,7 @@ def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...]]:
             if prop[1] in props and prop[1] not in repeated:
                 repeated.append(prop[1])
             props[prop[1]] = prop[2].strip()
+            read.add(at)
             at += 1
         mark = Mark(heading[1].strip())
         found.append(
@@ -225,7 +276,22 @@ def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...]]:
                 tuple(repeated),
             )
         )
-    return tuple(found), tuple(problems)
+    return tuple(found), tuple(problems), frozenset(read)
+
+
+def unread_replaces(body: str, read: frozenset[int]) -> tuple[str, ...]:
+    """Give the `replaces` lines that were not read as a property.
+
+    `read` holds the indices of the lines that were. A line inside a code fence,
+    indented or not, is an example.
+    """
+    lines = body.split("\n")
+    fenced, _ = fences(lines, indented=True)
+    return tuple(
+        line
+        for index, line in enumerate(lines)
+        if index not in fenced and index not in read and _REPLACES.match(line)
+    )
 
 
 def sections(body: str) -> frozendict[str, tuple[str, ...]]:
@@ -235,11 +301,10 @@ def sections(body: str) -> frozendict[str, tuple[str, ...]]:
     """
     found: dict[str, list[str]] = {}
     current: list[str] | None = None
-    fenced = False
-    for line in body.split("\n"):
-        if line.startswith("```"):
-            fenced = not fenced
-        heading = None if fenced else _SECTION.fullmatch(line)
+    lines = body.split("\n")
+    fenced, _ = fences(lines)
+    for index, line in enumerate(lines):
+        heading = None if index in fenced else _SECTION.fullmatch(line)
         if heading is not None:
             current = found.setdefault(heading[1].strip(), [])
         elif current is not None and line.strip():
@@ -253,6 +318,35 @@ def bullets(lines: Sequence[str]) -> tuple[str, ...]:
     for line in lines:
         if line.startswith("- "):
             found.append(line[2:].strip())
+        elif found and line.startswith((" ", "\t")):
+            found[-1] = f"{found[-1]} {line.strip()}"
+    return tuple(found)
+
+
+def constraint_items(lines: Sequence[str]) -> tuple[str, ...]:
+    """Give the list items among a section's lines, whatever marker each one has.
+
+    A '- ' line is an item wherever it is. A '*', '+' or numbered line is one only
+    outside a code fence, as `fences` reads it, indented or not. A fence left open
+    hides nothing: its opening line and the lines after it are read as outside one.
+    """
+    fenced, unclosed = fences(lines, indented=True)
+    if unclosed is not None:
+        # The open fence starts after the longest prefix that leaves none open.
+        start = len(lines) - 1
+        while fences(lines[:start], indented=True)[1] is not None:
+            start -= 1
+        fenced = frozenset(index for index in fenced if index < start)
+    found: list[str] = []
+    for index, line in enumerate(lines):
+        if line.startswith("- "):
+            found.append(line[2:].strip())
+        elif (
+            index not in fenced
+            and (other := _OTHER_MARKER.match(line))
+            and not _STAR_BREAK.fullmatch(line)
+        ):
+            found.append(line[other.end() :].strip())
         elif found and line.startswith((" ", "\t")):
             found[-1] = f"{found[-1]} {line.strip()}"
     return tuple(found)
@@ -288,11 +382,38 @@ def table_rows(lines: Sequence[str]) -> tuple[tuple[str, ...], ...]:
 
 
 def title(body: str) -> str:
-    """Give a document's first heading without its kind; empty when it has none."""
-    for line in body.split("\n"):
-        if found := _TITLE.fullmatch(line):
+    """Give a document's first heading without its kind; empty when it has none.
+
+    A heading inside a code fence is text.
+    """
+    lines = body.split("\n")
+    fenced, _ = fences(lines)
+    for index, line in enumerate(lines):
+        if index not in fenced and (found := _TITLE.fullmatch(line)):
             return found[1].strip()
     return ""
+
+
+def placeholders(
+    heading: str,
+    cited: Iterable[Item],
+    meta: Mapping[str, str | tuple[str, ...]],
+) -> tuple[str, ...]:
+    """Say which titles and values are still a template's placeholder, and where."""
+    written = [("the title", heading)]
+    for item in cited:
+        written.append((f"the title of {label(item)}", item.title))
+        written += [
+            (f"'- {key}:' of {label(item)}", value) for key, value in item.props.items()
+        ]
+    for key, value in meta.items():
+        entries = (value,) if isinstance(value, str) else value
+        written += [(f"'{key}' in the frontmatter", entry) for entry in entries]
+    return tuple(
+        f"{where} is still the template's placeholder '{value}': replace it"
+        for where, value in written
+        if _PLACEHOLDER.fullmatch(value)
+    )
 
 
 def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
@@ -303,8 +424,8 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
     where = place(path)
     if where is None:
         message = (
-            "not a document: expected intent/<slug>/intent.md, spec.md or plan.md, "
-            "or tasks/<task>/task.md or plan.md under it"
+            "not a document: expected intent/<slug>/intent.md, spec.md, plan.md or "
+            "closed.md, or tasks/<task>/task.md or plan.md under it"
         )
         return None, (Finding(path, "place", message),)
     kind, slug, task = where
@@ -328,7 +449,15 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
             meta[key] = (value,)
         elif key not in _LISTS and not isinstance(value, str):
             wrong("frontmatter", f"'{key}' takes one value, not a list")
-    found, problems = items(body)
+    # An unclosed run of exactly three backticks is left as it was.
+    _, unclosed = fences(body.split("\n"))
+    if unclosed is not None and unclosed != "```":
+        wrong(
+            "fence",
+            f"the code fence opened with '{unclosed}' is never closed: end it with "
+            "a line that starts with the same character, at least as many times",
+        )
+    found, problems, read = items(body)
     findings += [Finding(path, "heading", problem) for problem in problems]
     for mark in Mark:
         numbers = [item.number for item in found if item.mark is mark]
@@ -361,6 +490,13 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
                 f"{label(item)} has '- {key}:' more than once, and only the last "
                 f"would count. A heading takes a property once{_ONCE.get(key, '')}",
             )
+    if kind is Kind.SPEC:
+        for line in unread_replaces(body, read):
+            wrong(
+                "property",
+                f"'{line}' was not read, so it replaces nothing: write "
+                "'- replaces: <intent>.R<n>' directly under the requirement's heading",
+            )
     parts = sections(body)
     if kind is Kind.PLAN and not filled(bullets(parts.get(FILES, ()))):
         wrong(
@@ -368,9 +504,10 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
             f"a plan names the files it changes, so a review can compare the "
             f"change with it: add '## {FILES}' with one '- path' line for each",
         )
-    document = Document(
-        path, kind, slug, task, title(body), frozendict(meta), found, parts
-    )
+    heading = title(body)
+    for message in placeholders(heading, found, meta):
+        wrong("placeholder", message)
+    document = Document(path, kind, slug, task, heading, frozendict(meta), found, parts)
     return document, tuple(findings)
 
 

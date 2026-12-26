@@ -6,13 +6,22 @@ from asdlc.domain.documents import Finding
 from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure
+from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Requirement
 from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
 
 
+def version(found: str) -> dict[str, str]:
+    return {"version": found}
+
+
 def finding(found: Finding) -> dict[str, str]:
     return {"path": found.path, "rule": found.rule, "message": found.message}
+
+
+def policy(found: Policy) -> dict[str, str]:
+    return {"name": found.name, "owner": found.owner}
 
 
 def ruling(found: Ruling) -> dict[str, str]:

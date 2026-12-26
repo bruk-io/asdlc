@@ -51,12 +51,15 @@ lock="$data/lock"
 # each version of plugin.json and each commit `ref` names: `ref` is a branch until a
 # release, and the branch moves without the version moving. It installs that commit,
 # so the stamp says what is installed. When git cannot reach the repository, an
-# install already there is kept.
+# install already there is kept. An install is also made again when its Python has
+# gone: the command in it is then still there, and cannot be run.
 root="$(cd "$plugin/../.." 2>/dev/null && pwd)"
 checkout=""
 wanted=""
 if [ "$mode" = restore ]; then
     [ -x "$venv/bin/asdlc" ] || fail "Nothing is installed yet. Start a new session"
+    [ -x "$venv/bin/python" ] ||
+        fail "$venv/bin/python is missing. Start a new session"
 elif [ -f "$root/pyproject.toml" ] && [ -d "$root/src/asdlc" ]; then
     checkout="$root"
     source="$data/source"
@@ -68,7 +71,8 @@ else
         sed -n 's/^\([0-9a-f]\{40,64\}\)[[:space:]].*/\1/p' | head -n 1)"
     source="git+$repository@${commit:-$ref}"
     wanted="$version${commit:+ $commit}"
-    if [ -z "$commit" ] && [ -x "$venv/bin/asdlc" ] && [ -s "$stamp" ]; then
+    if [ -z "$commit" ] && [ -x "$venv/bin/asdlc" ] && [ -x "$venv/bin/python" ] &&
+        [ -s "$stamp" ]; then
         wanted="$(cat "$stamp")"
     fi
 fi
@@ -93,7 +97,7 @@ trap 'rm -rf "$lock"' EXIT
 
 if [ "$mode" != restore ] &&
     { [ -z "$wanted" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$wanted" ] ||
-        [ ! -x "$venv/bin/asdlc" ]; }; then
+        [ ! -x "$venv/bin/asdlc" ] || [ ! -x "$venv/bin/python" ]; }; then
     if [ ! -x "$venv/bin/python" ]; then
         rm -rf "$venv"
         problem="$(uv venv --quiet --no-project --relocatable --managed-python \

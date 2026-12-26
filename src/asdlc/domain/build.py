@@ -6,11 +6,12 @@ does what they answer. A start, a resume and a stop read the same facts, and eac
 one function that decides: `start`, `resume` and `stop`.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 from asdlc.domain.documents import Document
+from asdlc.domain.lint import library, unreadable_of
 from asdlc.domain.tasks import Pull, State, Task, branch_of, stated
 
 CHECKS = ".asdlc/checks"
@@ -44,7 +45,10 @@ class Found:
     pulls: tuple[Pull, ...] | None  # the open pull requests; None: not listed
     checks: str | None  # the checks file on the remote's main; None: no file
     uncommitted: tuple[str, ...]  # the paths with a change that is not committed
+    unreadable: str | None  # what git said when it could not list them
     texts: tuple[tuple[str, str], ...]  # the documents on the remote's main
+    # `(path, reason)` for each document there that could not be read.
+    unreadable_documents: tuple[tuple[str, str], ...]
     branches: frozenset[str]  # the remote's branches
     merges: tuple[str, ...]  # the subjects of the merges on the remote's main
     cut: bool  # the task's task.md is in the checkout, or on the remote's tasks/<slug>
@@ -53,6 +57,8 @@ class Found:
     # A local branch of the task's name: the commits it has and the remote's
     # main lacks. None when there is no such branch.
     left: tuple[Commit, ...] | None
+    left_merge: bool  # the local branch holds a merge commit the remote's main lacks
+    stale: bool  # there is a local branch, and the remote's main has a commit it lacks
     # What a resume decides from, and a start does not.
     behind: bool  # the remote's branch for the task has a commit the local one lacks
     merging: bool  # a merge is in progress in the checkout
@@ -86,7 +92,8 @@ class Start:
 
     task: Task
     reuse: bool  # switch to the branch a start that was cut short left
-    started: bool  # that branch has its start commit already
+    started: bool  # the branch is used with the start commit it has already
+    stale: bool  # that branch is behind main: put it at main's commit first
 
 
 @dataclass(frozen=True)
@@ -122,6 +129,55 @@ class Resume:
     replace: bool  # put the local branch at the remote's commit, and merge nothing
     pull: Pull | None  # the task's open pull request; None: a draft is opened
     merge: bool  # merge the remote's branch into the local one
+
+
+def _lands(refspec: str, branch: str) -> bool:
+    """Say whether a fetch refspec brings a branch to `origin/<branch>`."""
+    source, _, destination = refspec.removeprefix("+").partition(":")
+    for name in (f"refs/heads/{branch}", branch):
+        before, star, after = source.partition("*")
+        if not star:
+            matched = name == source
+        else:
+            matched = (
+                len(name) >= len(before) + len(after)
+                and name.startswith(before)
+                and name.endswith(after)
+            )
+        if not matched:
+            continue
+        middle = name[len(before) : len(name) - len(after)] if star else ""
+        if destination.replace("*", middle) == f"refs/remotes/origin/{branch}":
+            return True
+    return False
+
+
+def _excluded(refspec: str, branch: str) -> bool:
+    """Say whether a negative refspec, `^<source>`, takes a branch back."""
+    before, star, after = refspec.removeprefix("^").partition("*")
+    return any(
+        name.startswith(before) and name.endswith(after) if star else name == before
+        for name in (f"refs/heads/{branch}", branch)
+    )
+
+
+def uncovered(branches: Iterable[str], refspecs: Sequence[str]) -> tuple[str, ...]:
+    """Give the `task/` branches that no fetch refspec covers, in order.
+
+    `branches` are those under `refs/remotes/origin/`. A pruning fetch does not
+    look after the ref of a branch that is not covered.
+    """
+    negative = [one for one in refspecs if one.startswith("^")]
+    positive = [one for one in refspecs if not one.startswith("^")]
+    return tuple(
+        branch
+        for branch in sorted(branches)
+        if branch.startswith("task/")
+        and (
+            any(_excluded(one, branch) for one in negative)
+            or not any(_lands(one, branch) for one in positive)
+        )
+    )
 
 
 def start_subject(id: str) -> str:
@@ -163,16 +219,27 @@ def claimed(porcelain: str, branch: str) -> bool:
     return answer(porcelain, branch) == "*"
 
 
-def lost_claim(id: str, flag: str, pulls: Sequence[Pull]) -> str:
+def lost_claim(id: str, flag: str, pulls: Sequence[Pull], held: str | None) -> str:
     """Say why a start whose push claimed nothing is not a start.
 
     `flag` is what the push answered for the branch. `pulls` are the open pull
     requests, read after the push: when another start made the branch first,
-    the reason gives that start's pull request.
+    the reason gives that start's pull request. `held` is what the remote,
+    asked after the push, has the branch at: a commit, `""` for no such branch,
+    or None when it could not be asked. A refused push only ever tried to make
+    the branch, so one the remote has now was made by another start.
     """
     branch = branch_of(id)
     if flag not in ("=", "!"):
         return f"the push did not make '{branch}' on the remote, so {id} is not started"
+    refused = f"the remote refused the push of '{branch}', so {id} is not started"
+    if flag == "!" and held == "":
+        return refused
+    if flag == "!" and held is None:
+        return (
+            f"{refused}. The remote could not be asked about the branch, so it "
+            "could not be checked whether another start claimed the task"
+        )
     how = "the remote had the branch already" if flag == "=" else "the remote refused"
     link = next((pull.link for pull in pulls if pull.branch == branch), "")
     theirs = f"Its pull request: {link}" if link else "It has no pull request yet"
@@ -291,6 +358,8 @@ def refusal(
     if task is None:
         slug = id.split("/")[0]
         return f"it is not on main yet. It waits for the merge of 'tasks/{slug}'"
+    if task.state is State.CLOSED:
+        return f"its intent '{task.slug}' is closed"
     if resume:
         if task.state is State.DONE:
             return "it is done: its branch was merged"
@@ -310,10 +379,28 @@ def refusal(
     return None
 
 
-def _cannot_finish(found: Found) -> Refused | None:
+def _unread(doing: str, id: str, found: Found) -> Refused | None:
+    """Give the refusal to act on an intent with a document main cannot give.
+
+    It is asked once the remote's main is known to be there, and before anything
+    that is worked out from its documents: an unreadable `task.md` would
+    otherwise be answered with "no task".
+    """
+    _, findings = library((), unreadable=found.unreadable_documents)
+    paths = unreadable_of(findings, id.split("/")[0])
+    if not paths:
+        return None
+    return Refused(
+        f"cannot {doing} {id} while these cannot be read on the remote's main: "
+        f"{', '.join(paths)}"
+    )
+
+
+def _cannot_finish(doing: str, id: str, found: Found) -> Refused | None:
     """Give the reason a start can tell beforehand that it could not finish.
 
-    An uncommitted change is one more such reason, and `_dirty` gives it.
+    An uncommitted change is one more such reason, and `_dirty` gives it. A
+    document of the task's intent that cannot be read is asked about here too.
     """
     if not found.remote:
         return Refused(
@@ -322,6 +409,9 @@ def _cannot_finish(found: Found) -> Refused | None:
         )
     if not found.main:
         return Refused("the remote has no main branch", Stop.NO_MAIN)
+    unread = _unread(doing, id, found)
+    if unread is not None:
+        return unread
     if found.pulls is None:
         return Refused(
             "this repository's pull requests could not be listed, so one could "
@@ -335,8 +425,15 @@ def _cannot_finish(found: Found) -> Refused | None:
     return None
 
 
+def unreadable(said: str) -> str:
+    """Word the refusal of a checkout git cannot say the uncommitted changes of."""
+    return f"git could not tell what is uncommitted: {said}"
+
+
 def _dirty(found: Found) -> Refused | None:
-    """Give the refusal of a checkout with a change that is not committed."""
+    """Give the refusal of a checkout not known to have everything committed."""
+    if found.unreadable is not None:
+        return Refused(unreadable(found.unreadable))
     if not found.uncommitted:
         return None
     return Refused(
@@ -361,7 +458,7 @@ def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refus
     person can act on them: first what the command could not finish with, then
     a target that names nothing, then the task and the branches themselves.
     """
-    stopped = _cannot_finish(found) or _dirty(found)
+    stopped = _cannot_finish("start", id, found) or _dirty(found)
     if stopped is not None:
         return stopped
     known = stated(documents, found.branches, found.pulls or (), found.merges)
@@ -374,10 +471,20 @@ def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refus
             f"a local branch '{branch_of(id)}' holds {len(found.left)} commit(s) "
             "that no start made. Rename it or delete it first"
         )
+    if reason is None and found.left_merge:
+        # `left` lists no merge commit, and one can hold work.
+        reason = (
+            f"a local branch '{branch_of(id)}' holds a merge commit that the "
+            "remote's main lacks. Rename it or delete it first"
+        )
     if reason is not None or task is None:
         return Refused(f"cannot start {id}: {reason}")
+    # A stale branch is moved to main, so it gets a new start commit there.
     return Start(
-        task, reuse=found.left is not None, started=has_start(found.left or (), id)
+        task,
+        reuse=found.left is not None,
+        started=not found.stale and has_start(found.left or (), id),
+        stale=found.stale,
     )
 
 
@@ -391,11 +498,13 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
     has left in conflict.
 
     A local branch with work on it is switched to, and the remote's branch is
-    merged into it when that has anything new. No local branch, or one that a
-    start left with at most its start commit, is put at the remote's commit.
+    merged into it when that has anything new. A branch with a merge commit the
+    remote's main lacks is kept in the same way, as that commit can hold work.
+    No local branch, or one that a start left with at most its start commit and
+    no merge commit, is put at the remote's commit.
     """
     branch = branch_of(id)
-    stopped = _cannot_finish(found)
+    stopped = _cannot_finish("resume", id, found)
     if stopped is not None:
         return stopped
     if found.merging and found.on == branch:
@@ -414,7 +523,7 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
         reason = _not_started(id)
     if reason is not None or task is None:
         return Refused(f"cannot resume {id}: {reason}")
-    replace = found.left is None or leftover(found.left, id)
+    replace = found.left is None or (leftover(found.left, id) and not found.left_merge)
     return Resume(
         task,
         reuse=found.left is not None,
@@ -435,6 +544,9 @@ def stop(id: str, found: Found, documents: Sequence[Document]) -> Stoppable | Re
         return Refused("this repository has no remote named 'origin'")
     if not found.main:
         return Refused("the remote has no main branch", Stop.NO_MAIN)
+    unread = _unread("stop", id, found)
+    if unread is not None:
+        return unread
     known = stated(documents, found.branches, found.pulls or (), found.merges)
     task = next((task for task in known if task.id == id), None)
     if task is None:
@@ -557,18 +669,45 @@ def stand_ins(text: str, checkout: str, main: str, home: str) -> str:
     return text
 
 
+def _from(lines: Sequence[str], room: int) -> int:
+    """Give where the whole lines that fit a room begin, counting from the end."""
+    at = len(lines)
+    while at and len(lines[at - 1]) <= room:
+        room -= len(lines[at - 1])
+        at -= 1
+    return at
+
+
 def _cut(output: str, room: int) -> str:
-    """Cut an output from the top, on a line, to fit a room."""
+    """Cut an output from the top to fit a room, on a line where one will fit.
+
+    Blank lines after the last line with text give way to that line. When the line
+    still does not fit, its end is kept.
+    """
     if len(output) <= room:
         return output
     lines = output.splitlines(keepends=True)
     # The note's own length is taken from the room, at its longest.
     left = room - len(f"[{len(lines)} lines cut]\n")
-    kept = len(lines)
-    while kept and len(lines[kept - 1]) <= left:
-        left -= len(lines[kept - 1])
-        kept -= 1
-    return f"[{kept} lines cut]\n" + "".join(lines[kept:])
+    first = _from(lines, left)
+    tail = "".join(lines[first:])
+    if tail.strip() or not output.strip():
+        return f"[{first} lines cut]\n{tail}"
+    last = max(at for at, line in enumerate(lines) if line.strip())
+    upto = lines[: last + 1]
+    first = _from(upto, left)
+    if first <= last:
+        cut = len(lines) - len(upto[first:])
+        return f"[{cut} lines cut]\n" + "".join(upto[first:])
+    text = lines[last].splitlines()[0]
+    ending = lines[last][len(text) :]
+    note = f"[{len(lines)} lines cut, and the start of one]\n"
+    size = room - len(note) - len(ending)
+    # text[-0:] is the whole line, so no room for a character is tested for.
+    if size <= 0:
+        return f"[{len(lines)} lines cut]\n"
+    note = f"[{len(lines) - 1} lines cut, and the start of one]\n"
+    return note + text[-size:] + ending
 
 
 def fitted(outputs: Sequence[str], room: int) -> tuple[str, ...]:

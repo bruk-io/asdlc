@@ -4,6 +4,8 @@ import pytest
 
 from asdlc.domain.measures import (
     INDICATORS,
+    SHALLOW,
+    Change,
     Commit,
     Event,
     PullRequest,
@@ -69,6 +71,13 @@ def test_every_indicator_has_one_measure_and_one_without_a_number_says_why():
     assert found()["dora"].note == "needs a deployment"
 
 
+@pytest.mark.parametrize("name", ["policy-to-skill", "policy-findings"])
+def test_a_policy_indicator_has_no_number_and_says_it_is_not_measured(name):
+    measure = found()[name]
+
+    assert (measure.value, measure.note) == (None, "policy skills are not measured yet")
+
+
 def test_indicator_names_are_distinct():
     assert len({i.name for i in INDICATORS}) == len(INDICATORS)
 
@@ -88,8 +97,11 @@ def event(kind: str, when: int, **more) -> Event:
     return Event(kind, when, **more)
 
 
-def made(when: int, sha: str = "", merge: bool = False) -> Event:
-    return Event("committed", when, sha=sha or f"s{when}", merge=merge)
+def made(
+    when: int, sha: str = "", merge: bool = False, parents: tuple[str, ...] = ()
+) -> Event:
+    sha = sha or f"s{when}"
+    return Event("committed", when, sha=sha, merge=merge, parents=parents)
 
 
 def pull(
@@ -102,8 +114,23 @@ def pull(
     draft: bool = False,
     author: str = "ann",
     files: tuple[str, ...] = (),
+    base: str = "main",
+    head: str = "",
+    merge: str = "",
 ) -> PullRequest:
-    return PullRequest(number, branch, author, opened, merged, draft, events, files)
+    return PullRequest(
+        number,
+        branch,
+        author,
+        opened,
+        merged,
+        draft,
+        events,
+        files,
+        base,
+        head,
+        merge,
+    )
 
 
 def asked(*pulls: PullRequest, checks=None, planned=None) -> dict:
@@ -189,6 +216,45 @@ def test_first_pass_ci_judges_the_commit_that_was_ready_by_each_checks_first_run
     assert asked(built, checks=checks)["first-pass-ci"].value == 0
 
 
+def head(*commits: Event) -> str:
+    return first_ready_commit(pull(1, "task/a/01-x", events=(*commits, READY)))
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_of_a_parent_and_child_made_in_one_second_the_child_is_judged(order):
+    commits = (made(200, "one"), made(200, "two", parents=("one",)))
+
+    assert head(*commits[::order]) == "two"
+
+
+def test_tied_commits_are_joined_through_a_commit_made_earlier():
+    commits = (
+        made(200, "last", parents=("between",)),
+        made(100, "between", parents=("first",)),
+        made(200, "first"),
+    )
+
+    assert head(*commits) == "last"
+
+
+def test_of_tied_commits_on_no_one_line_the_last_listed_is_judged():
+    assert head(made(200, "one"), made(200, "two")) == "two"
+
+
+def test_the_commit_made_latest_is_judged_wherever_it_is_listed():
+    assert head(made(300, "late"), made(200, "early")) == "late"
+
+
+def test_a_child_made_after_the_ready_time_is_not_judged():
+    commits = (
+        made(200, "one"),
+        made(200, "two", parents=("one",)),
+        made(500, "after", parents=("two",)),
+    )
+
+    assert head(*commits) == "two"
+
+
 @pytest.mark.parametrize(
     ("runs", "value", "note"),
     [
@@ -222,6 +288,13 @@ def test_gate_waiting_is_given_for_each_kind_of_branch():
     assert of["gate-waiting"].indicator.stand_in
 
 
+def test_gate_waiting_counts_the_time_a_closing_waited():
+    of = asked(pull(1, "close/a", merged=300))
+
+    assert of["gate-waiting"].parts == (("close", 200),)
+    assert [c.what for c in of["gate-waiting"].basis] == ["#1 close/a"]
+
+
 def test_merged_per_week_and_a_new_authors_first_merge():
     week = 7 * 86400
     of = asked(
@@ -231,6 +304,44 @@ def test_merged_per_week_and_a_new_authors_first_merge():
 
     assert of["merged-per-week"].value == 1
     assert [c.what for c in of["time-to-first-merge"].basis] == ["ann", "bo"]
+
+
+_DAY = 86400
+
+
+def merged_per_week(*merged: int, date: int | None = None, end: int = 0):
+    """Give changes merged per week for merges at these times."""
+    pulls = [pull(n, f"task/a/0{n}-x", merged=when) for n, when in enumerate(merged)]
+    of = {m.indicator.name: m for m in measures((), pulls, end=end)}
+    measure = of["merged-per-week"]
+    return measure if date is None else since(measure, date)
+
+
+def test_with_a_date_merges_are_divided_by_the_weeks_from_it_to_the_end():
+    measure = merged_per_week(8 * _DAY, 9 * _DAY, date=7 * _DAY, end=35 * _DAY)
+
+    assert measure.value == 0.5
+
+
+def test_a_date_less_than_a_week_before_the_end_gives_the_number_of_merges():
+    merged = (8 * _DAY, 9 * _DAY, 9 * _DAY)
+
+    assert merged_per_week(*merged, date=7 * _DAY, end=10 * _DAY).value == 3
+
+
+def test_an_earlier_date_with_the_same_merges_gives_a_lower_value():
+    merged = (30 * _DAY, 31 * _DAY)
+
+    later = merged_per_week(*merged, date=21 * _DAY, end=35 * _DAY)
+    earlier = merged_per_week(*merged, date=7 * _DAY, end=35 * _DAY)
+
+    assert earlier.basis == later.basis
+    assert earlier.value < later.value
+
+
+@pytest.mark.parametrize("end", [0, 15 * _DAY, 700 * _DAY])
+def test_without_a_date_the_value_is_the_same_whatever_the_end(end):
+    assert merged_per_week(_DAY, 15 * _DAY, end=end).value == 1
 
 
 @pytest.mark.parametrize("entry", ["a.py", "a.py (new)", "a.py (removed)"])
@@ -272,3 +383,147 @@ def test_a_branch_merely_called_build_is_not_a_build():
 
     assert [c.what for c in of["review-time"].basis] == ["#2 task/a/01-x"]
     assert [c.what for c in of["gate-waiting"].basis] == ["#2 task/a/01-x"]
+
+
+NEEDS_HISTORY = {
+    "time-to-intent",
+    "intent-churn",
+    "intent-to-spec",
+    "spec-rework",
+    "diff-matches-plan",
+    "repeated-mistakes",
+}
+
+
+def shallow_and_whole(pulls) -> tuple[dict, dict]:
+    """Give the measures of the same data in a shallow clone and in a full one."""
+    return tuple(
+        {
+            m.indicator.name: m
+            for m in measures(
+                HISTORY + (commit(900, "CLAUDE.md"),),
+                pulls,
+                planned={"claims": ["app.py"]},
+                evaluated=[Change("case", 1.0, 100)],
+                end=1000,
+                shallow=shallow,
+            )
+        }
+        for shallow in (True, False)
+    )
+
+
+@pytest.mark.parametrize("pulls", [(), None], ids=["answered", "no answer"])
+def test_a_shallow_clone_has_no_value_for_what_depends_on_the_history(pulls):
+    shallow, _ = shallow_and_whole(pulls)
+
+    for name in NEEDS_HISTORY:
+        for measure in (shallow[name], since(shallow[name], 500)):
+            assert (measure.value, measure.note, measure.basis) == (None, SHALLOW, ())
+
+
+@pytest.mark.parametrize("pulls", [(), None], ids=["answered", "no answer"])
+def test_a_shallow_clone_changes_no_other_indicator(pulls):
+    shallow, whole = shallow_and_whole(pulls)
+
+    others = set(whole) - NEEDS_HISTORY
+    assert {n: shallow[n] for n in others} == {n: whole[n] for n in others}
+
+
+# The indicators that read when a pull request was merged.
+READS_MERGES = (
+    "intent-survival",
+    "first-pass-merges",
+    "plan-to-merge",
+    "rework-cycles",
+    "diff-matches-plan",
+    "time-to-first-merge",
+    "merged-per-week",
+    "first-pass-ci",
+    "review-time",
+    "first-review",
+    "gate-waiting",
+)
+
+
+def stacked(base: str, merged: int | None = 1000) -> list[PullRequest]:
+    """Give pull requests merged into `base` that every such indicator would count."""
+    events = (made(300, "s1"), READY, event("reviewed", 500, who="bob"))
+    on = {"base": base, "merged": merged}
+    return [
+        pull(1, "intent/claims", events=(READY,), head="h1", merge="m1", **on),
+        pull(2, "plan/claims", events=(READY,), head="h2", merge="m2", **on),
+        pull(
+            3,
+            "task/claims/01-x",
+            events=events,
+            files=("app.py",),
+            head="h3",
+            merge="m3",
+            **on,
+        ),
+    ]
+
+
+def counted(pulls, held=frozenset(), shallow: bool = False) -> dict:
+    return {
+        m.indicator.name: m
+        for m in measures(
+            HISTORY,
+            pulls,
+            {"s1": (("ci", "success", 310),)},
+            {"claims": ["app.py"]},
+            end=2000,
+            shallow=shallow,
+            held=held,
+        )
+    }
+
+
+def test_a_merge_main_does_not_hold_is_counted_by_no_measure():
+    left_out = counted(stacked("stack"))
+    never_merged = counted(stacked("stack", merged=None))
+
+    assert {n: left_out[n] for n in READS_MERGES} == {
+        n: never_merged[n] for n in READS_MERGES
+    }
+
+
+@pytest.mark.parametrize(
+    "held",
+    [{"h1", "h2", "h3"}, {"m1", "m2", "m3"}, {"h1", "h2", "h3", "m1", "m2", "m3"}],
+    ids=["head", "merge commit", "both"],
+)
+def test_a_merge_into_another_branch_that_main_holds_is_counted_at_its_time(held):
+    of = counted(stacked("stack"), held)
+    into_main = counted(stacked("main"))
+
+    assert {n: of[n] for n in READS_MERGES} == {n: into_main[n] for n in READS_MERGES}
+    assert [c.when for c in of["merged-per-week"].basis] == [1000, 1000, 1000]
+
+
+def test_a_merge_into_main_is_counted_whatever_main_holds():
+    of = counted(stacked("main"))
+
+    assert all(of[name].value is not None for name in READS_MERGES)
+    assert len(of["merged-per-week"].basis) == 3
+
+
+def test_a_shallow_clone_that_would_leave_a_merge_out_has_no_value_from_merges():
+    of = counted(stacked("stack"), {"h1", "h2"}, shallow=True)
+
+    for name in READS_MERGES:
+        assert (of[name].value, of[name].note, of[name].basis) == (None, SHALLOW, ())
+
+
+@pytest.mark.parametrize(
+    ("base", "held"),
+    [("main", frozenset()), ("stack", {"h1", "h2", "h3"})],
+    ids=["into main", "held"],
+)
+def test_a_shallow_clone_that_leaves_no_merge_out_keeps_those_values(base, held):
+    shallow = counted(stacked(base), held, shallow=True)
+    whole = counted(stacked(base), held)
+
+    others = set(READS_MERGES) - NEEDS_HISTORY
+    assert {n: shallow[n] for n in others} == {n: whole[n] for n in others}

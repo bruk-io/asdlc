@@ -1,6 +1,14 @@
 import pytest
 
-from asdlc.domain.guard import Verdict, guard, prerequisite, rule, waiting
+from asdlc.domain.guard import (
+    Verdict,
+    closed,
+    guard,
+    prerequisite,
+    rule,
+    uses_asdlc,
+    waiting,
+)
 
 ON_MAIN = frozenset(
     {
@@ -104,6 +112,12 @@ def test_any_other_branch_leaves_documents_alone():
     assert "archive/<slug>" in ruling.reason
 
 
+@pytest.mark.parametrize("branch", ["fix/x", "fix-typo"])
+@pytest.mark.parametrize("path", ["intent/claims/closed.md", "intent/new/intent.md"])
+def test_any_other_branch_cannot_add_a_new_document(branch, path):
+    assert verdict(branch, path) is Verdict.DENY
+
+
 @pytest.mark.parametrize(
     "path",
     ["intent/claims/spec.md", "intent/claims/tasks/02-panel/task.md"],
@@ -171,3 +185,170 @@ def test_a_branch_can_start_once_what_it_waits_for_is_on_main():
     assert waiting("intent/anything", frozenset()) is None
     reason = waiting("plan/new", ON_MAIN)
     assert reason.startswith("intent/new/spec.md is not on main yet.")
+
+
+CLOSED = ON_MAIN | {"intent/claims/closed.md"}
+BUILDING = [
+    "intent/claims",
+    "spec/claims",
+    "plan/claims",
+    "tasks/claims",
+    TASK,
+    "change/claims",
+]
+
+
+def test_a_closing_branch_adds_the_closing_and_nothing_else():
+    added = rule("close/claims", "intent/claims/closed.md", ON_MAIN)
+    assert added.verdict is Verdict.ALLOW
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/app.py",
+        "intent/claims/intent.md",
+        "intent/claims/spec.md",
+        "intent/small/closed.md",
+    ],
+)
+def test_a_closing_branch_is_denied_every_other_path(path):
+    assert rule("close/claims", path, ON_MAIN).verdict is Verdict.DENY
+
+
+def test_a_closing_waits_for_its_intent():
+    assert "intent/new/intent.md is not on main" in waiting("close/new", ON_MAIN)
+    ruling = rule("close/new", "intent/new/closed.md", ON_MAIN)
+    assert ruling.verdict is Verdict.DENY
+    assert "intent/new/intent.md is not on main" in ruling.reason
+    assert waiting("close/claims", ON_MAIN) is None
+
+
+def test_a_closing_on_main_is_not_changed_on_a_closing_branch():
+    ruling = rule("close/claims", "intent/claims/closed.md", CLOSED)
+    assert ruling.verdict is Verdict.DENY
+    assert "is closed" in ruling.reason
+
+
+def test_an_intent_is_closed_when_its_closing_is_on_main():
+    assert closed("claims", ON_MAIN) is None
+    assert closed("small", CLOSED) is None
+    assert "the intent 'claims' is closed" in closed("claims", CLOSED)
+
+
+@pytest.mark.parametrize("branch", [*BUILDING, "close/claims"])
+def test_no_branch_that_works_on_a_closed_intent_can_start(branch):
+    assert "is closed" in waiting(branch, CLOSED)
+
+
+@pytest.mark.parametrize("branch", ["archive/claims", "fix-typo", "spec/small"])
+def test_a_closing_lets_every_other_branch_start(branch):
+    assert waiting(branch, CLOSED) is None
+
+
+@pytest.mark.parametrize("branch", BUILDING)
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/app.py",
+        "README.md",
+        "intent/claims/intent.md",
+        "intent/claims/spec.md",
+        "intent/claims/plan.md",
+        "intent/claims/closed.md",
+        "intent/claims/tasks/01-endpoint/task.md",
+        "intent/claims/tasks/01-endpoint/plan.md",
+        "intent/claims/tasks/03-nav/task.md",
+    ],
+)
+def test_a_branch_that_builds_a_closed_intent_is_denied_every_file(branch, path):
+    ruling = rule(branch, path, CLOSED)
+    assert ruling.verdict is Verdict.DENY
+    assert "is closed" in ruling.reason
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/claims/intent.md",
+        "intent/claims/closed.md",
+        "intent/claims/tasks/02-panel/task.md",
+        "intent/claims/notes.md",
+    ],
+)
+@pytest.mark.parametrize("branch", ["archive/claims", "archive/old-work"])
+def test_an_archive_branch_changes_nothing_under_a_closed_intent(branch, path):
+    ruling = rule(branch, path, CLOSED)
+    assert ruling.verdict is Verdict.DENY
+    assert "is closed" in ruling.reason
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("intent/small/spec.md", Verdict.MARK),
+        ("intent/new/intent.md", Verdict.DENY),
+        ("src/app.py", Verdict.ALLOW),
+        ("archive/intent/claims/spec.md", Verdict.ALLOW),
+    ],
+)
+def test_an_archive_branch_judges_other_paths_as_before(path, expected):
+    assert rule("archive/claims", path, CLOSED) == rule("archive/claims", path, ON_MAIN)
+    assert rule("archive/claims", path, CLOSED).verdict is expected
+
+
+@pytest.mark.parametrize(
+    ("branch", "path"),
+    [
+        ("spec/small", "intent/small/spec.md"),
+        ("change/small", "src/app.py"),
+        ("fix-typo", "src/app.py"),
+        ("fix-typo", "intent/claims/spec.md"),
+    ],
+)
+def test_a_closing_changes_no_ruling_for_another_branch(branch, path):
+    assert rule(branch, path, CLOSED) == rule(branch, path, ON_MAIN)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/claims/intent.md",
+        "intent/claims/spec.md",
+        "intent/claims/plan.md",
+        "intent/claims/closed.md",
+        "intent/claims/tasks/01-endpoint/task.md",
+        ".asdlc/checks",
+        ".asdlc/evals/one/task.md",
+    ],
+)
+def test_a_history_that_held_a_document_or_a_file_under_asdlc_uses_asdlc(path):
+    assert uses_asdlc(frozenset(), frozenset({"intent/notes.txt", path})) is True
+
+
+def test_any_file_under_intent_on_main_uses_asdlc():
+    assert uses_asdlc(frozenset({"intent/filter.py"}), frozenset()) is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/filter.py",
+        "intent/intent.md",
+        "intent/claims/notes.md",
+        "intent/claims/intent.md.bak",
+        "intent/claims/deeper/spec.md",
+        "intent/claims/task.md",
+        "intent/claims/tasks/01-endpoint/plan.md",
+    ],
+)
+def test_another_file_under_intent_in_history_only_does_not_use_asdlc(path):
+    assert uses_asdlc(frozenset(), frozenset({path})) is False
+
+
+def test_a_repository_that_holds_and_held_nothing_does_not_use_asdlc():
+    assert uses_asdlc(frozenset(), frozenset()) is False
+
+
+def test_a_history_that_could_not_be_read_uses_asdlc():
+    assert uses_asdlc(frozenset(), None) is True

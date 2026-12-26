@@ -9,11 +9,13 @@ usage; 3 the target matched nothing; 4 there is no repository or no main to
 compare with; 130 interrupted.
 """
 
+import contextlib
 import json
 import os
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version as package_version
@@ -21,7 +23,7 @@ from pathlib import Path
 
 import click
 
-from asdlc.domain import build, evals, scaffold
+from asdlc.domain import build, evals, policies, roots, scaffold
 from asdlc.domain.documents import (
     FILES,
     Document,
@@ -31,10 +33,17 @@ from asdlc.domain.documents import (
     bullets,
     step_delivers,
 )
-from asdlc.domain.guard import Verdict, guard, waiting
-from asdlc.domain.lint import library
+from asdlc.domain.guard import Verdict, closed, guard, uses_asdlc, waiting
+from asdlc.domain.lint import (
+    about,
+    known_slugs,
+    library,
+    library_under_policies,
+    unreadable_of,
+)
 from asdlc.domain.measures import (
     INDICATORS,
+    SHALLOW,
     Change,
     Commit,
     Event,
@@ -46,16 +55,24 @@ from asdlc.domain.measures import (
     since,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
-from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
+from asdlc.domain.requirements import (
+    Requirement,
+    in_default_list,
+    lineage,
+    requirement_ids,
+    requirements,
+)
 from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
     Pull,
     State,
     Task,
     branch_of,
+    changed_intents,
     done,
     intents,
     merged_branches,
+    of_intent,
     stated,
     tasks,
 )
@@ -90,6 +107,7 @@ class Options:
     """The flags every command has."""
 
     root: Path
+    root_given: bool  # --root was on the command line
     json: bool
     quiet: bool
     verbose: bool
@@ -101,7 +119,7 @@ def universal[**P, R](command: Callable[P, R]) -> Callable[P, R]:
         click.option(
             "--root",
             type=click.Path(file_okay=False, path_type=Path),
-            default=".",
+            default=None,
             help="The repository to act on. Defaults to the current folder.",
         ),
         click.option("--json", "as_json", is_flag=True, help="Machine-readable."),
@@ -112,7 +130,9 @@ def universal[**P, R](command: Callable[P, R]) -> Callable[P, R]:
     ]
 
     def wrapped(root, as_json, quiet, verbose, color, reads, **rest):
-        return command(Options(root, as_json, quiet, verbose), **rest)
+        given = root is not None
+        options = Options(root or Path("."), given, as_json, quiet, verbose)
+        return command(options, **rest)
 
     wrapped.__name__ = command.__name__
     wrapped.__doc__ = command.__doc__
@@ -136,19 +156,85 @@ def _emit(rendered: str) -> None:
         click.echo(rendered)
 
 
+def _refuse_root(options: Options) -> None:
+    """Refuse a root that would be judged in place of the repository's documents."""
+    root = options.root
+    top = git.top(root)
+    facts = roots.Root(
+        folder=files.is_folder(root),
+        given=options.root_given,
+        in_git_folder=git.inside_git_folder(root),
+        below=files.inside(root, top) if top else None,
+    )
+    match roots.refusal(facts):
+        case roots.Refusal.NO_FOLDER:
+            raise click.UsageError(text.missing_folder(root))
+        case roots.Refusal.IN_GIT_FOLDER:
+            raise click.UsageError(text.in_git_folder())
+        case roots.Refusal.BELOW_TOP:
+            assert top is not None  # `below` is read from it
+            raise click.UsageError(text.below_top(top))
+
+
+def _refuse_nested_root(options: Options) -> None:
+    """Refuse a `--root` below the top before a new command changes anything."""
+    root = options.root
+    top = git.top(root)
+    facts = roots.Root(
+        folder=files.is_folder(root),
+        given=options.root_given,
+        in_git_folder=git.inside_git_folder(root),
+        below=files.inside(root, top) if top else None,
+    )
+    if roots.refuses_new(facts):
+        assert top is not None  # `below` is read from it
+        raise click.UsageError(text.root_below_top(top))
+
+
 def _library(options: Options) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
-    documents, found = library(files.document_texts(options.root))
+    texts, unreadable = files.document_texts(options.root)
+    documents, found = library(texts, unreadable=unreadable)
     _note(options, f"read {len(documents)} documents under {options.root}/intent")
     return documents, found
 
 
-def _warn_of(found: tuple[Finding, ...]) -> None:
+def _checked(root: Path) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+    """Read the documents and the policy list, and judge one against the other.
+
+    Only lint does this. The other readers of the library warn about no policy.
+    """
+    texts, unreadable = files.document_texts(root)
+    listed, undecodable = files.read_utf8(root / policies.PATH)
+    return library_under_policies(
+        texts,
+        listed,
+        files.skill_names(root),
+        unreadable,
+        list_undecodable=undecodable,
+    )
+
+
+def _name_unreadable(found: tuple[Finding, ...], ref: str | None = None) -> None:
+    """Name on stderr each document that cannot be read, and the ref it was at."""
+    for finding in found:
+        if finding.rule == "unreadable":
+            click.echo(text.unreadable_line(finding, ref), err=True)
+
+
+def _warn_of(found: tuple[Finding, ...], ref: str | None = None) -> None:
+    _name_unreadable(found, ref)
     if found:
         click.echo(
             f"Warning: {len(found)} finding(s) in the documents, so this may be "
             "wrong. Run: asdlc document check",
             err=True,
         )
+
+
+def _uses_asdlc(root: Path, on_main: frozenset[str]) -> bool:
+    """Say whether the repository uses asdlc, reading its history only if need be."""
+    held = None if on_main else git.paths_held(root)
+    return uses_asdlc(on_main, held)
 
 
 def _main(options: Options) -> tuple[Path, str] | None:
@@ -168,43 +254,81 @@ def _repository(options: Options) -> tuple[Path, str]:
     return found
 
 
-def _fetched(options: Options, must: bool) -> None:
-    """Fetch from the remote before a `task` command reads what is on it.
+def _drop_gone(root: Path, deadline: float) -> bool:
+    """Remove each task's ref that the fetch does not cover and the remote lacks.
+
+    Such a ref was brought in by itself, so the pruning fetch leaves it when its
+    branch is deleted, and it would go on reading as a claim. False when the
+    remote gave no answer by `deadline`, and then none is removed.
+    """
+    alone = build.uncovered(git.remote_branches(root), git.fetch_refspecs(root))
+    found = git.remote_heads(root, alone, deadline - time.monotonic())
+    if found is None:
+        return False
+    for branch in alone:
+        if branch not in found:
+            git.drop_remote_ref(root, branch)
+    return True
+
+
+def _fetched(options: Options, must: bool) -> float:
+    """Fetch from the remote before a command reads what is on it.
 
     A repository with no remote is not fetched, and that is no failure. When the
     fetch fails the command says so. With `must` it stops there, and without it
     it carries on with what was last fetched.
+
+    Give the deadline, on `time.monotonic`, that the fetch and whatever else is
+    asked of the remote before the command reads it have to share.
     """
+    deadline = time.monotonic() + git.FETCH_LIMIT
     root = git.repository(options.root)
     if root is None or not git.has_remote(root):
-        return
-    if git.fetch(root):
+        return deadline
+    if git.fetch(root) and _drop_gone(root, deadline):
         _note(options, "fetched from the remote")
-        return
+        return deadline
     failed = "could not fetch from the remote"
     if must:
         raise _fail(failed, FAILED)
     click.echo(text.warning(f"{failed}, so this is as of the last fetch"), err=True)
+    return deadline
+
+
+def _brought_in(root: Path, id: str, deadline: float) -> None:
+    """Bring the branch of the task a command names in from the remote.
+
+    The fetch before this follows the clone's settings, which in a single-branch
+    or `--depth 1` clone leave the branch out. It has until `deadline`, which it
+    shares with that fetch. A repository with no remote is not asked.
+    """
+    if not git.has_remote(root):
+        return
+    if not git.fetch_branch(root, branch_of(id), deadline - time.monotonic()):
+        raise _fail("could not fetch from the remote", FAILED)
 
 
 def _remote_library(
     options: Options,
-) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+) -> tuple[tuple[Document, ...], tuple[Finding, ...], str | None]:
     """Give the documents the `task` commands read: those on the remote's main.
 
     A repository with no remote has its local main read. A `--root` below the top
     of its repository reads that folder's `intent/` on main. Where there is no
     repository with a main, the files are read, as `_library` reads them.
+
+    The last of what is given is the ref that was read, and None for the files.
     """
     found = _main(options)
     if found is None:
-        return _library(options)
+        return *_library(options), None
     root, ref = found
     below = files.inside(options.root, root)
     prefix = "" if below in (None, ".") else f"{below}/"
-    documents, findings = library(git.document_texts_at(root, ref, prefix))
+    texts, unreadable = git.document_texts_at(root, ref, prefix)
+    documents, findings = library(texts, unreadable=unreadable)
     _note(options, f"read {len(documents)} documents under {prefix}intent at {ref}")
-    return documents, findings
+    return documents, findings, ref
 
 
 def _merged(options: Options) -> frozenset[str]:
@@ -238,10 +362,29 @@ def _tasks(options: Options, documents: tuple[Document, ...]) -> tuple[Task, ...
     return stated(documents, git.branches(root), listed or (), merges)
 
 
+def _changed(options: Options) -> frozenset[str]:
+    """Give the intents whose change is merged, by the documents `--root` reads."""
+    found = _main(options)
+    if found is None:
+        return frozenset()
+    root, ref = found
+    below = files.inside(options.root, root)
+    prefix = "" if below in (None, ".") else f"{below}/"
+    return changed_intents(git.merges(root, ref), f"{prefix}intent/")
+
+
 def _requirements(options: Options) -> tuple[Requirement, ...]:
     documents, found = _library(options)
     _warn_of(found)
-    return requirements(documents, done(tasks(documents, merged=_merged(options))))
+    finished = done(tasks(documents, merged=_merged(options)))
+    accepted = None
+    if _main(options) is not None:
+        # Of main's findings, which are not the checkout's, only the documents
+        # that cannot be read are named, where the reader says which ref it read.
+        on_main, broken, ref = _remote_library(options)
+        _name_unreadable(broken, ref)
+        accepted = requirement_ids(on_main)
+    return requirements(documents, finished, _changed(options), accepted)
 
 
 def _split(target: str) -> tuple[str, str | None]:
@@ -255,22 +398,27 @@ def _split(target: str) -> tuple[str, str | None]:
     return parts[0], parts[1] if len(parts) == 2 else None
 
 
-def _start(
-    options: Options,
+def _write(
+    root: Path,
+    ref: str,
     kind: Kind,
     slug: str,
     task: str | None,
     branch: str,
     fields: dict[str, str | tuple[str, ...]],
     title: str,
-) -> None:
-    """Get onto the document's branch, write the document, and print its path."""
-    root, ref = _repository(options)
+) -> str:
+    """Get onto the document's branch, write the document, and give its path."""
     _on_branch(root, ref, branch)
     relative = scaffold.path(kind, slug, task)
     text_ = scaffold.document(kind, files.template(kind), fields, title)
     if not files.write_new(root / relative, text_):
         raise _fail(f"{relative} already exists", FAILED)
+    return relative
+
+
+def _print_written(options: Options, relative: str, branch: str) -> None:
+    """Say which document was written, and on which branch."""
     _note(options, f"wrote {relative} on '{branch}'")
     click.echo(json.dumps(relative) if options.json else relative)
 
@@ -296,7 +444,7 @@ def _record_start(root: Path, ref: str, slug: str, branch: str) -> None:
     The time from that commit to the one that adds `intent.md` is how long the
     intent took to capture. A branch that has a commit already has its start.
     """
-    written = files.read_text(root / scaffold.path(Kind.INTENT, slug)) is not None
+    written = files.has_file(root / scaffold.path(Kind.INTENT, slug))
     if written or git.ahead(root, ref):
         return
     if not git.commit_empty(root, f"Start intent {slug}"):
@@ -307,12 +455,30 @@ def _record_start(root: Path, ref: str, slug: str, branch: str) -> None:
         )
 
 
-def _title_of(root: Path, slug: str) -> str:
-    """Give the title of an intent in the working tree; empty when it has none."""
-    documents, _ = library(files.document_texts(root))
+def _read_checkout(
+    root: Path,
+) -> tuple[tuple[Document, ...], tuple[Finding, ...]]:
+    """Read the working tree's documents for a command that writes one.
+
+    Such a command warns of no finding, so what cannot be read is named here.
+    """
+    texts, unreadable = files.document_texts(root)
+    documents, found = library(texts, unreadable=unreadable)
+    _name_unreadable(found)
+    return documents, found
+
+
+def _title_in(documents: tuple[Document, ...], slug: str) -> str:
+    """Give the title of an intent among the documents; empty when it has none."""
     return next(
         (d.title for d in documents if d.slug == slug and d.kind is Kind.INTENT), ""
     )
+
+
+def _title_of(root: Path, slug: str) -> str:
+    """Give the title of an intent in the working tree; empty when it has none."""
+    documents, _ = _read_checkout(root)
+    return _title_in(documents, slug)
 
 
 def _top(options: Options) -> Path:
@@ -337,43 +503,55 @@ def read_start(root: Path, id: str) -> build.Found:
     slug, name = id.split("/")
     branch = f"refs/heads/{branch_of(id)}"
     document = scaffold.path(Kind.TASK, slug, name)
-    here = files.read_text(root / document) is not None
+    here = files.has_file(root / document)
     main = git.REMOTE_MAIN
     left = (
         git.commits(root, f"{main}..{branch}") if git.has_branch(root, branch) else None
     )
     theirs = f"refs/remotes/origin/{branch_of(id)}"
     merging = git.merging(root)
+    uncommitted, unreadable = git.uncommitted(root)
+    texts, unreadable_documents = git.document_texts_at(root, main)
     return build.Found(
         remote=git.has_remote(root),
         main=git.has_branch(root, main),
         pulls=_pulls(root),
         checks=git.file_at(root, main, build.CHECKS),
-        uncommitted=git.uncommitted(root),
-        texts=git.document_texts_at(root, main),
+        uncommitted=uncommitted,
+        unreadable=unreadable,
+        texts=texts,
+        unreadable_documents=unreadable_documents,
         branches=git.remote_branches(root),
         merges=git.merge_subjects(root, main),
-        cut=here or git.file_at(root, f"origin/tasks/{slug}", document) is not None,
+        cut=here or document in git.documents_on(root, f"origin/tasks/{slug}"),
         on=git.current_branch(root),
         held=git.held_elsewhere(root),
         left=None if left is None else tuple(build.Commit(*row) for row in left),
         behind=left is not None and git.lacks(root, branch, theirs),
+        left_merge=left is not None and git.holds_merge(root, f"{main}..{branch}"),
+        stale=left is not None and git.lacks(root, branch, main),
         merging=merging,
         conflicts=git.conflicts(root) if merging else (),
     )
 
 
-def _after_losing(root: Path, flag: str) -> tuple[Pull, ...]:
+def _after_losing(
+    root: Path, flag: str, branch: str
+) -> tuple[tuple[Pull, ...], str | None]:
     """Read what another start left, once a push has lost to it.
 
     The fetch is so the task reads as claimed here from now on, and the pull
-    requests are for the reason to name the one that won. Neither is read when
-    the remote gave no answer about the branch at all.
+    requests are for the reason to name the one that won. The remote is also
+    asked what it has the branch at, which tells a claim by another start from a
+    refusal of the remote's own. Nothing is read when the push got no answer
+    about the branch at all.
     """
     if flag not in ("=", "!"):
-        return ()
-    git.fetch(root)
-    return _pulls(root) or ()
+        return (), None
+    deadline = time.monotonic() + git.FETCH_LIMIT
+    if git.fetch(root):
+        _drop_gone(root, deadline)
+    return _pulls(root) or (), git.remote_branch(root, branch)
 
 
 def _carry_out(root: Path, start: build.Start) -> str:
@@ -384,7 +562,9 @@ def _carry_out(root: Path, start: build.Start) -> str:
     branch off the remote again, while the remote still has this start's commit.
     """
     task = start.task
-    if start.reuse:
+    if start.stale:
+        moved = git.switch_at(root, task.branch, git.REMOTE_MAIN)
+    elif start.reuse:
         moved = git.switch(root, task.branch)
     else:
         moved = git.switch_new(root, task.branch, git.REMOTE_MAIN)
@@ -402,7 +582,8 @@ def _carry_out(root: Path, start: build.Start) -> str:
     if flag != "*":
         if pushed.err.strip():
             click.echo(pushed.err.strip(), err=True)
-        raise _fail(build.lost_claim(task.id, flag, _after_losing(root, flag)), FAILED)
+        pulls, held = _after_losing(root, flag, task.branch)
+        raise _fail(build.lost_claim(task.id, flag, pulls, held), FAILED)
     opened = github.open_draft(
         root, task.branch, pull.title(task), pull.description(task)
     )
@@ -477,20 +658,53 @@ def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool]:
     return link, False
 
 
-def _put_back(root: Path, position: str, branch: str, made: bool) -> None:
-    """Undo a start or a resume that failed after it moved the checkout.
+def _put_back(
+    root: Path, position: str, branch: str, made: bool, commit: str = ""
+) -> None:
+    """Undo a start, a resume or a `new` that failed after it moved the checkout.
 
     The checkout goes back where it was. The local branch goes when this run
-    made it, and stays when it was there before.
+    made it, and stays when it was there before: at `commit` when one is given,
+    and otherwise as the run left it.
     """
-    if position == branch:
+    if position != branch:
+        if not git.switch_back(root, position):
+            click.echo(
+                text.warning(f"could not put the checkout back on '{position}'"),
+                err=True,
+            )
+        elif made:
+            git.delete_branch(root, branch)
+    if not commit:
         return
-    if not git.switch_back(root, position):
-        click.echo(
-            text.warning(f"could not put the checkout back on '{position}'"), err=True
-        )
-    elif made:
-        git.delete_branch(root, branch)
+    if position == branch:
+        moved = git.move_checkout(root, commit)
+    else:
+        moved = git.move_branch(root, branch, commit)
+    if not moved:
+        click.echo(text.warning(f"could not put '{branch}' back at {commit}"), err=True)
+
+
+@contextmanager
+def _putting_back(root: Path, branch: str) -> Iterator[None]:
+    """Put the checkout back when what a `new` command does inside this raises.
+
+    Enter it before getting onto the document's branch: it notes where the
+    checkout is, and whether the branch is there already.
+    """
+    position, made = git.position(root), not git.has_branch(root, branch)
+    try:
+        yield
+    except BaseException:
+        _put_back(root, position, branch, made)
+        raise
+
+
+def _refuse_unreadable(found: tuple[Finding, ...], slug: str, doing: str) -> None:
+    """Refuse to act on an intent with a document that cannot be read."""
+    paths = unreadable_of(found, slug)
+    if paths:
+        raise _fail(text.unreadable_refusal(doing, paths), FAILED)
 
 
 def _conflicts(options: Options, paths: tuple[str, ...]) -> None:
@@ -514,9 +728,19 @@ def cli() -> None:
 
 
 @cli.command("version", context_settings=_SETTINGS)
-def show_version() -> None:
+@universal
+def show_version(options: Options) -> None:
     """Print the version."""
-    click.echo(package_version("asdlc"))
+    found = package_version("asdlc")
+    _emit(
+        output.single(
+            text=found,
+            identifier=found,
+            document=data.version(found),
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
@@ -540,8 +764,11 @@ def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
             draft,
             tuple(Event(*row) for row in events[number]),
             files.get(commit) if merged is not None else (),
+            base,
+            head,
+            commit,
         )
-        for number, branch, author, opened, merged, commit, draft in rows
+        for number, branch, author, opened, merged, commit, draft, base, head in rows
     ]
 
 
@@ -577,8 +804,8 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         raise _fail("no repository with a main to measure", NO_REPOSITORY)
     _fetched(options, must=False)
     history = [Commit(*row) for row in git.history(root, ref)]
-    documents, broken = _remote_library(options)
-    _warn_of(broken)
+    documents, broken, read_at = _remote_library(options)
+    _warn_of(broken, read_at)
     pulls = _closed(options, root, ref)
     check_runs = {}
     if pulls is not None:
@@ -587,9 +814,18 @@ def _measures(options: Options) -> tuple[Measure, ...]:
     planned = _planned(documents, _tasks(options, documents))
     evaluated = [
         Change(run.case, float(run.verdict == "passed"), int(run.at))
-        for run in _recorded(root)
+        for run in evals.counted(_recorded(root))
     ]
-    return measures(history, pulls, check_runs, planned, evaluated)
+    return measures(
+        history,
+        pulls,
+        check_runs,
+        planned,
+        evaluated,
+        end=int(time.time()),
+        shallow=git.is_shallow(root),
+        held=git.commit_ids(root, ref),
+    )
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -650,7 +886,11 @@ def measure_show(options: Options, name: str, date: datetime | None) -> None:
     found = _limited(_measures(options), date)
     [measure] = [m for m in found if m.indicator.name == name]
     if measure.missing:
-        _note(options, f"{name} has no value: {measure.missing}")
+        reason = f"{name} has no value: {measure.missing}"
+        if measure.missing == SHALLOW:
+            click.echo(text.warning(reason), err=True)
+        else:
+            _note(options, reason)
     unit = measure.unit
     _emit(
         output.listing(
@@ -710,14 +950,29 @@ _CHECK_SECONDS = 1800
 _TAIL = 300
 
 
+def _run_check(line: str, folder: Path, env: dict[str, str]) -> evals.Checked:
+    """Run one check line in a copy."""
+    status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
+    return evals.Checked(line, status, why, " ".join(lines)[-_TAIL:])
+
+
 def _failing(folder: Path, case: evals.Case, env: dict[str, str]) -> str:
     """Run a case's checks in a copy; say which failed first, or nothing."""
     for line in case.checks:
-        status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
-        if why or status != 0:
-            tail = " ".join(lines)[-_TAIL:]
-            return f"`{line}` {why or f'exited {status}'}: {tail}"
+        check = _run_check(line, folder, env)
+        if check.stopped or check.status != 0:
+            why = check.stopped or f"exited {check.status}"
+            return f"`{line}` {why}: {check.tail}"
     return ""
+
+
+def _whole(copy: Path, source: Path) -> None:
+    """End the command when a copy lacks part of the history of its source."""
+    why = evals.incomplete_copy(
+        copies.connected(copy), copies.history(source), copies.history(copy)
+    )
+    if why:
+        raise _fail(why, FAILED)
 
 
 def _replay(
@@ -727,16 +982,57 @@ def _replay(
     plugin: str,
     model: str,
     keep: bool,
+    append: Callable[[evals.Outcome], None],
 ) -> evals.Outcome:
     """Run one case in copies of its own, and judge what the run left.
 
-    A first copy shows the checks do not pass untouched. A second is run in. A
-    third is never touched, and says what the second started as.
+    A first copy shows the programs the checks name are there and the checks do
+    not pass untouched. A second is run in. A third is never touched, and says
+    what the second started as.
+
+    The outcome is given to `append` before the copies are removed. So is the one
+    of a run interrupted after its program started and before that. The copies are
+    removed, or with `keep` left and named, also when it is interrupted.
     """
     env = evals.environment(os.environ)
+    up, written, named = False, False, False
+    printed: list[str] = []
+
+    def started() -> None:
+        nonlocal up
+        up = True
+
+    def heard(line: str) -> str | None:
+        printed.append(line)
+        return evals.isolation_problem(line)
+
+    def recorded(outcome: evals.Outcome) -> evals.Outcome:
+        nonlocal written
+        # Held: the line is written and noted, or neither.
+        with copies.held():
+            append(outcome)
+            written = True
+        return outcome
 
     def refused(why: str) -> evals.Outcome:
-        return evals.Outcome(case.name, "refused", 0.0, why)
+        return recorded(evals.Outcome(case.name, "refused", 0.0, why))
+
+    folders: list[Path] = []
+
+    def folder() -> Path:
+        # Held: a folder that was made is one that is removed.
+        with copies.held():
+            folders.append(copies.new_folder())
+        return folders[-1]
+
+    def left() -> bool:
+        # Until the three are named none holds a copy, so none of them is kept.
+        return keep and named
+
+    def remove() -> None:
+        with copies.held():
+            for made in folders:
+                copies.remove_folder(made)
 
     graded = {}
     for path in case.grading:
@@ -744,65 +1040,103 @@ def _replay(
         if content is None:
             return refused(f"{path} is not at {case.graded_at[:7]} in this repository")
         graded[path] = content
-    clean, untouched, ran = (copies.new_folder() for _ in range(3))
     try:
-        if not copies.make_copy(root, case.start, clean):
-            return refused(f"{case.start[:7]} could not be had from this repository")
-        for name in ("settings.json", "settings.local.json"):
-            problem = evals.settings_problem(files.read_text(clean / ".claude" / name))
-            if problem:
-                return refused(problem)
-        copies.copy_folder(clean, untouched)
-        if not copies.write_files(untouched, graded):
-            return refused("a grading file would be written outside the copy")
-        if not _failing(untouched, case, env):
-            return refused("the checks already pass on the untouched copy")
-        copies.copy_folder(clean, ran)
-        before = copies.manifest(ran)
-        argv = evals.command(copies.program(root), case, plugin, limit, model)
-        status, lines, stopped = copies.run(
-            argv, ran, env, _RUN_SECONDS, evals.isolation_problem
-        )
-        if keep:
-            copies.write_lines(Path(f"{ran}.jsonl"), lines)
-        if status is None:
-            return refused(stopped)
-        how = evals.ended(lines)
-        cost = limit if how.cost is None else how.cost
+        try:
+            try:
+                clean, untouched, ran = (folder() for _ in range(3))
+                named = True
+                if not copies.make_copy(root, case.start, clean):
+                    return refused(
+                        f"{case.start[:7]} could not be had from this repository"
+                    )
+                for name in ("settings.json", "settings.local.json"):
+                    problem = evals.settings_problem(
+                        files.read_text(clean / ".claude" / name)
+                    )
+                    if problem:
+                        return refused(problem)
+                copies.copy_folder(clean, untouched)
+                _whole(untouched, clean)
+                if not copies.write_files(untouched, graded):
+                    return refused("a grading file would be written outside the copy")
+                programs = evals.program_names(case.checks, str(untouched))
+                found = copies.present([n for n, _ in programs], untouched, env)
+                if why := evals.missing_refusal(programs, found):
+                    return refused(why)
+                checked = [_run_check(line, untouched, env) for line in case.checks]
+                if why := evals.untouched_refusal(checked):
+                    return refused(why)
+                copies.copy_folder(clean, ran)
+                _whole(ran, clean)
+                before = copies.manifest(ran)
+                argv = evals.command(copies.program(root), case, plugin, limit, model)
+                status, lines, stopped = copies.run(
+                    argv, ran, env, _RUN_SECONDS, heard, started
+                )
+                # A run that was stopped may not have handed over every line.
+                printed[:] = lines
+                if keep:
+                    copies.write_lines(Path(f"{ran}.jsonl"), lines)
+                if status is None:
+                    return refused(stopped)
+                how = evals.ended(lines)
+                cost = limit if how.cost is None else how.cost
 
-        def failed(why: str) -> evals.Outcome:
-            return evals.Outcome(case.name, "failed", cost, why, how.model)
+                def failed(why: str) -> evals.Outcome:
+                    return recorded(
+                        evals.Outcome(case.name, "failed", cost, why, how.model)
+                    )
 
-        if stopped:
-            return failed(stopped)
-        if not how.started:
-            return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
-        after = copies.manifest(ran)
-        ignored = copies.ignored(clean, [p for p in after if p not in before])
-        # What git would ignore is not judged, so it must not be there to steer a
-        # check either.
-        copies.remove_files(ran, sorted(ignored))
-        changed = [
-            p for p in {*before, *after} - ignored if before.get(p) != after.get(p)
-        ]
-        if out := evals.outside(changed, case.may_change):
-            return failed(f"it changed {', '.join(out)}, which the case does not allow")
-        copies.restore_git(ran, clean)
-        if not copies.write_files(ran, graded):
-            return failed("a grading file would be written outside the copy")
-        if why := _failing(ran, case, env):
-            return failed(f"{why}; {how.error}" if how.error else why)
-        return evals.Outcome(case.name, "passed", cost, "", how.model)
-    finally:
-        if keep:
-            kept = (
-                f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
-                f"the clean copy {clean} and the untouched one {untouched}"
-            )
-            click.echo(text.warning(kept), err=True)
-        else:
-            for folder in (clean, untouched, ran):
-                copies.remove_folder(folder)
+                if stopped:
+                    return failed(stopped)
+                if not how.started:
+                    return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
+                after = copies.manifest(ran)
+                ignored = copies.ignored(clean, [p for p in after if p not in before])
+                # What git would ignore is not judged, so it must not be there to
+                # steer a check either.
+                copies.remove_files(ran, sorted(ignored))
+                changed = [
+                    p
+                    for p in {*before, *after} - ignored
+                    if before.get(p) != after.get(p)
+                ]
+                if out := evals.outside(changed, case.may_change):
+                    return failed(
+                        f"it changed {', '.join(out)}, which the case does not allow"
+                    )
+                copies.restore_git(ran, clean)
+                _whole(ran, clean)
+                if not copies.write_files(ran, graded):
+                    return failed("a grading file would be written outside the copy")
+                if why := _failing(ran, case, env):
+                    return failed(f"{why}; {how.error}" if how.error else why)
+                return recorded(evals.Outcome(case.name, "passed", cost, "", how.model))
+            except KeyboardInterrupt:
+                # Only the first signal raises, so nothing stops this.
+                if up and not written:
+                    how = evals.ended(printed)
+                    recorded(evals.interrupted(case.name, how.cost, limit, how.model))
+                if up and keep:
+                    with contextlib.suppress(OSError):
+                        copies.write_lines(Path(f"{ran}.jsonl"), printed)
+                raise
+        finally:
+            if left():
+                kept = (
+                    f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
+                    f"the clean copy {clean} and the untouched one {untouched}"
+                )
+                # A failed write must not take the place of an interrupt.
+                with contextlib.suppress(OSError):
+                    click.echo(text.warning(kept), err=True)
+            else:
+                remove()
+    except KeyboardInterrupt:
+        # The signal can land before `remove` holds it.
+        if not left():
+            remove()
+        raise
 
 
 def _plugin(root: Path, given: Path | None) -> str:
@@ -815,6 +1149,15 @@ def _plugin(root: Path, given: Path | None) -> str:
     if found := evals.installed_plugin(copies.installed_record()):
         return found
     raise _fail("no installed asdlc plugin was found: give --plugin-dir", FAILED)
+
+
+def _checkout_commit(plugin: Path) -> str:
+    """Give the commit of the checkout a plugin's folder is in; empty outside one."""
+    # The test plugins/asdlc/scripts/install makes of a checkout.
+    root = plugin.parent.parent
+    if (root / "pyproject.toml").is_file() and (root / "src" / "asdlc").is_dir():
+        return git.head(root)
+    return ""
 
 
 @eval_.command("start", context_settings=_SETTINGS)
@@ -841,6 +1184,7 @@ def _plugin(root: Path, given: Path | None) -> str:
 )
 @click.option("--keep", is_flag=True, help="Leave each run's copy and its output.")
 @universal
+@copies.interruptible()
 def eval_start(
     options: Options,
     name: str | None,
@@ -865,12 +1209,9 @@ def eval_start(
     plugin = _plugin(root, plugin_dir)
     outcomes, spent = [], 0.0
     began, asked = time.time(), len(found) * runs
-    version = evals.plugin_version(
-        files.read_text(Path(plugin) / ".claude-plugin" / "plugin.json")
-    )
+    version = evals.plugin_version(Path(plugin).name, _checkout_commit(Path(plugin)))
 
-    def told(outcome: evals.Outcome) -> None:
-        outcomes.append(outcome)
+    def append(outcome: evals.Outcome) -> None:
         # Written as each run ends, so money spent is on record if this is stopped.
         line = evals.recorded(
             evals.Run(
@@ -886,6 +1227,9 @@ def eval_start(
             )
         )
         copies.append_line(root / evals.RECORD, line)
+
+    def told(outcome: evals.Outcome) -> None:
+        outcomes.append(outcome)
         _emit(
             output.listing(
                 [outcome],
@@ -902,9 +1246,11 @@ def eval_start(
             continue
         limit = evals.run_limit(spent, ceiling)
         if limit is None:
-            told(evals.Outcome(case.name, "not run", 0.0, "the ceiling is reached"))
+            skipped = evals.Outcome(case.name, "not run", 0.0, "the ceiling is reached")
+            append(skipped)
+            told(skipped)
             continue
-        outcome = _replay(root, case, limit, plugin, model, keep)
+        outcome = _replay(root, case, limit, plugin, model, keep, append)
         spent += outcome.cost
         told(outcome)
     if not copies.ignores(root, evals.RECORD):
@@ -952,40 +1298,54 @@ def eval_show(options: Options) -> None:
 @universal
 def eval_new(options: Options, name: str, number: int) -> None:
     """Write an eval case from a merged pull request, for a person to read over."""
-    root, ref = _repository(options)
     if not scaffold.well_named(name):
         raise click.UsageError(f"'{name}' is not lowercase words joined by hyphens")
+    _fetched(options, must=False)
+    root, ref = _repository(options)
     checks = build.check_lines(git.file_at(root, ref, build.CHECKS))
     if not checks:
         raise _fail(
             f"main has no {build.CHECKS}, so there is nothing to judge a run by",
             FAILED,
         )
-    _fetched(options, must=False)
     read = github.merged_pull(root, number)
     if read is None:
         raise _fail(
             f"{github.program(root)} gave no merged pull request {number}", NO_TARGET
         )
     branch, title, body, merge = read
-    start = git.left_at(root, merge)
-    if start is None:
+    left = git.left_at(root, merge)
+    if left is None:
         raise _fail(
             f"the merge of pull request {number} is not in this clone as a merge "
             "commit, so the commit it started from cannot be told",
             FAILED,
         )
+    found = evals.span(
+        left,
+        merge,
+        git.commit_at(root, f"{merge}^2"),
+        git.merge_bases(root, merge),
+        git.merged_parents(root, merge),
+        git.first_parents_since(root, merge, left),
+    )
+    if isinstance(found, str):
+        raise _fail(found, FAILED)
+    start = found.start
     task = None
     if branch.startswith("task/"):
         slug, _, folder = branch.removeprefix("task/").partition("/")
-        task = git.file_at(root, start, scaffold.path(Kind.TASK, slug, folder))
-    changed = git.merge_changes(root, merge)
-    pull = evals.Merged(number, branch, title, body, start, merge, changed, task)
+        document = scaffold.path(Kind.TASK, slug, folder)
+        task, undecodable = git.utf8_at(root, start, document)
+        if undecodable:
+            raise _fail(f"{document} at {start[:7]} is not UTF-8 text", FAILED)
+    changed = git.changes_between(root, found.before, found.after)
+    pull = evals.Merged(number, branch, title, body, start, found.after, changed, task)
     path = f"{evals.FOLDER}/{name}.toml"
     written = evals.written(evals.drafted(name, pull, checks))
     if not files.write_new(root / path, written):
         raise _fail(f"{path} is there already", FAILED)
-    click.echo(path)
+    click.echo(json.dumps(path) if options.json else path)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1002,14 +1362,16 @@ def document_check(options: Options, intent: str | None) -> None:
     The target is one intent's slug. Without it, every document is checked.
     Prints one finding per line: path, rule, message. Prints nothing when clean.
     """
-    documents, found = _library(options)
+    _refuse_root(options)
+    documents, found = _checked(options.root)
+    _note(options, f"read {len(documents)} documents under {options.root}/intent")
     if intent is not None:
-        slugs = sorted({d.slug for d in documents})
+        slugs = known_slugs(documents, found)
         if intent not in slugs:
             raise _fail(
                 f"no intent '{intent}'. The intents are: {', '.join(slugs)}", NO_TARGET
             )
-        found = tuple(f for f in found if f.path.startswith(f"intent/{intent}/"))
+        found = about(found, intent)
     _emit(
         output.listing(
             found,
@@ -1037,7 +1399,7 @@ def intent_list(options: Options) -> None:
     _warn_of(found)
     _emit(
         output.listing(
-            intents(documents, _tasks(options, documents)),
+            intents(documents, _tasks(options, documents), _changed(options)),
             line=text.intent_line,
             identifier=lambda i: i.slug,
             document=data.intent,
@@ -1054,7 +1416,7 @@ def intent_show(options: Options, slug: str) -> None:
     """Show one intent in full, with the tasks under it and their states."""
     documents, found = _library(options)
     _warn_of(found)
-    known = intents(documents, _tasks(options, documents))
+    known = intents(documents, _tasks(options, documents), _changed(options))
     match = next((i for i in known if i.slug == slug), None)
     if match is None:
         slugs = ", ".join(i.slug for i in known)
@@ -1084,10 +1446,15 @@ def intent_new(
     The target is the new intent's slug: lowercase words joined by hyphens.
     The branch's first commit is an empty one, so git holds when the intent began.
     """
+    _refuse_nested_root(options)
     slug, task = _split(slug)
     if task is not None:
         raise click.UsageError("an intent is named by a slug alone")
     root, ref = _repository(options)
+    on_main = git.documents_on(root, ref)
+    for named in (slug, parent):
+        if named and (reason := closed(named, on_main)):
+            raise _fail(f"cannot start intent '{slug}': {reason}", FAILED)
     author = author or git.user_name(root)
     if not author:
         raise click.UsageError("no --author given, and git has no user.name")
@@ -1095,9 +1462,54 @@ def intent_new(
     if parent:
         fields["parent"] = parent
     branch = f"intent/{slug}"
+    with _putting_back(root, branch):
+        _on_branch(root, ref, branch)
+        _record_start(root, ref, slug, branch)
+        relative = _write(root, ref, Kind.INTENT, slug, None, branch, fields, title)
+    _print_written(options, relative, branch)
+
+
+@intent.command("close", context_settings=_SETTINGS)
+@click.argument("slug")
+@click.option("--author", help="Who asked for this. Defaults to git's user.name.")
+@universal
+def intent_close(options: Options, slug: str, author: str | None) -> None:
+    """Start the closing of an intent on its own branch. Prints the file it wrote.
+
+    The target is the intent's slug. Its intent must be on main and not closed.
+    The open pull requests on the intent's branches are named on stderr. Nothing
+    is committed or pushed: the intent is closed when a person merges the closing.
+    """
+    slug, task = _split(slug)
+    if task is not None:
+        raise click.UsageError("an intent is named by a slug alone")
+    root, ref = _repository(options)
+    branch = f"close/{slug}"
+    # Asked here because `_on_branch` does not ask for a branch that exists.
+    reason = waiting(branch, git.documents_on(root, ref))
+    if reason is not None:
+        raise _fail(f"cannot close intent '{slug}': {reason}", FAILED)
+    author = author or git.user_name(root)
+    if not author:
+        raise click.UsageError("no --author given, and git has no user.name")
+    position, made = git.position(root), not git.has_branch(root, branch)
     _on_branch(root, ref, branch)
-    _record_start(root, ref, slug, branch)
-    _start(options, Kind.INTENT, slug, None, branch, fields, title)
+    documents, found = _read_checkout(root)
+    try:
+        _refuse_unreadable(found, slug, f"close intent '{slug}'")
+    except click.exceptions.Exit:
+        _put_back(root, position, branch, made)
+        raise
+    title = _title_in(documents, slug)
+    fields = {"author": author}
+    relative = _write(root, ref, Kind.CLOSED, slug, None, branch, fields, title)
+    _print_written(options, relative, branch)
+    pulls = _pulls(root)
+    if pulls is None:
+        click.echo(text.unlisted_pulls(slug), err=True)
+        return
+    for found in of_intent(slug, pulls):
+        click.echo(text.open_pull_line(found), err=True)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1114,13 +1526,55 @@ def spec_new(options: Options, slug: str, title: str) -> None:
 
     The target is the intent's slug. Its intent must be on main.
     """
+    _refuse_nested_root(options)
     slug, task = _split(slug)
     if task is not None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
     root, ref = _repository(options)
-    _on_branch(root, ref, f"spec/{slug}")
-    title = title or _title_of(root, slug)
-    _start(options, Kind.SPEC, slug, None, f"spec/{slug}", {}, title)
+    _fetched(options, must=False)
+    branch = f"spec/{slug}"
+    with _putting_back(root, branch):
+        _on_branch(root, ref, branch)
+        title = title or _title_of(root, slug)
+        relative = _write(root, ref, Kind.SPEC, slug, None, branch, {}, title)
+    _print_written(options, relative, branch)
+
+
+@spec.command("set", context_settings=_SETTINGS)
+@click.argument("slug")
+@click.option(
+    "--policy",
+    "names",
+    multiple=True,
+    help="A policy the spec applied. Repeats. With none, the list is empty.",
+)
+@universal
+def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
+    """Write the policies a spec applied into it. Prints the file's path.
+
+    The target is the intent's slug. Its spec must not be on main yet.
+    """
+    slug, task = _split(slug)
+    if task is not None:
+        raise click.UsageError("a spec belongs to an intent: give its slug alone")
+    root, ref = _repository(options)
+    relative = scaffold.path(Kind.SPEC, slug)
+    listed, undecodable = files.read_utf8(root / policies.PATH)
+    spec, spec_undecodable = files.read_exact(root / relative)
+    decided = policies.spec_set(
+        slug,
+        spec,
+        relative in git.documents_on(root, ref),
+        listed,
+        names,
+        list_undecodable=undecodable,
+        spec_undecodable=spec_undecodable,
+    )
+    if isinstance(decided, policies.Refusal):
+        raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
+    files.write_exact(root / relative, decided)
+    _note(options, f"wrote {relative}")
+    click.echo(json.dumps(relative) if options.json else relative)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1138,13 +1592,17 @@ def plan_new(options: Options, target: str, title: str) -> None:
     The target is an intent's slug, for the intent's plan on its own branch; or
     <slug>/<task>, for a task's own plan on that task's branch.
     """
+    _refuse_nested_root(options)
     slug, task = _split(target)
     branch = f"plan/{slug}" if task is None else f"task/{slug}/{task}"
     root, ref = _repository(options)
-    _on_branch(root, ref, branch)
-    if not title and task is None:
-        title = _title_of(root, slug)
-    _start(options, Kind.PLAN, slug, task, branch, {}, title)
+    _fetched(options, must=False)
+    with _putting_back(root, branch):
+        _on_branch(root, ref, branch)
+        if not title and task is None:
+            title = _title_of(root, slug)
+        relative = _write(root, ref, Kind.PLAN, slug, task, branch, {}, title)
+    _print_written(options, relative, branch)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1162,8 +1620,8 @@ def task_list(options: Options, intent: str | None) -> None:
     The tasks are those on the remote's main, read after a fetch.
     """
     _fetched(options, must=False)
-    documents, found = _remote_library(options)
-    _warn_of(found)
+    documents, found, read_at = _remote_library(options)
+    _warn_of(found, read_at)
     rows = _tasks(options, documents)
     if intent is not None:
         slugs = sorted({d.slug for d in documents})
@@ -1193,8 +1651,8 @@ def task_show(options: Options, id: str) -> None:
     The task is read from the remote's main, after a fetch.
     """
     _fetched(options, must=False)
-    documents, found = _remote_library(options)
-    _warn_of(found)
+    documents, found, read_at = _remote_library(options)
+    _warn_of(found, read_at)
     match = next((row for row in _tasks(options, documents) if row.id == id), None)
     if match is None:
         raise _fail(
@@ -1239,11 +1697,11 @@ def task_start(options: Options, id: str, resume: bool) -> None:
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
-    documents, findings = library(found.texts)
+    documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _note(options, f"read {len(documents)} documents at {git.REMOTE_MAIN}")
-    _warn_of(findings)
+    _warn_of(findings, git.REMOTE_MAIN)
     decide = build.resume if resume else build.start
     decided = decide(id, found, documents)
     if isinstance(decided, build.Refused):
@@ -1251,13 +1709,17 @@ def task_start(options: Options, id: str, resume: bool) -> None:
         raise _fail(decided.reason, _STOPS[decided.stop])
     position = git.position(root)
     branch = decided.task.branch
+    # A start adds to a branch that was there already, so where it was is noted.
+    was = ""
+    if isinstance(decided, build.Start) and decided.reuse:
+        was = git.commit_at(root, f"refs/heads/{branch}")
     try:
         if isinstance(decided, build.Start):
             link, merged = _carry_out(root, decided), True
         else:
             link, merged = _carry_on(root, decided)
     except BaseException:
-        _put_back(root, position, branch, made=not decided.reuse)
+        _put_back(root, position, branch, made=not decided.reuse, commit=was)
         raise
     if not merged:
         left = git.conflicts(root)
@@ -1313,7 +1775,7 @@ def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
     if not denied:
         return tuple(one.path for one in found if one.verdict is Verdict.MARK)
     for ruling in denied:
-        click.echo(text.ruling_line(ruling))
+        click.echo(text.ruling_line(ruling), err=True)
     raise _fail(
         f"the guard denies what '{branch}' changes, so it is not pushed", FAILED
     )
@@ -1347,8 +1809,9 @@ def _comment(
         ]
         return pull.comment(commit, rows, left, marked, message, broken)
 
-    # The rest of the comment is measured first; the outputs get what is left.
-    room = build.ROOM - len(worded([""] * len(outputs)))
+    # The rest of the comment is measured first; the outputs get what is left,
+    # less the newline its block adds to each output that does not end with one.
+    room = build.ROOM - len(worded([""] * len(outputs))) - len(outputs)
     return build.held(worded(build.fitted(outputs, room)))
 
 
@@ -1446,10 +1909,10 @@ def task_stop(options: Options, id: str, message: str) -> None:
             f"{build.MESSAGE_LIMIT}"
         )
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
-    documents, findings = library(found.texts)
-    _warn_of(findings)
+    documents, findings = library(found.texts, unreadable=found.unreadable_documents)
+    _warn_of(findings, git.REMOTE_MAIN)
     decided = build.stop(id, found, documents)
     if isinstance(decided, build.Refused):
         _conflicts(options, decided.files)
@@ -1481,7 +1944,9 @@ def task_stop(options: Options, id: str, message: str) -> None:
         _stopped(options, theirs.link, "plan")
         return
     results = tuple((line, *checks.run(line, root)) for line in decided.checks)
-    left = git.uncommitted(root)
+    left, said = git.uncommitted(root)
+    if said is not None:
+        raise _fail(build.unreadable(said), FAILED)
     changed = build.moved(commit, git.head(root))
     if changed is not None:
         raise _fail(changed, FAILED)
@@ -1527,34 +1992,44 @@ def task_new(
 
     The target is <slug>/<task>. What the task delivers is copied from the step.
     """
+    _refuse_nested_root(options)
     slug, name = _split(id)
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root, ref = _repository(options)
+    _fetched(options, must=False)
     branch = f"tasks/{slug}"
-    _on_branch(root, ref, branch)
-    documents, _ = library(files.document_texts(root))
-    cut_from = next(
-        (
-            (document, item)
-            for document in documents
-            if document.slug == slug
-            and document.kind is Kind.PLAN
-            and not document.task
-            for item in document.items
-            if item.mark is Mark.STEP and str(item.number) == step
-        ),
-        None,
-    )
-    if cut_from is None:
-        raise click.UsageError(f"--step {step} is not a step of intent/{slug}/plan.md")
-    delivers = tuple(ref_.removeprefix(f"{slug}.") for ref_ in step_delivers(*cut_from))
-    fields: dict[str, str | tuple[str, ...]] = {"step": step, "delivers": delivers}
-    if depends:
-        fields["depends"] = depends
-    if size:
-        fields["size"] = size
-    _start(options, Kind.TASK, slug, name, branch, fields, title or cut_from[1].title)
+    with _putting_back(root, branch):
+        _on_branch(root, ref, branch)
+        documents, found = _read_checkout(root)
+        _refuse_unreadable(found, slug, f"cut a task of '{slug}'")
+        cut_from = next(
+            (
+                (document, item)
+                for document in documents
+                if document.slug == slug
+                and document.kind is Kind.PLAN
+                and not document.task
+                for item in document.items
+                if item.mark is Mark.STEP and str(item.number) == step
+            ),
+            None,
+        )
+        if cut_from is None:
+            raise click.UsageError(
+                f"--step {step} is not a step of intent/{slug}/plan.md"
+            )
+        delivers = tuple(
+            ref_.removeprefix(f"{slug}.") for ref_ in step_delivers(*cut_from)
+        )
+        fields: dict[str, str | tuple[str, ...]] = {"step": step, "delivers": delivers}
+        if depends:
+            fields["depends"] = depends
+        if size:
+            fields["size"] = size
+        title = title or cut_from[1].title
+        relative = _write(root, ref, Kind.TASK, slug, name, branch, fields, title)
+    _print_written(options, relative, branch)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1567,11 +2042,8 @@ def requirement() -> None:
 @universal
 def requirement_list(options: Options, everything: bool) -> None:
     """List the requirements in force: id, state, title."""
-    rows = [
-        row
-        for row in _requirements(options)
-        if everything or row.standing is Standing.IN_FORCE
-    ]
+    _refuse_root(options)
+    rows = [row for row in _requirements(options) if everything or in_default_list(row)]
     _emit(
         output.listing(
             rows,
@@ -1613,6 +2085,33 @@ def requirement_show(options: Options, id: str) -> None:
 
 
 @cli.group(context_settings=_SETTINGS)
+def policy() -> None:
+    """A skill a repository declares that its specs have to follow."""
+
+
+@policy.command("list", context_settings=_SETTINGS)
+@universal
+def policy_list(options: Options) -> None:
+    """List the policies in use: name, owner."""
+    listed, undecodable = files.read_utf8(options.root / policies.PATH)
+    declared, found = policies.policies(listed, undecodable)
+    if found:
+        for finding in found:
+            click.echo(text.error(f"{finding.path}: {finding.message}"), err=True)
+        raise click.exceptions.Exit(FAILED)
+    _emit(
+        output.listing(
+            [p for p in declared if not p.retired],
+            line=text.policy_line,
+            identifier=lambda p: p.name,
+            document=data.policy,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+
+
+@cli.group(context_settings=_SETTINGS)
 def branch() -> None:
     """A git branch, named for what it adds or builds."""
 
@@ -1625,6 +2124,7 @@ def branch_check(options: Options, name: str | None) -> None:
 
     The target is a branch. Without it, the current branch is judged.
     Prints one line per file it should not change freely: verdict, path, reason.
+    A repository that does not use asdlc is not judged, so nothing is printed.
     """
     root = git.repository(options.root)
     ref = git.base(root) if root else None
@@ -1633,14 +2133,17 @@ def branch_check(options: Options, name: str | None) -> None:
             f"{options.root} is not a git repository with a main branch",
             NO_REPOSITORY,
         )
+    on_main = git.documents_on(root, ref)
+    used = _uses_asdlc(root, on_main)
     name = name or git.current_branch(root)
-    if not name:
+    if not name and used:
         raise click.UsageError("no branch given, and HEAD is not on one")
-    if not git.has_branch(root, name):
+    if name and not git.has_branch(root, name):
         raise _fail(f"no branch '{name}'", NO_TARGET)
-    _note(options, f"judging '{name}' against {ref}")
-    changed = git.changed_since(root, ref, name)
-    found = guard(name, changed, git.documents_on(root, ref))
+    found = ()
+    if used:
+        _note(options, f"judging '{name}' against {ref}")
+        found = guard(name, git.changed_since(root, ref, name), on_main)
     _emit(
         output.listing(
             found,
@@ -1670,6 +2173,7 @@ def branch_new(options: Options, name: str) -> None:
             f"{options.root} is not a git repository with a main branch",
             NO_REPOSITORY,
         )
+    _fetched(options, must=False)
     reason = waiting(name, git.documents_on(root, ref))
     if reason is not None:
         raise _fail(f"cannot start '{name}': {reason}", FAILED)
@@ -1687,10 +2191,8 @@ def _lint_hook() -> None:
     relative = files.inside(call.path, root) if root else None
     if root is None or relative is None or not relative.startswith("intent/"):
         return  # not a document, so there is nothing to lint
-    _, found = library(files.document_texts(root))
-    slug = relative.split("/")[1]
-    mine = [f for f in found if f.path.startswith(f"intent/{slug}/")]
-    _emit(hook_text.lint_feedback(mine))
+    _, found = _checked(root)
+    _emit(hook_text.lint_feedback(about(found, relative.split("/")[1])))
 
 
 def _guard_hook() -> None:
@@ -1702,8 +2204,11 @@ def _guard_hook() -> None:
     ref = git.base(root) if root else None
     if root is None or ref is None:
         return  # no repository or no main, so nothing has been accepted yet
+    on_main = git.documents_on(root, ref)
+    if not _uses_asdlc(root, on_main):
+        return  # not a repository that uses asdlc, so there is nothing to guard
     name = git.current_branch(root)
-    found = guard(name, git.changed_since(root, ref), git.documents_on(root, ref))
+    found = guard(name, git.changed_since(root, ref), on_main)
     denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
     if denied:
         click.echo(hook_text.push_denial(name, denied))
@@ -1816,13 +2321,36 @@ def hook_new(options: Options, name: str, force: bool) -> None:
     click.echo(json.dumps(str(path)) if options.json else str(path))
 
 
+def _flush_or_discard() -> None:
+    """Flush stdout and stderr, and point one that cannot be written at `/dev/null`.
+
+    Python flushes them again as it exits, and a failure there makes the status 120.
+    A stream that was closed when Python started is `None`, and is left alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except OSError:
+            with open(os.devnull, "w") as nowhere:
+                os.dup2(nowhere.fileno(), stream.fileno())
+
+
 def main() -> None:
     """Run the command and turn how it ended into an exit status."""
     try:
-        status = cli.main(standalone_mode=False)
-    except click.exceptions.Abort:
-        sys.exit(INTERRUPTED)
-    except click.ClickException as failure:
-        failure.show()
-        sys.exit(failure.exit_code)
-    sys.exit(status if isinstance(status, int) else 0)
+        try:
+            status = cli.main(standalone_mode=False)
+        except click.exceptions.Abort:
+            sys.exit(INTERRUPTED)
+        except click.ClickException as failure:
+            failure.show()
+            sys.exit(failure.exit_code)
+        sys.exit(status if isinstance(status, int) else 0)
+    finally:
+        # After a signal the status is 130 however the command ended: with stderr
+        # gone, click raises `OSError` or `SystemExit` in place of `Abort`.
+        if copies.took_a_signal():
+            _flush_or_discard()
+            sys.exit(INTERRUPTED)

@@ -33,6 +33,7 @@ from asdlc.domain.build import (
     start,
     start_subject,
     stop,
+    uncovered,
     unmerged,
     unopened,
     untaken,
@@ -125,20 +126,44 @@ def test_a_start_that_lost_the_claim_names_the_pull_request_of_the_one_that_won(
 ):
     theirs = Pull(BRANCH, 7, LINK, True)
     other = Pull("task/claims/02-panel", 8, "https://example.invalid/pull/8", True)
-    assert lost_claim("claims/01-endpoint", flag, (other, theirs)) == (
+    assert lost_claim("claims/01-endpoint", flag, (other, theirs), "abc123") == (
         f"another start claimed claims/01-endpoint first, and {how} this one's "
         f"push. Its pull request: {LINK}"
     )
-    none_yet = lost_claim("claims/01-endpoint", flag, (other,))
+    none_yet = lost_claim("claims/01-endpoint", flag, (other,), "abc123")
     assert none_yet.endswith("this one's push. It has no pull request yet")
 
 
 @pytest.mark.parametrize("flag", ["", " ", "+"])
 def test_a_push_with_no_such_answer_is_not_put_down_to_another_start(flag):
-    reason = lost_claim("claims/01-endpoint", flag, (Pull(BRANCH, 7, LINK, True),))
+    theirs = (Pull(BRANCH, 7, LINK, True),)
+    reason = lost_claim("claims/01-endpoint", flag, theirs, None)
     assert reason == (
         f"the push did not make '{BRANCH}' on the remote, so claims/01-endpoint "
         "is not started"
+    )
+
+
+@pytest.mark.parametrize("held", ["", None, "abc123"])
+def test_a_push_that_found_the_branch_there_is_lost_whatever_is_asked_after(held):
+    reason = lost_claim("claims/01-endpoint", "=", (), held)
+    assert reason.startswith("another start claimed claims/01-endpoint first")
+
+
+def test_a_refused_push_that_left_no_branch_is_the_remote_refusing():
+    theirs = (Pull(BRANCH, 7, LINK, True),)
+    assert lost_claim("claims/01-endpoint", "!", theirs, "") == (
+        f"the remote refused the push of '{BRANCH}', so claims/01-endpoint is "
+        "not started"
+    )
+
+
+def test_a_refused_push_with_no_answer_after_does_not_blame_another_start():
+    theirs = (Pull(BRANCH, 7, LINK, True),)
+    assert lost_claim("claims/01-endpoint", "!", theirs, None) == (
+        f"the remote refused the push of '{BRANCH}', so claims/01-endpoint is "
+        "not started. The remote could not be asked about the branch, so it "
+        "could not be checked whether another start claimed the task"
     )
 
 
@@ -219,6 +244,14 @@ def test_a_task_that_is_not_among_those_on_main_names_the_merge_it_waits_for():
     assert reason == "it is not on main yet. It waits for the merge of 'tasks/claims'"
 
 
+@pytest.mark.parametrize("resume", [False, True], ids=["start", "resume"])
+def test_a_task_of_a_closed_intent_is_neither_started_nor_resumed(resume):
+    closed = replace(ENDPOINT, state=State.CLOSED, pull_request=LINK)
+    assert refusal(closed.id, (closed,), resume=resume) == (
+        "its intent 'claims' is closed"
+    )
+
+
 def test_a_checkout_on_the_branch_of_another_task_that_is_claimed_is_refused():
     building = replace(ENDPOINT, state=State.CLAIMED, pull_request=LINK)
     reason = refusal(PANEL.id, (building, PANEL), on=BRANCH)
@@ -292,6 +325,8 @@ CLEAR = Found(
     pulls=(),
     checks="# what a task has to pass\njust check\n",
     uncommitted=(),
+    unreadable=None,
+    unreadable_documents=(),
     texts=TEXTS,
     branches=frozenset({"main"}),
     merges=(),
@@ -300,6 +335,8 @@ CLEAR = Found(
     held={},
     left=None,
     behind=False,
+    left_merge=False,
+    stale=False,
     merging=False,
     conflicts=(),
 )
@@ -459,11 +496,33 @@ def test_a_branch_a_start_left_is_used_again_and_keeps_its_start_commit():
     assert decide(left=(START,)) == replace(decide(), reuse=True, started=True)
 
 
+@pytest.mark.parametrize("left", [(), (START,)], ids=["no start", "start commit"])
+def test_a_stale_leftover_is_moved_to_main_and_gets_a_new_start_commit(left):
+    moved = replace(decide(), reuse=True, stale=True, started=False)
+    assert decide(left=left, stale=True) == moved
+
+
+@pytest.mark.parametrize("left", [(), (START,)], ids=["no start", "start commit"])
+def test_a_leftover_that_holds_all_of_main_is_not_moved(left):
+    decided = decide(left=left, stale=False)
+    assert isinstance(decided, Start)
+    assert (decided.reuse, decided.stale) == (True, False)
+
+
 @pytest.mark.parametrize(("left", "count"), [((WORK,), 1), ((START, WORK), 2)])
 def test_a_local_branch_with_work_on_it_is_not_used_and_is_named(left, count):
     refused(
         decide(left=left),
         f"a local branch '{BRANCH}' holds {count} commit(s) that no start made",
+    )
+
+
+@pytest.mark.parametrize("left", [(), (START,)])
+def test_a_local_branch_with_a_merge_commit_is_not_used_and_is_named(left):
+    refused(
+        decide(left=left, left_merge=True),
+        f"a local branch '{BRANCH}' holds a merge commit that the remote's main lacks",
+        "Rename it or delete it first",
     )
 
 
@@ -498,6 +557,14 @@ def test_a_branch_a_start_left_is_replaced_by_the_remotes_and_nothing_is_merged(
     decided = pick_up(left=left, behind=True)
     assert isinstance(decided, Resume)
     assert (decided.reuse, decided.replace, decided.merge) == (True, True, False)
+
+
+@pytest.mark.parametrize("behind", [True, False])
+@pytest.mark.parametrize("left", [(), (START,)])
+def test_a_local_branch_with_a_merge_commit_is_kept(left, behind):
+    decided = pick_up(left=left, left_merge=True, behind=behind)
+    assert isinstance(decided, Resume)
+    assert (decided.reuse, decided.replace, decided.merge) == (True, False, behind)
 
 
 @pytest.mark.parametrize("behind", [True, False])
@@ -814,8 +881,78 @@ def test_a_long_output_is_cut_from_the_top_on_a_line_and_a_short_one_kept():
     assert len(short) + len(cut) <= 80
 
 
-def test_one_line_longer_than_its_room_is_cut_whole():
-    assert fitted(["x" * 500], 100) == ("[1 lines cut]\n",)
+def test_one_line_longer_than_its_room_shows_its_end():
+    (cut,) = fitted(["x" * 500 + "the end"], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert note == "[0 lines cut, and the start of one]"
+    assert rest.endswith("xxxthe end")
+    assert len(cut) <= 100
+
+
+def test_a_long_last_line_after_short_ones_shows_its_end():
+    (cut,) = fitted(["a\nb\n" + "x" * 500 + "the end\n"], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert note == "[2 lines cut, and the start of one]"
+    assert rest.endswith("xxxthe end\n")
+    assert len(cut) <= 100
+
+
+def test_a_last_line_longer_than_the_room_the_note_leaves_shows_its_end():
+    line = "x" * 88 + "the end"
+    (cut,) = fitted(["ok\n" * 10 + line], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert len(line) < 100
+    assert note == "[10 lines cut, and the start of one]"
+    assert rest != line
+    assert line.endswith(rest)
+    assert rest.endswith("the end")
+    assert len(cut) <= 100
+
+
+def test_a_long_line_followed_by_blank_lines_shows_its_end():
+    (cut,) = fitted(["ok\n" + "x" * 500 + "the end\n" + "\n" * 200], 100)
+
+    note, _, rest = cut.partition("\n")
+    assert note == "[201 lines cut, and the start of one]"
+    assert rest.endswith("xxxthe end\n")
+    assert len(cut) <= 100
+
+
+def test_a_short_line_followed_by_more_blank_lines_than_fit_is_shown_whole():
+    (cut,) = fitted(["ok\n" + "\n" * 200], 100)
+
+    assert cut == "[200 lines cut]\nok\n"
+    assert len(cut) <= 100
+
+
+def test_a_short_line_keeps_the_blank_lines_after_it_that_fit_with_it():
+    (cut,) = fitted(["x" * 200 + "\nok\n" + "\n" * 5], 100)
+
+    assert cut == "[1 lines cut]\nok\n" + "\n" * 5
+    assert len(cut) <= 100
+
+
+def test_several_outputs_that_share_the_room_each_show_their_end():
+    short, one, two = fitted(["ok\n", "x" * 500 + "one", "y" * 500 + "two\n"], 163)
+
+    assert short == "ok\n"
+    assert one.startswith("[0 lines cut, and the start of one]\n")
+    assert one.endswith("xxxone")
+    assert two.startswith("[0 lines cut, and the start of one]\n")
+    assert two.endswith("yyytwo\n")
+    assert max(len(one), len(two)) <= 80
+    assert len(short) + len(one) + len(two) <= 163
+
+
+def test_a_share_too_small_for_a_character_of_the_line_holds_the_note_alone():
+    room = len("[2 lines cut, and the start of one]\n") + len("\n")
+    (cut,) = fitted(["ok\n" + "x" * 500 + "\n"], room)
+
+    assert cut == "[2 lines cut]\n"
+    assert len(cut) <= room
 
 
 def test_a_long_commit_message_is_cut_from_its_end():
@@ -883,3 +1020,110 @@ def test_a_commit_at_fault_is_named_with_its_rule():
     [fault] = faults("2", (INTENT_PLAN,), "claims", "02-panel")
 
     assert named(fault).startswith("commit e5 'replan' changes the intent's plan.md")
+
+
+SAID = "error: Invalid untracked files mode 'bogus'"
+
+
+@pytest.mark.parametrize("said", [SAID, ""])
+@pytest.mark.parametrize("decision", [decide, pick_up, stopping])
+def test_a_checkout_git_cannot_read_is_refused_and_not_called_dirty(decision, said):
+    decided = decision(unreadable=said)
+    refused(decided, "git could not tell what is uncommitted", said)
+    assert "uncommitted changes" not in decided.reason
+
+
+@pytest.mark.parametrize("decision", [pick_up, stopping])
+def test_a_merge_in_progress_is_answered_before_a_checkout_git_cannot_read(decision):
+    decided = decision(on=BRANCH, merging=True, conflicts=("a.py",), unreadable=SAID)
+    refused(decided, "a merge is in progress")
+    assert decided.files == ("a.py",)
+
+
+FULL = "+refs/heads/*:refs/remotes/origin/*"
+MAIN_ONLY = "+refs/heads/main:refs/remotes/origin/main"
+HELD = ("main", "task/claims/02-panel", "task/claims/01-endpoint")
+BOTH = ("task/claims/01-endpoint", "task/claims/02-panel")
+
+
+@pytest.mark.parametrize(
+    ("refspecs", "alone"),
+    [
+        ((FULL,), ()),
+        ((MAIN_ONLY,), BOTH),
+        (
+            (
+                MAIN_ONLY,
+                "+refs/heads/task/claims/01-*:refs/remotes/origin/task/claims/01-*",
+            ),
+            ("task/claims/02-panel",),
+        ),
+        (
+            ("task/claims/01-endpoint:refs/remotes/origin/task/claims/01-endpoint",),
+            ("task/claims/02-panel",),
+        ),
+        ((FULL, "^refs/heads/task/claims/02-panel"), ("task/claims/02-panel",)),
+        ((FULL, "^refs/heads/task/*"), BOTH),
+        (("+refs/heads/*:refs/remotes/upstream/*",), BOTH),
+        (("refs/heads/task/claims/01-endpoint",), BOTH),
+    ],
+    ids=[
+        "full clone",
+        "single branch",
+        "a pattern that covers some",
+        "a short source",
+        "a negative one",
+        "a negative pattern",
+        "fetched to another place",
+        "no destination",
+    ],
+)
+def test_the_task_branches_no_fetch_refspec_covers(refspecs, alone):
+    assert uncovered(HELD, refspecs) == alone
+
+
+def test_a_branch_that_is_not_a_tasks_is_never_given():
+    assert uncovered(("main", "spec/claims", "x/task/a/01-b"), (MAIN_ONLY,)) == ()
+
+
+def decide_each(**changes: object):
+    """Give what a start, a resume and a stop of the one task each decide."""
+    return (
+        ("start", decide(**changes)),
+        ("resume", pick_up(**changes)),
+        ("stop", stopping(**changes)),
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "intent/claims/spec.md",
+        "intent/claims/tasks/01-endpoint/task.md",
+        "intent/claims/tasks/02-panel/task.md",
+    ],
+)
+def test_an_unreadable_document_of_the_intent_refuses_a_start_resume_and_stop(path):
+    texts = tuple(row for row in CLEAR.texts if row[0] != path)
+    unread = ((path, "not-utf-8"),)
+
+    for doing, decided in decide_each(texts=texts, unreadable_documents=unread):
+        assert decided == Refused(
+            f"cannot {doing} claims/01-endpoint while these cannot be read on "
+            f"the remote's main: {path}"
+        )
+
+
+@pytest.mark.parametrize("path", ["intent/other/spec.md", "intent/claims/notes.md"])
+def test_an_unreadable_file_that_is_no_document_of_the_intent_refuses_nothing(path):
+    unread = ((path, "not-utf-8"),)
+
+    assert decide_each(unreadable_documents=unread) == decide_each()
+
+
+def test_an_unreadable_document_is_asked_after_the_remote_and_its_main():
+    unread = (("intent/claims/spec.md", "not-utf-8"),)
+
+    for changes in ({"remote": False}, {"main": False}):
+        with_one = decide_each(unreadable_documents=unread, **changes)
+        assert with_one == decide_each(**changes)

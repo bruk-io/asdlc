@@ -5,17 +5,21 @@ No header and no alignment, so the bytes are the same piped or not.
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
-from asdlc.domain.requirements import Requirement, Standing
-from asdlc.domain.tasks import Intent, Task
+from asdlc.domain.policies import Policy
+from asdlc.domain.requirements import Progress, Requirement, Standing
+from asdlc.domain.tasks import Intent, Pull, Task
 
 
 def state(requirement: Requirement) -> str:
     """Say where a requirement stands in one word or two."""
+    if requirement.progress is Progress.NOT_ACCEPTED:
+        return requirement.progress
     if requirement.standing is Standing.IN_FORCE:
         return requirement.progress
     return requirement.standing
@@ -25,9 +29,19 @@ def finding_line(finding: Finding) -> str:
     return f"{finding.path}\t{finding.rule}\t{finding.message}"
 
 
+def unreadable_line(finding: Finding, ref: str | None = None) -> str:
+    """Warn of a document that cannot be read, at the ref it was read at if any."""
+    at = f" at {ref}" if ref else ""
+    return warning(f"{finding.path}{at} {finding.message}")
+
+
 def requirement_line(requirement: Requirement) -> str:
     r = requirement
     return f"{r.id}\t{state(r)}\t{r.title}"
+
+
+def policy_line(policy: Policy) -> str:
+    return f"{policy.name}\t{policy.owner}"
 
 
 def ruling_line(ruling: Ruling) -> str:
@@ -87,6 +101,52 @@ def intent_record(intent: Intent) -> str:
         *(("task", f"{task.id}\t{task.state}") for task in intent.tasks),
     ]
     return "\n".join(f"{name}\t{value}" for name, value in fields)
+
+
+def open_pull_line(pull: Pull) -> str:
+    """Name a pull request that is still open on a branch of a closing intent."""
+    return f"Open pull request on {pull.branch}: {pull.link}"
+
+
+def unlisted_pulls(slug: str) -> str:
+    return warning(
+        "the open pull requests could not be listed, so look for those of "
+        f"'{slug}' yourself"
+    )
+
+
+def missing_folder(root: Path) -> str:
+    """Say that the folder a command was to read does not exist."""
+    return f"the folder {root} does not exist"
+
+
+def below_top(top: Path) -> str:
+    """Say that a command with no `--root` was run below the repository's top."""
+    return (
+        f"this folder is below the repository's top, {top}: run the command there, "
+        "or give --root"
+    )
+
+
+def root_below_top(top: Path) -> str:
+    """Say that a new command was given a `--root` below the repository's top."""
+    return (
+        f"--root is below the repository's top, {top}: "
+        "the new commands write only there"
+    )
+
+
+def in_git_folder() -> str:
+    """Say that a command with no `--root` was run inside git's own folder."""
+    return (
+        "this folder is inside git's own folder: run the command from the working "
+        "tree, or give --root"
+    )
+
+
+def unreadable_refusal(doing: str, paths: Sequence[str]) -> str:
+    """Say why a command that acts on an intent did nothing."""
+    return f"cannot {doing} while these cannot be read: {', '.join(paths)}"
 
 
 def error(message: str) -> str:

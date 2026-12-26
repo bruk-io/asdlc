@@ -43,6 +43,24 @@ The two that ran unlisted are `ls`, which Claude Code treats as read-only, and `
 
 The same question was asked with `--setting-sources project` and with `user,project`, in an empty folder and without `--plugin-dir`. With `user`, the run had four session-start hooks, nine plugins that are not built in, and a phrase from the person's own instructions. With `project` alone it had no hook, no such plugin and not the phrase.
 
+## Process groups of the tools' commands
+
+Tried on 2026-12-25 on Claude Code 2.1.358, on macOS, for step 1 of `intent/interrupted-eval-run-recorded/plan.md`.
+
+The command above was run in an empty folder made directly under `/tmp`, from a session of its own (`start_new_session=True`), with a prompt that asked for `sleep 97` in the foreground. It differed from the recorded command in this: `--model haiku`, `--tools Bash` alone with `--allowedTools 'Bash(sleep:*)'`, no `--plugin-dir`, and `--max-budget-usd 0.25`.
+
+What `ps` showed:
+
+| Process | pid | pgid |
+|---|---|---|
+| `claude` | 50409 | 50409 |
+| Its child, `zsh` | 50518 | 50518 |
+| `sleep` | 50521 | 50518 |
+
+So `claude` started the command in a process group of its own, and the `sleep` outlived the kill: 3 seconds after SIGKILL to `claude`'s group it was still running, and it was then stopped by hand.
+
+The run was killed, so it reported no cost. It was bounded by the $0.25 limit.
+
 ## Things the runner has to do
 
 - **Give `--tools`.** Without it a run has tools that reach outside itself: messaging other sessions, scheduling jobs, saving plugins and more.

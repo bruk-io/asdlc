@@ -4,7 +4,7 @@ from dataclasses import replace
 from asdlc.domain.documents import Finding
 from asdlc.domain.guard import Ruling, Verdict
 from asdlc.domain.requirements import Progress, Requirement, Standing
-from asdlc.domain.tasks import Intent, Stage, State, Task
+from asdlc.domain.tasks import Intent, Pull, Stage, State, Task
 from asdlc.presentation import data, hook, output, text
 
 
@@ -57,6 +57,16 @@ def test_the_state_of_a_retired_requirement():
     )
     assert text.state(gone) == "retired"
     assert data.requirement(gone)["retired_by"] == "paperless"
+
+
+def test_a_marked_requirement_that_is_replaced_prints_not_accepted():
+    marked = replace(
+        requirement("old.R3", "Fax a copy"),
+        replaced_by="new.R1",
+        standing=Standing.REPLACED,
+        progress=Progress.NOT_ACCEPTED,
+    )
+    assert text.requirement_line(marked) == "old.R3\tnot accepted\tFax a copy"
 
 
 def test_a_requirement_in_full_is_a_field_per_line_then_its_lineage():
@@ -173,10 +183,26 @@ def test_a_clean_document_gives_claude_nothing_to_read():
 def test_the_git_hook_runs_the_guard_and_is_recognised_as_ours():
     script = hook.git_hook("pre-push")
     assert script.startswith("#!/bin/sh\n")
-    assert "exec asdlc branch check" in script
+    assert "\nasdlc branch check\n" in script
     assert "uv tool install" in script
     assert hook.ours(script)
     assert not hook.ours("#!/bin/sh\nnpm test\n")
+
+
+def test_the_git_hook_lets_status_4_through_only_with_no_main():
+    script = hook.git_hook("pre-push")
+    after = script[script.index("\nasdlc branch check\n") :]
+    code = [line for line in after.splitlines() if line and not line.startswith("#")]
+    assert code == [
+        "asdlc branch check",
+        "status=$?",
+        'if [ "$status" -eq 4 ] &&',
+        "    ! git rev-parse --verify --quiet origin/main >/dev/null &&",
+        "    ! git rev-parse --verify --quiet main >/dev/null; then",
+        "    exit 0",
+        "fi",
+        'exit "$status"',
+    ]
 
 
 TASK = Task(
@@ -240,3 +266,34 @@ def test_an_intent_is_slug_stage_parent_title():
         "stage": "tasks",
         "tasks": [{"id": "claims/02-panel", "state": "waiting"}],
     }
+
+
+def test_an_open_pull_request_of_a_closing_intent_is_its_branch_and_link():
+    pull = Pull("spec/claims", 7, "https://example.invalid/pull/7", False)
+    assert text.open_pull_line(pull) == (
+        "Open pull request on spec/claims: https://example.invalid/pull/7"
+    )
+
+
+def test_pull_requests_that_cannot_be_listed_are_said_to_be():
+    said = text.unlisted_pulls("claims")
+    assert said.startswith("Warning: the open pull requests could not be listed")
+    assert "'claims'" in said
+
+
+def test_a_document_that_cannot_be_read_is_a_warning_with_its_path_and_ref():
+    finding = Finding("intent/a/spec.md", "unreadable", "cannot be read: why")
+    assert text.unreadable_line(finding) == (
+        "Warning: intent/a/spec.md cannot be read: why"
+    )
+    assert text.unreadable_line(finding, "origin/main") == (
+        "Warning: intent/a/spec.md at origin/main cannot be read: why"
+    )
+
+
+def test_a_refusal_for_what_cannot_be_read_names_each_path():
+    paths = ("intent/a/plan.md", "intent/a/spec.md")
+    assert text.unreadable_refusal("close intent 'a'", paths) == (
+        "cannot close intent 'a' while these cannot be read: "
+        "intent/a/plan.md, intent/a/spec.md"
+    )

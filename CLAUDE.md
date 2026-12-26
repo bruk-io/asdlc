@@ -14,7 +14,7 @@ A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. This is v
 
 - **lint** (`asdlc document check`) judges the documents: are they well formed and consistent with each other? It reads files only.
 - **guard** (`asdlc branch check`, and the hook before `git push`) judges a change: may this branch touch these files yet?
-- **eval** judges the agent: does it still do the job under this configuration? Its cases are under `plugins/asdlc/evals/`, and `just eval` runs them.
+- **eval** judges the agent: does it still do the job under this configuration? There are two kinds. A skill's cases are under `plugins/asdlc/evals/`, and `just eval` runs them. A replayed task is under `.asdlc/evals/`, and `asdlc eval start` runs it. Both spend money, and neither is part of `just check`.
 - **gate** means a person's decision, recorded as a merge. It is never the name of a command.
 - **check** is a verb: validate without changing anything. Lint and guard are both a `check`, on different nouns.
 
@@ -31,9 +31,9 @@ A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. This is v
 
 ## The loop
 
-- An intent, its spec, its plan and its tasks are files under `intent/<slug>/`. Each is added on a branch named for it (`intent/<slug>`, `spec/<slug>`, `plan/<slug>`, `tasks/<slug>`) and accepted by a person merging that branch.
+- An intent, its spec, its plan and its tasks are files under `intent/<slug>/`. Each is added on a branch named for it (`intent/<slug>`, `spec/<slug>`, `plan/<slug>`, `tasks/<slug>`) and accepted by a person merging that branch. An intent is ended by a `closed.md` added on `close/<slug>`, accepted by a person's merge in the same way.
 - A task is built on `task/<slug>/<task>` once its `task.md` is on `main`. A small intent is built on `change/<slug>` with its plan as the first commit.
-- Documents hold what a person declared. State (in force, replaced, built; ready, claimed, in review, done) is worked out in `src/asdlc/domain` from the files and from git, and never written into a file.
+- Documents hold what a person declared. State (in force, replaced, retired, built; ready, claimed, in review, done, closed) is worked out in `src/asdlc/domain` from the files and from git, and never written into a file.
 
 ## Layout
 
@@ -45,8 +45,8 @@ The repository is a marketplace holding one Python package and one plugin. `.cla
 - `src/asdlc/io/` - reads and writes files, git and GitHub (through `gh`), and reads a hook's stdin. It decides nothing and imports nothing from `domain`: it hands back plain values, such as a row for each open pull request.
 - `src/asdlc/presentation/` - turns what the domain returned into text for a person or JSON for a hook.
 - `src/asdlc/cli.py` - the app layer, and the click command. The only module that imports from both `domain` and `io`: it calls `io`, turns what comes back into the domain's records, asks `domain` to decide, and hands the answer to `presentation`.
-- `src/asdlc/templates/` - the four documents, shipped in the package. `examples/claims/` - a worked example the tests read.
-- `plugins/asdlc/` - the Claude Code plugin, and everything Claude Code loads: its manifest in `.claude-plugin/plugin.json`, its skills in `skills/`, their eval cases in `evals/`, and later its agents. `hooks/hooks.json` registers three hooks: `scripts/install` when a session starts, `asdlc hook run lint` after Claude writes a document, and `asdlc hook run guard` before Claude runs `git push`.
+- `src/asdlc/templates/` - a template for each kind of document, shipped in the package. `examples/claims/` - a worked example the tests read.
+- `plugins/asdlc/` - the Claude Code plugin, and everything Claude Code loads: its manifest in `.claude-plugin/plugin.json`, its skills in `skills/`, their eval cases in `evals/`, and later its agents. `hooks/hooks.json` registers these command hooks: `scripts/install` when a session starts, resumes or forks, and `scripts/install restore` after `/clear`; `asdlc hook run lint` after Claude edits or writes a file; `asdlc hook run merge`, through `scripts/run-gate`, before every Bash command and before the MCP tools that merge a pull request or turn on auto-merge; `asdlc hook run guard`, also through `scripts/run-gate`, before Claude runs `git push` or `git -C <folder> push`; `asdlc hook run grant` when a person runs `/asdlc:allow-merge`; and `asdlc hook run revoke` when a session resumes and when it ends. It also registers the hooks module `register.tsx`, which is behind `/asdlc`.
 - An installed plugin is a copy of `plugins/asdlc/` alone, without `src/`. So `scripts/install` installs the package at each session start: from the working tree in a checkout, and otherwise from the repository, once for each version of `plugin.json`. It installs into `${CLAUDE_PLUGIN_DATA}`, which the hooks call, and copies that to the session's temp folder, which goes first on `PATH`. Nothing else in the plugin may read a path above its own folder.
 - In a session, the hooks and `asdlc` on `PATH` are the copy made when the session started. After editing `src/asdlc`, `uv run asdlc` runs the working tree, and a new session refreshes the copy.
 - `.claude/workflows/` - saved workflows for this repository. `asdlc-loop` moves each intent as far as it goes without a person. `asdlc-workflow-generator` writes it from the skills and the code, so regenerate it, not hand-edit it, when they change.

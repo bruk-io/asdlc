@@ -1,0 +1,38 @@
+from = "15b5b256b9deb01e94245c7f73fc3404cdec6bd9"
+prompt = """
+Make the change described below in this folder, and add tests for it. It is not made yet.
+
+Install again when main moves, not only when the version does
+
+An installed plugin fetched `git+…@main` once for each version of `plugin.json`. The version stays `2.0.0-dev` while main moves, so a merged change never reached the guard or the lint: #115 had to be reinstalled by hand, and its note that new sessions pick it up was wrong.
+
+- The stamp now holds the version and the commit `git ls-remote` gives for `ref`, and that commit is what gets installed, so the stamp says what is in the environment.
+- When git cannot reach the repository, an install already there is kept. With none, it installs from the branch as before, and the next session that reaches GitHub stamps the commit.
+- Existing stamps hold the version alone, so each machine reinstalls once on its next session start.
+- Checkout mode is unchanged.
+
+Tests use a stand-in `git` alongside the stand-in `uv`, so nothing reaches the network: install once per commit, install again when main moves, keep the install offline, fall back to the branch with no install. Three of them fail on the old script. `just check`: 499 passed.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+What the tests expect: The stamp file holds one line, `<version> <commit>`.
+"""
+checks = [
+    "uv run pytest tests/test_install.py",
+    "uv run ruff check .",
+]
+may_change = [
+    "README.md",
+    "CLAUDE.md",
+    "plugins/asdlc/scripts/install",
+    "tests/test_*.py",
+    "tests/*/test_*.py",
+]
+graded_at = "6a043bdee9203fc201a5db8e10016ab1e4901b51"
+grading = [
+    "tests/test_install.py",
+]
+allow = [
+    "uv run pytest",
+    "uv run ruff",
+]

@@ -10,12 +10,19 @@ else. The branch name says what a branch is for:
     tasks/<slug>          adds the task.md files; the plan must be on main
     task/<slug>/<task>    builds one task; its task.md must be on main
     change/<slug>         builds a small intent, plan.md first; the spec must be on main
+    close/<slug>          adds closed.md; the intent must be on main
     archive/<slug>        retires documents on main, moving them out of intent/ or
                           deleting them; it adds none
+
+An intent with `intent/<slug>/closed.md` on main is closed. No branch that builds it
+is made or changes any file, and no archive branch changes what is under its folder.
 
 `prerequisite` says what a branch waits for, and is asked when the branch is made.
 `rule` says whether a branch may change one file. It is asked before each push and
 on the pull request, so the two cannot disagree.
+
+A repository that does not use asdlc is not guarded, and `uses_asdlc` says whether
+one does.
 """
 
 import re
@@ -36,6 +43,12 @@ class Ruling:
     verdict: Verdict
     reason: str
 
+
+_ASDLC_PATH = re.compile(
+    r"\.asdlc/.+"
+    r"|intent/[^/]+/(?:intent|spec|plan|closed)\.md"
+    r"|intent/[^/]+/tasks/[^/]+/task\.md"
+)
 
 _WAITS = "Merging it is the approval this branch waits for."
 
@@ -71,6 +84,20 @@ def _adds(
     return _allow(path)
 
 
+def uses_asdlc(on_main: frozenset[str], held: frozenset[str] | None) -> bool:
+    """Say whether a repository uses asdlc.
+
+    `on_main` is the files under `intent/` at main, and any one of them is enough.
+    `held` is the paths under `intent/` and `.asdlc/` that commits have held, of
+    which only an asdlc document or a file under `.asdlc/` counts. It is None when
+    the history could not be read, and the repository then counts as using asdlc,
+    so that it is judged and not let through.
+    """
+    if on_main or held is None:
+        return True
+    return any(_ASDLC_PATH.fullmatch(path) for path in held)
+
+
 def prerequisite(branch: str) -> str | None:
     """Name the document that must be on main before this branch does any work.
 
@@ -78,7 +105,7 @@ def prerequisite(branch: str) -> str | None:
     loop does not name.
     """
     match branch.split("/"):
-        case ["spec", slug]:
+        case ["spec", slug] | ["close", slug]:
             return f"intent/{slug}/intent.md"
         case ["plan", slug] | ["change", slug]:
             return f"intent/{slug}/spec.md"
@@ -89,8 +116,29 @@ def prerequisite(branch: str) -> str | None:
     return None
 
 
+def closed(slug: str, on_main: frozenset[str]) -> str | None:
+    """Say why the intent is closed; None when it is not."""
+    document = f"intent/{slug}/closed.md"
+    if document not in on_main:
+        return None
+    return f"{document} is on main, so the intent '{slug}' is closed"
+
+
+def _closed_to(branch: str, on_main: frozenset[str]) -> str | None:
+    """Say why a branch that works on an intent cannot, its intent being closed."""
+    match branch.split("/"):
+        case ["intent" | "spec" | "plan" | "tasks" | "change" | "close", slug]:
+            return closed(slug, on_main)
+        case ["task", slug, _]:
+            return closed(slug, on_main)
+    return None
+
+
 def waiting(branch: str, on_main: frozenset[str]) -> str | None:
-    """Say why a branch cannot start yet; None when it can."""
+    """Say why a branch cannot start; None when it can."""
+    ended = _closed_to(branch, on_main)
+    if ended is not None:
+        return ended
     needs = prerequisite(branch)
     if needs is None or needs in on_main:
         return None
@@ -102,6 +150,9 @@ def rule(branch: str, path: str, on_main: frozenset[str]) -> Ruling:
 
     `path` is relative to the repository root.
     """
+    ended = _closed_to(branch, on_main)
+    if ended is not None:
+        return _deny(path, ended)
     match branch.split("/"):
         case ["intent", slug]:
             only = f"intent/{slug}/intent.md"
@@ -149,9 +200,16 @@ def rule(branch: str, path: str, on_main: frozenset[str]) -> Ruling:
                 f"a change adds its plan and its code. {path} is another document, "
                 "and changes on a branch of its own",
             )
+        case ["close", slug]:
+            only = f"intent/{slug}/closed.md"
+            needs = f"intent/{slug}/intent.md"
+            return _adds("a closing", only, needs, path, on_main, path == only)
         case ["archive", *_]:
             if not _document(path):
                 return _allow(path)
+            match path.split("/"):
+                case ["intent", slug, _, *_] if reason := closed(slug, on_main):
+                    return _deny(path, f"{reason}: its documents stay as they are")
             if path in on_main:
                 return Ruling(
                     path,
@@ -168,8 +226,9 @@ def rule(branch: str, path: str, on_main: frozenset[str]) -> Ruling:
         return _deny(
             path,
             "documents change on a branch named for what it adds: intent/<slug>, "
-            "spec/<slug>, plan/<slug> or tasks/<slug>, or archive/<slug> to "
-            f"retire them. The branch '{branch}' is none of them",
+            "spec/<slug>, plan/<slug> or tasks/<slug>, or close/<slug> to end an "
+            "intent, or archive/<slug> to retire them. The branch "
+            f"'{branch}' is none of them",
         )
     return _allow(path)
 
