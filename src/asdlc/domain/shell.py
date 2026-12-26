@@ -805,7 +805,7 @@ def programs(line: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-# What `pushes` reads a line by beside `push_folder`. It finds commands as
+# What `push_folders` reads a line by beside `push_folder`. It finds commands as
 # `parts` does, and keeps what is quoted, so that text is not taken for one.
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _ARRAY = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
