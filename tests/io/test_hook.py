@@ -7,11 +7,13 @@ import pytest
 from asdlc.io.hook import (
     FileWrite,
     GatedCall,
+    PushLine,
     RepositoryWrite,
     ShellCommand,
     Typed,
     read_file_write,
     read_gated_call,
+    read_push_lines,
     read_repository_write,
     read_session,
     read_shell_command,
@@ -216,3 +218,31 @@ def test_a_branch_that_is_not_named_is_read_as_empty(given):
     )
 
     assert read == RepositoryWrite("o", "r", "", Path("."), "", "")
+
+
+def test_the_lines_git_writes_give_each_ref_it_sends():
+    sent = (
+        f"refs/heads/a {'1' * 40} refs/heads/b {'0' * 40}\n"
+        f"HEAD@{{1 day ago}} {'2' * 40} refs/heads/c {'3' * 40}\n"
+    )
+    assert read_push_lines(io.StringIO(sent)) == (
+        PushLine("refs/heads/a", "1" * 40, "refs/heads/b", "0" * 40),
+        PushLine("HEAD@{1 day ago}", "2" * 40, "refs/heads/c", "3" * 40),
+    )
+
+
+@pytest.mark.parametrize("length", [40, 64], ids=["sha1", "sha256"])
+def test_a_local_commit_of_all_zeros_is_a_deletion(length):
+    zeros, commit = "0" * length, "1" * length
+    sent = (
+        f"(delete) {zeros} refs/heads/old {commit}\n"
+        f"refs/heads/new {commit} refs/heads/new {zeros}\n"
+    )
+    assert [line.deletion for line in read_push_lines(io.StringIO(sent))] == [
+        True,
+        False,
+    ]
+
+
+def test_a_push_that_sends_nothing_gives_no_line():
+    assert read_push_lines(io.StringIO("")) == ()

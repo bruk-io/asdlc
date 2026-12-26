@@ -723,7 +723,8 @@ def test_a_hook_that_matches_nothing_is_status_3():
     done = run("hook", "run", "nothing", input="{}")
     assert (
         done.exit_code,
-        "The hooks are: grant, guard, lint, merge, revoke, write" in done.stderr,
+        "The hooks are: grant, guard, lint, merge, pre-push, revoke, write"
+        in done.stderr,
     ) == (3, True)
     done = run("hook", "new", "nothing")
     assert (done.exit_code, "The git hooks are: pre-push" in done.stderr) == (3, True)
@@ -733,7 +734,7 @@ def test_hook_new_installs_the_git_hook_and_prints_where(repository):
     done = run("hook", "new", "pre-push", "--root", repository)
     path = repository / ".git" / "hooks" / "pre-push"
     assert (done.exit_code, done.stdout.strip()) == (0, str(path))
-    assert "\nasdlc branch check\n" in path.read_text()
+    assert "\nexec asdlc hook run pre-push\n" in path.read_text()
     assert run("hook", "new", "pre-push", "--root", repository).exit_code == 0
 
 
@@ -746,7 +747,7 @@ def test_hook_new_leaves_a_hook_it_did_not_write_unless_forced(repository):
     assert (
         run("hook", "new", "pre-push", "--force", "--root", repository).exit_code == 0
     )
-    assert "\nasdlc branch check\n" in path.read_text()
+    assert "\nexec asdlc hook run pre-push\n" in path.read_text()
 
 
 def test_the_installed_git_hook_stops_a_push_the_guard_denies(
@@ -804,20 +805,115 @@ def stand_in(folder: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize("status", [0, 1, 2, 3, 4, 130])
-@pytest.mark.parametrize("main", ["", "origin/main", "main"], ids=["no", "o", "m"])
-def test_the_git_hook_script_passes_on_every_status_but_4_with_no_main(
-    tmp_path, status, main
-):
+@pytest.mark.parametrize("status", [0, 1, 3, 4, 130])
+def test_the_git_hook_script_exits_with_the_status_of_asdlc(tmp_path, status):
     stand_in(tmp_path, "asdlc", f"exit {status}")
-    # `git rev-parse --verify --quiet <ref>` finds the one ref that is there.
-    stand_in(tmp_path, "git", f'[ "$4" = "{main}" ]')
     done = subprocess.run(
         ["/bin/sh", "-c", hook.git_hook("pre-push")],
         env={"PATH": str(tmp_path)},
         check=False,
     )
-    assert done.returncode == (0 if status == 4 and not main else status)
+    assert done.returncode == status
+
+
+def guarded_by_git(repository: Path, remote: Path) -> Path:
+    """Give the repository a remote with its main, and then the installed hook."""
+    git(remote, "init", "-q", "--bare")
+    git(repository, "remote", "add", "origin", str(remote))
+    git(repository, "push", "-q", "origin", "main")
+    run("hook", "new", "pre-push", "--root", repository)
+    if shutil.which("asdlc") is None:
+        pytest.skip("asdlc is not on PATH, so the hook would let the push through")
+    return repository
+
+
+def push(repository: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(repository), "push", "origin", *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def branches_of(remote: Path) -> list[str]:
+    return git(remote, "for-each-ref", "--format=%(refname)").split()
+
+
+@pytest.mark.parametrize(
+    ("checked_out", "refspec"),
+    [
+        (["main"], "spec/claims"),
+        (["--detach", "main"], "spec/claims"),
+        (["--detach", "spec/claims"], "HEAD:refs/heads/spec/claims"),
+        (["main"], "spec/claims:refs/heads/spec/other"),
+    ],
+    ids=["another branch", "detached HEAD", "HEAD detached", "another name"],
+)
+def test_a_real_push_is_judged_on_what_it_sends(
+    repository, tmp_path_factory, checked_out, refspec
+):
+    remote = tmp_path_factory.mktemp("remote")
+    guarded_by_git(repository, remote)
+    spec_and_code(repository)
+    git(repository, "switch", "-q", *checked_out)
+    pushed = push(repository, refspec)
+    assert pushed.returncode != 0
+    name = "spec/other" if "other" in refspec else "spec/claims"
+    assert f"the branch '{name}' changes files" in pushed.stderr
+    assert "- app.py: " in pushed.stderr
+    assert branches_of(remote) == ["refs/heads/main"]
+
+
+def test_a_real_push_names_every_branch_denied_and_every_one_unread(
+    repository, tmp_path_factory
+):
+    remote = tmp_path_factory.mktemp("remote")
+    guarded_by_git(repository, remote)
+    spec_and_code(repository)
+    git(repository, "branch", "spec/second")
+    git(repository, "switch", "-q", "--orphan", "spec/apart")
+    commit_files(repository, {"other.py": "1\n"}, "no history in common with main")
+    pushed = push(repository, "spec/claims", "spec/second", "spec/apart")
+    assert pushed.returncode != 0
+    assert "the branch 'spec/claims' changes files" in pushed.stderr
+    assert "the branch 'spec/second' changes files" in pushed.stderr
+    assert "sent to be judged as 'spec/apart'" in pushed.stderr
+    assert "could not be read" in pushed.stderr
+    assert "no merge base" in pushed.stderr
+    assert branches_of(remote) == ["refs/heads/main"]
+
+
+@pytest.mark.parametrize("head", ["spec/claims", "detached"])
+def test_a_real_deletion_and_tag_push_go_through_from_a_denied_branch(
+    repository, tmp_path_factory, head
+):
+    remote = tmp_path_factory.mktemp("remote")
+    guarded_by_git(repository, remote)
+    git(remote, "branch", "old", "main")
+    spec_and_code(repository)
+    if head == "detached":
+        git(repository, "switch", "-q", "--detach")
+    git(repository, "tag", "v1")
+    pushed = push(repository, ":old", "v1")
+    assert pushed.returncode == 0, pushed.stderr
+    assert branches_of(remote) == ["refs/heads/main", "refs/tags/v1"]
+
+
+def test_a_repository_that_uses_asdlc_and_has_no_main_can_push(
+    repository, tmp_path_factory
+):
+    remote = tmp_path_factory.mktemp("remote")
+    git(remote, "init", "-q", "--bare")
+    git(repository, "remote", "add", "origin", str(remote))
+    spec_and_code(repository)
+    git(repository, "branch", "-q", "-D", "main")
+    run("hook", "new", "pre-push", "--root", repository)
+    if shutil.which("asdlc") is None:
+        pytest.skip("asdlc is not on PATH, so the hook would let the push through")
+    pushed = push(repository, "spec/claims")
+    assert pushed.returncode == 0, pushed.stderr
+    assert branches_of(remote) == ["refs/heads/spec/claims"]
 
 
 def known_to_git(repository):

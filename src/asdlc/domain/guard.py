@@ -498,6 +498,24 @@ def sent(words: PushWords, facts: PushFacts) -> tuple[PushedRef, ...]:
     )
 
 
+def named_by_git(
+    local_ref: str, commit: str, destination: str, current: str
+) -> PushedRef:
+    """Give the ref that git names to its `pre-push` hook, for `judged`.
+
+    The local ref is a local branch when it is under `refs/heads`, or is `HEAD` or
+    `@` with a branch checked out, `current`. What is sent, and so what the diff
+    is taken of, is the `commit`. `destination` is "" for a deletion.
+    """
+    if local_ref in _HEAD_NAMES:
+        branch = current
+    elif local_ref.startswith(_HEADS):
+        branch = local_ref.removeprefix(_HEADS)
+    else:
+        branch = ""
+    return PushedRef(commit, branch, destination)
+
+
 def judged(refs: tuple[PushedRef, ...]) -> tuple[Judged, ...]:
     """List what to judge of the refs a push sends, each for `guard`.
 
