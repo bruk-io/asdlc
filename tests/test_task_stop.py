@@ -618,6 +618,20 @@ def test_code_first_on_a_task_of_size_8_is_held_back(panel, gh, pushed):
     assert held_pulls(gh)[0]["draft"] is True
 
 
+def test_code_first_on_a_task_of_size_8_with_its_plan_on_main_is_ready(remote, gh):
+    commit_files(remote, PANEL_PLAN, "plan")
+    git(remote, "push", "-q", "origin", "main")
+    done = run("task", "start", PANEL, "--root", remote)
+    assert done.exit_code == 0, done.output
+    build(remote, panel="ok = True\n")
+
+    done = stop_panel(remote)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{LINK}\tready\n"
+    assert held_pulls(gh)[0]["draft"] is False
+
+
 def test_a_plan_alone_is_pushed_for_a_person_and_no_check_is_run(panel, gh):
     checks_on_main(panel, "touch ran\n")
     commit_files(panel, PANEL_PLAN, "plan")
