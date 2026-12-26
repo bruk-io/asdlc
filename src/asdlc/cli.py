@@ -37,6 +37,7 @@ from asdlc.domain.guard import (
     Verdict,
     closed,
     guard,
+    plan_branch,
     reports_missing,
     undiffed,
     uses_asdlc,
@@ -1606,13 +1607,19 @@ def plan_new(options: Options, target: str, title: str) -> None:
     """Start a plan. Prints the file it wrote.
 
     The target is an intent's slug, for the intent's plan on its own branch; or
-    <slug>/<task>, for a task's own plan on that task's branch.
+    <slug>/<task>, for a task's own plan on that task's branch. Run on
+    change/<slug>, the intent's plan is written there.
     """
     _refuse_nested_root(options)
     slug, task = _split(target)
-    branch = f"plan/{slug}" if task is None else f"task/{slug}/{task}"
     root, ref = _repository(options)
+    branch = plan_branch(slug, task, git.current_branch(root))
     _fetched(options, must=False)
+    if branch == f"change/{slug}":
+        # The checkout is on it already, so `_on_branch` would ask nothing.
+        reason = waiting(branch, git.documents_on(root, ref))
+        if reason is not None:
+            raise _fail(reason, FAILED)
     with _putting_back(root, branch):
         _on_branch(root, ref, branch)
         if not title and task is None:

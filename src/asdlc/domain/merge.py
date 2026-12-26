@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import NamedTuple
 
-from asdlc.domain.shell import Part
+from asdlc.domain.shell import Part, split_push
 
 MAIN = "main"
 GRANT_COMMAND = "asdlc:allow-merge"
@@ -26,8 +26,6 @@ class Act(StrEnum):
 
 _ROUTE = re.compile(r"repos/.+/(pulls/[^/]+/merge|merges|git/refs/heads/main)$")
 _MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge", "mergeBranch")
-# Options of `git push` that take the word after them.
-_PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 _FILE = re.compile(r"\.[A-Za-z]*$")
 _GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")
 
@@ -102,18 +100,7 @@ def _push_moves(
     branch: str,
     destination: str,
 ) -> bool:
-    flags, positional, repo = [], [], ""
-    words = iter(args)
-    for word in words:
-        if word in _PUSH_VALUES:
-            value = next(words, "")
-            repo = value if word == "--repo" else repo
-        elif word.startswith("--repo="):
-            repo = word.removeprefix("--repo=")
-        elif word.startswith("-"):
-            flags.append(word)
-        else:
-            positional.append(word)
+    flags, positional, repo = split_push(args)
     if "--dry-run" in flags or "-n" in flags:
         return False
     if "--all" in flags or "--mirror" in flags or "--branches" in flags:
