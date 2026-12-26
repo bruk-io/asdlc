@@ -42,9 +42,11 @@ The script uses `CLAUDE_PID`. The [environment variable reference](https://code.
 
 What was checked: in a Bash tool command, `CLAUDE_PID` named a running `claude` process. What was not tried: reading it in a `SessionStart` hook; its value on Linux, in the desktop app, an IDE, a background or cloud session; and whether a session can move to another process without a `SessionStart` hook running. If it can, R2 fails for that session, so the build has to try the cases it can.
 
+The [agent view reference](https://code.claude.com/docs/en/agent-view) says one such move happens: a supervisor stops the process of a background session left unattached for an hour or more, or restarts it after an update, and the session resumes in a new process. It does not say whether a `SessionStart` hook runs then, and this was not tried (C2).
+
 ### The marker
 
-Each copy gets a file, `.asdlc-copy`, at its top. It records the folder's own name, one line for each process that uses the copy, and on Linux the host name (`uname -n`) and PID namespace (`/proc/self/ns/pid`). macOS records neither: its `TMPDIR` is taken to be local to the machine.
+Each copy gets a file, `.asdlc-copy`, at its top. It records the name of the session's folder, `asdlc-<session>`, even while the copy is still being built under another name, one line for each process that uses the copy, and on Linux the host name (`uname -n`) and PID namespace (`/proc/self/ns/pid`). macOS records neither: its `TMPDIR` is taken to be local to the machine.
 
 - When `CLAUDE_PID` is unset or not a number, the process is recorded as unknown.
 - When a start replaces a copy for the same session, the new marker keeps the old marker's process lines, leaving out processes that have exited. Two processes that share a session id are then both recorded. Replacing a copy with no marker, made since the last restart, records one unknown process.
@@ -53,7 +55,7 @@ Each copy gets a file, `.asdlc-copy`, at its top. It records the folder's own na
 
 The `find` line that removes `asdlc-*` entries more than a week old goes. After making its own copy, and inside the lock the script already takes, a start looks at each other `asdlc-*` entry in `TMPDIR`. It considers one only when it is a folder, not a link, that the current user owns, holding nothing at its top but `.asdlc-copy`, `bin` and `venv`.
 
-- A marked copy is one whose `.asdlc-copy` names the folder it is in. It is removed when the host and namespace recorded are this start's, and either it was made before the last restart, or every process line is a number that `kill -0` says is not running.
+- A marked copy is one whose `.asdlc-copy` names the folder it is in, or names it but for a `.new.XXXXXX` ending on the folder's own name. It is removed when the host and namespace recorded are this start's, and either it was made before the last restart, or every process line is a number of a process that is not running. A process counts as running when `kill -0` succeeds, `/proc/<pid>` is there, or `ps -p` finds it. `kill -0` alone is not enough: it also fails for a process another user owns.
 - An unmarked copy is one of earlier versions' layout: `bin` holds only `asdlc`, a link to `../venv/bin/asdlc`, and `venv/pyvenv.cfg` is there. It is removed when it was made before the last restart.
 - Everything else is left.
 
@@ -100,7 +102,7 @@ Each is removed by the first session start after the machine has restarted, and 
 
 Each session leaves a whole environment in `TMPDIR`. How much space that takes was not measured.
 
-Decided 2026-12-25 by the owner: keep cleaning up old session copies, and keep a copy only while it is needed, which is while an open session is using it. This replaces an agent's decision of the same day, to remove no left behind copy, which the draft proposed.
+Decided 2026-12-25 by the owner: clean up old copies unless we need them. This spec reads a copy as needed while an open session is using it, the intent's second outcome. The decision replaces an agent's decision of the same day, to remove no left behind copy, which the draft proposed.
 
 ### C2: Telling that a session is open rests on its process
 - owner: Bruk Habtu
@@ -111,7 +113,9 @@ The owner's decision (C1) needs a way to tell. The one designed here is an agent
 - A process ID that another program has taken over keeps a copy until the machine restarts.
 - With a Claude Code older than 2.1.214, copies are removed only after a restart.
 
-It can still remove a copy in use in these cases, none tried: a session that moves to another process without a start hook; a clock set forward after a copy was made, which can make the copy look older than the restart; a `TMPDIR` shared between machines on macOS; and two plugin installs with separate data folders, which do not share the lock, where one removes a dead copy while the other is replacing it. Not taken: removing copies by age, which can remove an open session's copy.
+A background session whose process the supervisor has stopped counts as ended (R4), though it can be resumed. A start elsewhere then removes its copy, which it gets again only if its resume runs a `SessionStart` hook. Background commands that Claude Code carries over to the next process may have the copy on `PATH` in the meantime.
+
+It can still remove a copy in use in these cases, none tried: a session that moves to another process without a start hook, as a restarted background session would if no hook runs; a clock set forward after a copy was made, which can make the copy look older than the restart; a `TMPDIR` shared between machines on macOS; and two plugin installs with separate data folders, which do not share the lock, where one removes a dead copy while the other is replacing it. Not taken: removing copies by age, which can remove an open session's copy.
 
 ### C3: Copies made by earlier versions are known only by their layout
 - owner: Bruk Habtu
