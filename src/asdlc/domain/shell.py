@@ -1545,8 +1545,32 @@ _SIMPLE_IN_DOUBLE = re.compile(
 )
 # What ends or starts a word, or quoting, where a reading loses its place.
 _LOSES_A_PLACE = re.compile(r"""[\s;&|()<>'#\\]""")
+# What may follow a `$(...)` outside quotes with no word of its command after it.
+_ENDS_A_COMMAND = re.compile(r"[ \t]*(?=$|[;|\n)]|&&)")
+# What is taken off a line to see the words in it, and what is between them.
+_QUOTING = str.maketrans("", "", "\"'\\")
+_BETWEEN_WORDS = re.compile(r"[\s;&|()]+")
 # A shell may drop these, or read them its own way.
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _is_operator(text: str) -> bool:
+    """Say whether quoted text would be taken for an operator without its quotes."""
+    return bool(text) and set(text) <= _BREAKS | _REDIRECTS
+
+
+def _ends_a_substitution_early(text: str) -> bool:
+    """Say whether text in single quotes would mislead the reading of its `$(...)`.
+
+    That is a double quote, which closes the quotes around the `$(...)` for
+    `shlex`, and a parenthesis with no partner, which `_substituted` counts.
+    """
+    depth = 0
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            return True
+    return bool(depth) or '"' in text
 
 
 def single_quoted(command: str) -> frozenset[int]:
@@ -1558,14 +1582,19 @@ def single_quoted(command: str) -> frozenset[int]:
     use the reading of `pushes`, which guesses at the forms left out here.
 
     Give nothing too when double quotes inside a `$(...)` that is in double
-    quotes hold a blank, an operator or a quote: the words of `parts` are split
-    there, so a command could be read apart from the one that runs its text.
+    quotes hold a blank, an operator or a quote, or single quotes there hold a double
+    quote or a parenthesis alone; when a quoted or escaped word is made only of
+    operator characters; and when a `$(...)` outside quotes has words of its
+    command after it, or a shell, `eval` or `trap` named before it. The words of
+    `parts` are split at each of these, so a command could be read apart from the
+    one that runs its text.
     """
     if _CONTROL.search(command):
         return frozenset()
     given: list[int] = []
     open_: list[str] = []  # the `"` and `$(` not yet closed, the last one last
     began: list[int] = []  # where the inside of each open `"` starts
+    bare: list[int] = []  # how many are open at each `$(` outside quotes
     at = 0
     while at < len(command):
         quoted = bool(open_) and open_[-1] == '"'
@@ -1574,21 +1603,37 @@ def single_quoted(command: str) -> frozenset[int]:
             return frozenset()
         match token.lastgroup:
             case "single":
+                held = command[at + 1 : token.end() - 1]
+                if _is_operator(held) or (began and _ends_a_substitution_early(held)):
+                    return frozenset()
                 found = _SUBSTITUTION.finditer(command, at, token.end())
                 given.extend(match.start() for match in found)
             case "double" if quoted:
                 open_.pop()
                 start = began.pop()
-                if began and _LOSES_A_PLACE.search(command, start, at):
+                if _is_operator(command[start:at]) or (
+                    began and _LOSES_A_PLACE.search(command, start, at)
+                ):
                     return frozenset()
             case "double":
                 open_.append('"')
                 began.append(token.end())
             case "open":
+                if not quoted:
+                    before = command[:at].translate(_QUOTING)
+                    if _runs_text(_BETWEEN_WORDS.split(before)):
+                        return frozenset()
+                    bare.append(len(open_))
                 open_.append("$(")
             case "close" if open_:
                 open_.pop()
+                if bare and bare[-1] == len(open_):
+                    bare.pop()
+                    if not _ENDS_A_COMMAND.match(command, token.end()):
+                        return frozenset()
             case "close" | "case":  # a `case` pattern's `)` closes no `$(`
+                return frozenset()
+            case None if token[0].startswith("\\") and _is_operator(token[0][1:]):
                 return frozenset()
         at = token.end()
     return frozenset() if open_ else frozenset(given)

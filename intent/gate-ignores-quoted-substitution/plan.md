@@ -34,6 +34,8 @@ As built, it reads only a line made of simple forms: words, quotes, `$name`, `$(
 
 It also gives nothing when double quotes inside a `$(...)` that is in double quotes hold a blank, an operator or a quote. Step 2 found that `parts` splits words there, so `bash -c "$(echo "x; git commit -m " '$(gh pr merge 5)')"` would have its mark in the message of a `git commit` that is only text `bash` runs, and R2 would not hold.
 
+For the same reason it gives nothing for a line with a quoted or escaped word made only of operator characters, such as `';'`, which would be taken for the end of a command; with words of a command after a `$(...)` that is outside quotes, or a shell, `eval` or `trap` named before one; and with a double quote, or a parenthesis alone, in single quotes in a `$(...)` that is in double quotes. Such a line is refused as before.
+
 Before writing it, see whether task `01-second-push-reading` of `push-behind-shell-syntax-seen` is on `main`, because it reads single quotes too. When it is, use the scan it wrote and give it the name and the answer above, without changing what its tests expect (C2). When it is not, that task is the one to use this scan.
 
 Tests in `tests/domain/test_shell.py`: a `$(` in single quotes is given, one in a `$(...)` in double quotes included. None is given for one outside quotes, one in double quotes, one in double quotes with single quotes inside them, one after a `'` that a backslash, double quotes, a comment or a here-document body makes ordinary, and for each line the scan cannot be sure of. None is given either for these two lines, one of each of the two forms above, so the answer is the same whether the scan follows the form or gives the empty set:
