@@ -1087,7 +1087,13 @@ def _replay(
                 before = copies.manifest(ran)
                 argv = evals.command(copies.program(root), case, plugin, limit, model)
                 status, lines, stopped = copies.run(
-                    argv, ran, env, _RUN_SECONDS, heard, started
+                    argv,
+                    ran,
+                    env,
+                    _RUN_SECONDS,
+                    heard,
+                    started,
+                    descendants=evals.descendants,
                 )
                 # A run that was stopped may not have handed over every line.
                 printed[:] = lines

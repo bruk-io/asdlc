@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 
 import pytest
@@ -422,6 +423,95 @@ def test_a_first_signal_as_a_program_is_ended_leaves_nothing(
         evals.run(["sh", "-c", script], copy, {**ENV, "PIDS": str(pids)}, 30)
 
     _assert_none_left(pids)
+
+
+# A child that moves to a group of its own, and only then says its pid.
+OWN_GROUP = (
+    "import os, sys, time; os.setpgrp(); said = sys.argv[1]; "
+    "open(said + '.part', 'w').write(str(os.getpid())); "
+    "os.replace(said + '.part', said); time.sleep(60)"
+)
+STARTS_ONE = (
+    '"$PYTHON" -c "$OWN_GROUP" "$PIDS" & while [ ! -e "$PIDS" ]; do sleep 0.02; done; '
+)
+
+
+def _children(listing, pid):
+    pairs = [tuple(map(int, line.split())) for line in listing.splitlines()]
+    found = [pid]
+    for parent in found:
+        found += [child for child, of in pairs if of == parent]
+    return tuple(found[1:])
+
+
+@pytest.fixture
+def apart(copy, tmp_path):
+    """Run a program that starts a child in a group of its own, then does `then`."""
+    pids = tmp_path / "apart"
+    env = {**ENV, "PIDS": str(pids), "PYTHON": sys.executable, "OWN_GROUP": OWN_GROUP}
+
+    def ran(then, limit=30, refused=lambda line: None):
+        argv = ["sh", "-c", f"{STARTS_ONE}{then}; wait"]
+        return evals.run(argv, copy, env, limit, refused, descendants=_children)
+
+    yield ran, lambda: int(pids.read_text())
+    if pids.exists():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(pids.read_text()), signal.SIGKILL)
+
+
+@pytest.fixture
+def bystander():
+    """Start a program that no run started."""
+    started = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    yield started
+    started.kill()
+    started.wait()
+
+
+@pytest.mark.parametrize("sent", SIGNALS)
+def test_a_signal_also_ends_a_child_in_a_group_of_its_own(
+    apart, bystander, handlers, sent
+):
+    ran, child = apart
+
+    with pytest.raises(KeyboardInterrupt), evals.interruptible():
+        ran(f"kill -{sent.value} $PPID")
+
+    assert _gone(child())
+    assert bystander.poll() is None
+
+
+@pytest.mark.parametrize(
+    ("then", "limit", "why"),
+    [("true", 5, "more than 5 seconds"), ("echo go", 30, "no")],
+    ids=["time limit", "refused line"],
+)
+def test_a_stop_also_ends_a_child_in_a_group_of_its_own(
+    apart, bystander, then, limit, why
+):
+    ran, child = apart
+
+    _, _, said = ran(then, limit, lambda line: "no" if line == "go" else None)
+
+    assert why in said
+    assert _gone(child())
+    assert bystander.poll() is None
+
+
+def test_with_no_ps_the_programs_group_is_still_killed(apart, tmp_path, monkeypatch):
+    ran, _ = apart
+    member = tmp_path / "member"
+    # Only `ps` is looked for on this: the program has the `PATH` it was given.
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    status, _, said = ran(
+        f'sleep 60 & echo $! > "{member}"; echo go',
+        refused=lambda line: "no" if line == "go" else None,
+    )
+
+    assert (status, said) == (-signal.SIGKILL, "no")
+    assert _gone(int(member.read_text()))
 
 
 @pytest.fixture

@@ -273,6 +273,28 @@ def _events(lines: Sequence[str]) -> list[dict]:
     return events
 
 
+def descendants(listing: str, pid: int) -> tuple[int, ...]:
+    """Give every process that descends from one, each parent before its children.
+
+    `listing` is what `ps -A -o pid=,ppid=` printed. A line that is not two
+    numbers is passed over. `pid` itself is not given.
+    """
+    children: dict[int, list[int]] = {}
+    for line in listing.splitlines():
+        try:
+            child, parent = map(int, line.split())
+        except ValueError:
+            continue
+        children.setdefault(parent, []).append(child)
+    # A pid used again while `ps` ran could make a circle: each is given once.
+    found, seen = [pid], {pid}
+    for parent in found:
+        new = [child for child in children.get(parent, []) if child not in seen]
+        found += new
+        seen.update(new)
+    return tuple(found[1:])
+
+
 def isolation_problem(line: str) -> str | None:
     """Say what a line of a run's output shows is not isolated; None when nothing."""
     for event in _events([line]):
