@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import NamedTuple
 
-from asdlc.domain.shell import Part
+from asdlc.domain.shell import Part, split_push
 
 MAIN = "main"
 GRANT_COMMAND = "asdlc:allow-merge"
@@ -26,8 +26,6 @@ class Act(StrEnum):
 
 _ROUTE = re.compile(r"repos/.+/(pulls/[^/]+/merge|merges|git/refs/heads/main)$")
 _MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge", "mergeBranch")
-# Options of `git push` that take the word after them.
-_PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 _FILE = re.compile(r"\.[A-Za-z]*$")
 _GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")
 
@@ -102,18 +100,7 @@ def _push_moves(
     branch: str,
     destination: str,
 ) -> bool:
-    flags, positional, repo = [], [], ""
-    words = iter(args)
-    for word in words:
-        if word in _PUSH_VALUES:
-            value = next(words, "")
-            repo = value if word == "--repo" else repo
-        elif word.startswith("--repo="):
-            repo = word.removeprefix("--repo=")
-        elif word.startswith("-"):
-            flags.append(word)
-        else:
-            positional.append(word)
+    flags, positional, repo = split_push(args)
     if "--dry-run" in flags or "-n" in flags:
         return False
     if "--all" in flags or "--mirror" in flags or "--branches" in flags:
@@ -236,15 +223,19 @@ class Checkout(NamedTuple):
 def acts(found: Sequence[Part], where: Mapping[str, Checkout]) -> tuple[Act, ...]:
     """Say what a line's commands do that needs a grant, in order.
 
-    `where` gives the checkout of each folder a command runs in. A branch
-    switched to along the line is followed, in every folder of its repository.
+    `where` gives the checkout of each folder a command runs in. A command in a
+    folder it does not hold is neither judged nor followed for a branch switch.
+    A branch switched to along the line is followed, in every folder of its
+    repository.
     """
     now = {at.root: (at.branch, at.destination) for at in where.values()}
     before: dict[str, str] = {}
     done = []
     for part in found:
-        root = where[part.folder].root if part.folder in where else ""
-        branch, destination = now.get(root, ("", ""))
+        if part.folder not in where:
+            continue
+        root = where[part.folder].root
+        branch, destination = now[root]
         if one := act(part.words, branch, destination):
             done.append(one)
         if to := _switched(list(part.words)):

@@ -1,4 +1,5 @@
-"""What GitHub knows and git does not: pull requests, their timelines and checks.
+"""What GitHub knows and git does not: pull requests, their timelines and checks,
+and what is on the `main` of a repository this one is not.
 
 Everything here goes through one program: the one the git config key `asdlc.gh`
 names, and `gh` when the key is not set. Listing and opening pull requests, and
@@ -24,6 +25,10 @@ from asdlc.io.git import Ran
 # gh fills `{owner}` and `{repo}` from the repository it runs in.
 _PULLS = "repos/{owner}/{repo}/pulls"
 _SPACE = re.compile(r"\s*")
+# What the name of an owner or a repository may hold.
+_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+# How the error for a thing that is not there ends: `gh: Not Found (HTTP 404)`.
+_NOT_FOUND = re.compile(r"HTTP 404\)?\Z")
 # How many requests are made at once when many are needed.
 _AT_ONCE = 8
 
@@ -377,3 +382,33 @@ def check_runs(
     with ThreadPoolExecutor(_AT_ONCE) as pool:
         read = list(pool.map(lambda sha: _check_runs(root, sha), asked))
     return dict(zip(asked, read, strict=True))
+
+
+def _named(name: str) -> bool:
+    """Say whether a name can be put into a route as one part of it."""
+    return bool(_NAME.fullmatch(name)) and name not in (".", "..")
+
+
+def holds_intent(root: Path, owner: str, repo: str) -> bool | None:
+    """Ask whether a repository's `main` holds `intent/`; None when not known.
+
+    The repository is the one named, not the one `root` is in. A file named
+    `intent` is not the folder. An `intent/` that is not found is a no only when
+    the repository's `main` can be read, since GitHub also says not found for a
+    repository the program may not see. Both requests are GETs.
+    """
+    if not (_named(owner) and _named(repo)):
+        return None
+    route = f"repos/{owner}/{repo}"
+    try:
+        listed = _run(root, "api", f"{route}/contents/intent?ref=main")
+        if not listed.ok:
+            if not _NOT_FOUND.search(listed.err):
+                return None
+            return False if _run(root, "api", f"{route}/branches/main").ok else None
+        found = json.loads(listed.out)
+    except ValueError:
+        return None
+    if isinstance(found, list):
+        return True if found else None
+    return False if isinstance(found, dict) else None
