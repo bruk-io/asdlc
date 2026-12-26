@@ -1671,3 +1671,26 @@ def test_a_push_inside_backticks_runs_where_the_cd_there_leads():
 
 def test_a_cd_before_backticks_still_moves_the_push_after_them():
     assert judged_folders("cd x && echo `cd y; true` && git push") == ("x",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd /t && git --git-dir=/r/.git push origin a",
+        "cd /t && git --work-tree /r push origin a",
+        "cd /t && GIT_DIR=/r/.git git push origin a",
+        "cd /t && GIT_WORK_TREE=/r git push origin a",
+        "export GIT_DIR=/r/.git; cd /t; git push origin a",
+    ],
+)
+def test_a_push_that_names_a_repository_is_judged_where_the_line_is_run_too(line):
+    found = push_folders(line)
+
+    assert {(push.folder, push.words) for push in found if push.judged} == {
+        ("", ("origin", "a")),
+        ("/t", ("origin", "a")),
+    }
+
+
+def test_a_push_after_a_cd_that_names_no_repository_is_judged_there_only():
+    assert [push.folder for push in push_folders("cd /t && git push")] == ["/t"]

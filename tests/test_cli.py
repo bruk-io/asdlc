@@ -640,6 +640,31 @@ def test_the_guard_hook_still_judges_a_push_from_the_checkout(repository, comman
     assert denied["permissionDecision"] == "deny"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd {away} && git --git-dir={repo}/.git push",
+        "cd {away} && git --git-dir {repo}/.git push origin spec/claims",
+        "cd {away} && git --git-dir={repo}/.git --work-tree={repo} push",
+        "cd {away} && git --work-tree={repo} --git-dir={repo}/.git push",
+        "cd {away} && GIT_DIR={repo}/.git git push",
+        "cd {away} && GIT_DIR={repo}/.git GIT_WORK_TREE={repo} git push",
+        "cd {away} && env GIT_DIR={repo}/.git git push",
+        "export GIT_DIR={repo}/.git && cd {away} && git push",
+        "cd {away} && git --git-dir={repo}/.git push && git push",
+    ],
+)
+def test_the_guard_hook_keeps_judging_here_when_a_repository_is_named(
+    repository, tmp_path_factory, command
+):
+    spec_and_code(repository)
+    away = tmp_path_factory.mktemp("away")
+
+    assert "- app.py: " in denial(
+        repository, command.format(away=away, repo=repository)
+    )
+
+
 def test_the_guard_hook_refuses_a_line_when_one_of_its_pushes_is_denied(
     repository, tmp_path_factory
 ):

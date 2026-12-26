@@ -1665,6 +1665,10 @@ def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
     return tuple(reading.pushes)
 
 
+# What on a line can name the repository of a push apart from where it runs.
+_NAMES_A_REPOSITORY = ("--git-dir", "--work-tree", "GIT_DIR", "GIT_WORK_TREE")
+
+
 def push_folders(command: str) -> tuple[Push, ...]:
     """Give each thing to look at for the pushes of a command line. Never raise.
 
@@ -1674,6 +1678,11 @@ def push_folders(command: str) -> tuple[Push, ...]:
     given only to have its `git -C` folder worked out. `push_folder`'s answer is
     dropped only when the second reading has read every push it could stand for.
     A line that takes too much reading gets `push_folder`'s answer alone.
+
+    On a line that holds `--git-dir`, `--work-tree`, `GIT_DIR` or
+    `GIT_WORK_TREE`, the folder a push runs in need not be its repository. Each
+    push is then also judged in its own `git -C` folder, taken from where the
+    line is run, whatever `cd` comes before it.
 
     Each line is read a second time with the `)` of a `case` pattern taken to
     close what is open, and the pushes of folders not yet given are added, with
@@ -1704,6 +1713,14 @@ def _given(
         if unjudged.dash_c:
             given.append(_as_push(unjudged)._replace(judged=False))
     given += [_as_push(push) for push in found]
+    if any(name in command.replace("\\\n", "") for name in _NAMES_A_REPOSITORY):
+        given += [
+            _as_push(push)._replace(
+                folder=push.dash_c, written="", unknown=False, moved=False
+            )
+            for push in found
+            if push.moved or push.folder != push.dash_c
+        ]
     if today is not None and not (
         any(push.dash_c == push.folder == today for push in found)
         or _read_every(command, today, found)
