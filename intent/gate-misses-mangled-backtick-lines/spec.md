@@ -43,7 +43,7 @@ What was run on `main` at ec8469e, with `gh` replaced by a stand-in that records
 - In that line the first pair holds one double quote. `_marked` puts it into the line it gives `_read`, where it is taken to open a quote that never closes, and the merge after it is not found.
 - Reading the line with no backtick marked finds the merge, but also takes the comment in ``ls `# afterwards; gh pr merge 1` `` for commands, which neither shell runs. So that reading is not used.
 - A trial of the reading below, with a simpler test for an open pair, refuses the line of R1 and none of the lines of R3.
-- In about 9 million random short lines, neither bash 3.2 nor zsh 5.9 ran `gh` for a line that the gate does not refuse today and that the trial, or the gate before pull request 586, refuses.
+- Of about 14 million random short lines that hold a backtick and a merge, about 500, repeats counted, were run by a shell and refused by the gate before pull request 586, and the trial does not refuse them. C3 gives two. The trial also refuses lines that neither shell runs: see C2.
 - In lines built as a pair, a merge and a second pair, from 214 short fillings, the trial left unrefused no line that a shell ran and the gate before pull request 586 refused.
 - The intent's forms that only zsh has were not reproduced. The intent does not give them.
 
@@ -80,9 +80,11 @@ This draft is written as if the answer is yes, since the second reading is small
 ### C2: Some lines that run no merge are newly refused
 - owner: Bruk Habtu
 
-A line with an open pair and a merge written outside the backticks can now be refused though neither shell runs it, such as `` `'`$(gh pr merge 1) ``. Each leaves a quote unclosed inside backticks, so the spec does not count it as an ordinary command. `gate-reads-backtick-commands.R2` and `gate-reads-backtick-commands.R3`, which are in force, are about backticks adding a refusal. Here the merge refused is written outside them, and backticks in quotes, behind a backslash, in a comment or in a here-document body make no pair. So both are kept. The proposal is to accept these refusals.
+A line with an open pair and a merge written outside the backticks can now be refused though neither shell runs it, such as ``=(gh pr merge 1`"`)``. Each leaves a quote unclosed inside backticks, so the spec does not count it as an ordinary command. `gate-reads-backtick-commands.R2` and `gate-reads-backtick-commands.R3`, which are in force, are about backticks adding a refusal. Here the merge refused is written outside them, and backticks in quotes, behind a backslash, in a comment or in a here-document body make no pair. So both are kept. The proposal is to accept these refusals.
 
-### C3: Only the forms that were found are restored
+### C3: Some lines the gate used to refuse are still not refused
 - owner: Bruk Habtu
 
-The second reading restores lines that an open pair hides. The intent also speaks of lines with a comment inside a pair and of forms only zsh has, without giving them. None that this reading misses was found, in trials that cannot show there is none. Reading every such line with no backtick marked would cover more, and would refuse ordinary comments in backticks, against the intent's constraint. The proposal is to keep the narrower reading.
+The second reading restores lines that an open pair hides, and not every line that pull request 586 let through. Both shells run the merge in ``$(gh pr merge 1)` # `\``, where a backslash ends the line. A trial also found ``` `# '`<<E\n# '$(gh pr merge 1) ```, with `\n` a line break, which both shells run. Neither has an open pair, and the trial refuses neither. The intent's forms that only zsh has are not given, so whether they are restored is not known.
+
+Reading every such line with no backtick marked would refuse ordinary comments in backticks, against the intent's constraint, and was not shown to catch these. The proposal is to leave them: the two shown end in a stray backslash or open a here-document that is never closed, which an ordinary command does not.
