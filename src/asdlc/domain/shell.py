@@ -943,6 +943,9 @@ class _Reading:
     pushes: list[ReadPush] = field(default_factory=list)
     where: _Where = _Where()
     offset: int = 0  # where the script being read starts in the line as given
+    # Where each backslash and line break passed over starts in the line as
+    # given. One read twice is there twice.
+    passed: list[int] = field(default_factory=list)
     commits: list[Folder] = field(default_factory=list)
     switches: tuple[Switch, ...] = ()
     committed: list[CommittedPush] = field(default_factory=list)
@@ -953,6 +956,15 @@ class _Reading:
         self.left -= characters
         if self.left < 0:
             raise _TooMuch
+
+    def note_passed(self, line: str, start: int, end: int) -> None:
+        """Note each backslash and line break from `start` to `end` of `line`.
+
+        Only for a stretch that holds them as something passed over.
+        """
+        while (start := line.find("\\\n", start, end)) >= 0:
+            self.passed.append(self.offset + start)
+            start += 2
 
 
 @dataclass
@@ -1061,6 +1073,7 @@ def _next(line: str, at: int, reading: _Reading) -> int:
     """Give where the line goes on at `at`, counting a step of the reading."""
     after = _continued(line, at)
     reading.spend(1 + after - at)
+    reading.note_passed(line, at, after)
     return after
 
 
@@ -1267,6 +1280,8 @@ def _read_commands(
                 at = after
                 continue
         operator, end = _operator(line, at)
+        if operator:  # one can be written over continued lines
+            reading.note_passed(line, at, end)
         if operator in ("<(", ">("):
             command.words.append(operator)
             command.starts.append(reading.offset + at)
@@ -1468,6 +1483,7 @@ def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int
 def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> int:
     """Give where what the `$` at `at` starts ends, reading what it runs."""
     opens = _continued(line, at + 1)
+    reading.note_passed(line, at + 1, opens)
     char = line[opens : opens + 1]
     if char == "$":
         return opens + 1
@@ -1562,14 +1578,15 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
     """
     pushed, committed = len(reading.pushes), len(reading.committed)
     commits, where = len(reading.commits), reading.where
-    switches = reading.switches
+    switches, passed = reading.switches, len(reading.passed)
     try:
         end = _read_enclosed(line, at, reading, ")")
     except ValueError:
         end = None
     if end is None or not line.startswith(")", end):
         del reading.pushes[pushed:], reading.committed[committed:]
-        del reading.commits[commits:]
+        # A `#` started no comment here, so a break in one may be noted.
+        del reading.commits[commits:], reading.passed[passed:]
         reading.switches = switches
         reading.where = where
         return None
@@ -1651,22 +1668,121 @@ class Push(NamedTuple):
     judged: bool = True  # False when the folder is only to be worked out
 
 
+class _SecondReading(NamedTuple):
+    """What the second reading of a line comes to."""
+
+    pushes: tuple[ReadPush, ...]  # those found before it stopped
+    finished: bool  # it read the line to its end
+    passed: frozenset[int]  # where each backslash and line break passed over starts
+
+
+def _second_reading(command: str, patterns: bool) -> _SecondReading:
+    """Read a line for its pushes. Never raise."""
+    reading = _Reading(patterns=patterns)
+    finished = True
+    try:
+        _read_commands(command, 0, reading, "", False)
+    except Exception:  # a fault in this reading must not lose today's answer
+        finished = False
+    return _SecondReading(tuple(reading.pushes), finished, frozenset(reading.passed))
+
+
 def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
     """Give every push of the second reading, a lone plain one included.
 
     Give nothing for a line it cannot read or that takes too much reading.
     Never raise.
     """
-    reading = _Reading(patterns=patterns)
-    try:
-        _read_commands(command, 0, reading, "", False)
-    except Exception:  # a fault in this reading must not lose today's answer
-        return ()
-    return tuple(reading.pushes)
+    found = _second_reading(command, patterns)
+    return found.pushes if found.finished else ()
 
 
 # What on a line can name the repository of a push apart from where it runs.
 _NAMES_A_REPOSITORY = ("--git-dir", "--work-tree", "GIT_DIR", "GIT_WORK_TREE")
+
+
+# A backslash and line break whose backslash is not itself escaped, after the
+# escaped backslashes before it.
+_CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
+# A `#` that can start a comment.
+_MAY_COMMENT = re.compile(r"(?:^|[ \t;&|()])#")
+
+
+def _without(command: str, places: frozenset[int]) -> str:
+    """Take out the backslash and line break at each of `places`."""
+    kept: list[str] = []
+    at = 0
+    for place in sorted(places):
+        if command.startswith("\\\n", place):
+            kept.append(command[at:place])
+            at = place + 2
+    return "".join(kept) + command[at:]
+
+
+def _joined_outside_quotes(command: str) -> str:
+    """Take out each backslash line break outside single quotes and comments.
+
+    A simple scan, which a quote in a here-document or a `$'...'` can mislead.
+    """
+    kept: list[str] = []
+    quote, before, at = "", " ", 0  # `before` is the last character kept
+    while at < len(command):
+        char = command[at]
+        if char == "\\" and quote != "'":
+            pair = command[at : at + 2]
+            if pair != "\\\n":
+                kept.append(pair)
+                before = char
+            at += 2
+            continue
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and before in _BEFORE_A_COMMENT:
+            end = command.find("\n", at)
+            end = len(command) if end < 0 else end
+            kept.append(command[at:end])
+            at = end
+            continue
+        kept.append(char)
+        before = char
+        at += 1
+    return "".join(kept)
+
+
+def _joined_but_comments(command: str) -> str:
+    """Take out each backslash line break, but not after what may be a comment."""
+
+    def joined(found: re.Match[str]) -> str:
+        start = command.rfind("\n", 0, found.start()) + 1
+        line = command[start : found.end() - 2]
+        return found[0] if _MAY_COMMENT.search(line) else found[1]
+
+    return _CONTINUATION.sub(joined, command)
+
+
+def _one_line_forms(command: str) -> tuple[str, ...]:
+    """Give each way a line with a continued push may read on one line.
+
+    Where the second reading finds a push, that is the line without the breaks
+    it passed over. A line it cannot read to its end does not say which the
+    shell drops, so three guesses are given, as no one of them is enough.
+    """
+    if "\\\n" not in command:
+        return ()
+    forms: list[str] = []
+    for patterns in (True, False):
+        found = _second_reading(command, patterns)
+        if found.pushes:
+            forms.append(_without(command, found.passed))
+        if patterns and not found.finished:
+            forms += [
+                _joined_outside_quotes(command),
+                _CONTINUATION.sub(r"\1", command),
+                _joined_but_comments(command),
+            ]
+    return tuple(form for form in dict.fromkeys(forms) if form != command)
 
 
 def push_folders(command: str) -> tuple[Push, ...]:
@@ -1679,6 +1795,11 @@ def push_folders(command: str) -> tuple[Push, ...]:
     dropped only when the second reading has read every push it could stand for.
     A line that takes too much reading gets `push_folder`'s answer alone.
 
+    A push written over continued lines is judged as written, and as well as the
+    same push written on one line: what each one-line form of the line gets is
+    added. So a continued line that takes too much reading gets more than
+    `push_folder`'s answer.
+
     On a line that holds `--git-dir`, `--work-tree`, `GIT_DIR` or
     `GIT_WORK_TREE`, the folder a push runs in need not be its repository. Each
     push is then also judged in its own `git -C` folder, taken from where the
@@ -1690,6 +1811,15 @@ def push_folders(command: str) -> tuple[Push, ...]:
     `$(case ...)` is then not plain, and `push_folder`, which splits at the `;`
     of a `case`, may see no push there.
     """
+    found = list(_of_line(command))
+    for form in _one_line_forms(command):
+        found += [push for push in _of_line(form) if push not in found]
+    today = push_folder(command)
+    return tuple(sorted(found, key=lambda push: push.folder != today))
+
+
+def _of_line(command: str) -> tuple[Push, ...]:
+    """Give what `push_folders` gives for a line, taken as it is written."""
     today = push_folder(command)
     given = _given(command, today, read_pushes(command))
     folders = {push.folder for push in given if push.judged}
