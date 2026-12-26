@@ -61,6 +61,11 @@ def write_new(path: Path, text: str) -> bool:
     return True
 
 
+def has_file(path: Path) -> bool:
+    """Say whether a file is there, without reading it."""
+    return path.is_file()
+
+
 def read_text(path: Path) -> str | None:
     """Give a file's text; None when there is no such file."""
     return path.read_text() if path.is_file() else None
@@ -77,9 +82,16 @@ def read_utf8(path: Path) -> tuple[str | None, bool]:
         return None, True
 
 
-def read_exact(path: Path) -> str | None:
-    """Give a file's text with its line endings as they are; None with no file."""
-    return path.read_bytes().decode() if path.is_file() else None
+def read_exact(path: Path) -> tuple[str | None, bool]:
+    """Give a file's text with its line endings as they are, and whether it is UTF-8.
+
+    The pair is the one `read_utf8` gives: with no file it is `(None, False)`, and
+    for one that is not UTF-8 `(None, True)`.
+    """
+    try:
+        return (path.read_bytes().decode() if path.is_file() else None), False
+    except UnicodeDecodeError:
+        return None, True
 
 
 def write_exact(path: Path, text: str) -> None:

@@ -6,11 +6,14 @@ case holds is written here.
 """
 
 import json
+import posixpath
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
+
+from asdlc.domain import shell
 
 FOLDER = ".asdlc/evals"
 RECORD = ".asdlc/eval-results.jsonl"
@@ -24,6 +27,8 @@ TOOLS = "Bash,Read,Edit,Write,Glob,Grep,Skill"
 _PASSED_ON = ("HOME", "USER", "PATH", "TMPDIR", "LANG")
 # Keys of a project's settings that would give a run more than it is meant to have.
 _WIDENS = ("allow", "defaultMode", "additionalDirectories")
+# A word holding one of these is not the name the shell looks up.
+_NOT_A_NAME = frozenset("$*?[")
 _ESCAPES = {"\\": "\\\\", '"': '\\"', "\r": "\\r"}
 
 
@@ -332,6 +337,69 @@ def outside(changed: Sequence[str], may_change: Sequence[str]) -> tuple[str, ...
             for pattern in may_change
         )
     )
+
+
+@dataclass(frozen=True)
+class Checked:
+    """How one check line of a case went.
+
+    `stopped` says why it was stopped or could not be started, and is empty when
+    it ended by itself. `tail` is the end of what it printed.
+    """
+
+    line: str
+    status: int | None
+    stopped: str
+    tail: str
+
+
+def untouched_refusal(checked: Sequence[Checked]) -> str:
+    """Say why the checks on the untouched copy refuse a case, or nothing.
+
+    A check that did not finish refuses it, and so do checks that all pass. No
+    other exit status does, 127 included: the run may be meant to create what a
+    check calls.
+    """
+    for check in checked:
+        if check.stopped:
+            why = f"`{check.line}` on the untouched copy: {check.stopped}"
+            return f"{why}: {check.tail}" if check.tail else why
+    if all(check.status == 0 for check in checked):
+        return "the checks already pass on the untouched copy"
+    return ""
+
+
+def _judged(name: str, copy: str) -> bool:
+    """Say whether a program's name is one to look up before the checks run."""
+    if name.startswith("-") or _NOT_A_NAME & set(name):
+        return False
+    if "/" not in name:
+        return True
+    # A path in the copy may be of a file the run is meant to create.
+    return posixpath.isabs(name) and not PurePosixPath(
+        posixpath.normpath(name)
+    ).is_relative_to(copy)
+
+
+def program_names(checks: Sequence[str], copy: str) -> tuple[tuple[str, str], ...]:
+    """Give each program name to look up, with the check line that names it.
+
+    `copy` is the path of the untouched copy.
+    """
+    return tuple(
+        (name, line)
+        for line in checks
+        for name in shell.programs(line)
+        if _judged(name, copy)
+    )
+
+
+def missing_refusal(named: Sequence[tuple[str, str]], found: Collection[str]) -> str:
+    """Say why a program that is not there refuses a case, or nothing."""
+    for name, line in named:
+        if name not in found:
+            return f"`{line}` names `{name}`, and there is no such program"
+    return ""
 
 
 def installed_plugin(text: str | None) -> str | None:

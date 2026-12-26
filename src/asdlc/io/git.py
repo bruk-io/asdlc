@@ -374,6 +374,18 @@ def file_at(root: Path, ref: str, path: str) -> str | None:
     return _git(root, "show", f"{ref}:{path}")
 
 
+def utf8_at(root: Path, ref: str, path: str) -> tuple[str | None, bool]:
+    """Give a file's text at a ref, and whether the file is there and is not UTF-8.
+
+    The pair is the one `files.read_utf8` gives: with no file it is `(None, False)`,
+    and for one that is not UTF-8 `(None, True)`.
+    """
+    try:
+        return file_at(root, ref, path), False
+    except UnicodeDecodeError:
+        return None, True
+
+
 def uncommitted(root: Path) -> tuple[tuple[str, ...], str | None]:
     """List the paths with a change that is not committed, or say why it cannot.
 
@@ -471,6 +483,37 @@ def switch_from_remote(root: Path, branch: str) -> bool:
         return False
     _git(root, "branch", "--quiet", f"--set-upstream-to={remote}", branch)
     return True
+
+
+def switch_at(root: Path, branch: str, ref: str) -> bool:
+    """Put a local branch at `ref` with no upstream and switch to it.
+
+    The branch may be the one that is checked out. False when git refuses the
+    switch, which leaves the branch where it was. An upstream the branch had is
+    removed after the switch, where git can write its configuration: see
+    `switch_from_remote`.
+    """
+    made = _git(root, "switch", "--quiet", "--no-track", "--force-create", branch, ref)
+    if made is None:
+        return False
+    _git(root, "branch", "--quiet", "--unset-upstream", branch)
+    return True
+
+
+def move_branch(root: Path, branch: str, commit: str) -> bool:
+    """Move a local branch that is not checked out to a commit.
+
+    False when git refuses, as it does for a branch a worktree has checked out.
+    """
+    return _git(root, "branch", "--quiet", "--force", branch, commit) is not None
+
+
+def move_checkout(root: Path, commit: str) -> bool:
+    """Move the checked-out branch to a commit, keeping what is not committed.
+
+    False when git refuses, as it does rather than write over a change.
+    """
+    return _git(root, "reset", "--quiet", "--keep", commit) is not None
 
 
 def lacks(root: Path, branch: str, ref: str) -> bool:

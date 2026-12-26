@@ -6,7 +6,7 @@ does what they answer. A start, a resume and a stop read the same facts, and eac
 one function that decides: `start`, `resume` and `stop`.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -58,6 +58,7 @@ class Found:
     # main lacks. None when there is no such branch.
     left: tuple[Commit, ...] | None
     left_merge: bool  # the local branch holds a merge commit the remote's main lacks
+    stale: bool  # there is a local branch, and the remote's main has a commit it lacks
     # What a resume decides from, and a start does not.
     behind: bool  # the remote's branch for the task has a commit the local one lacks
     merging: bool  # a merge is in progress in the checkout
@@ -91,7 +92,8 @@ class Start:
 
     task: Task
     reuse: bool  # switch to the branch a start that was cut short left
-    started: bool  # that branch has its start commit already
+    started: bool  # the branch is used with the start commit it has already
+    stale: bool  # that branch is behind main: put it at main's commit first
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,55 @@ class Resume:
     replace: bool  # put the local branch at the remote's commit, and merge nothing
     pull: Pull | None  # the task's open pull request; None: a draft is opened
     merge: bool  # merge the remote's branch into the local one
+
+
+def _lands(refspec: str, branch: str) -> bool:
+    """Say whether a fetch refspec brings a branch to `origin/<branch>`."""
+    source, _, destination = refspec.removeprefix("+").partition(":")
+    for name in (f"refs/heads/{branch}", branch):
+        before, star, after = source.partition("*")
+        if not star:
+            matched = name == source
+        else:
+            matched = (
+                len(name) >= len(before) + len(after)
+                and name.startswith(before)
+                and name.endswith(after)
+            )
+        if not matched:
+            continue
+        middle = name[len(before) : len(name) - len(after)] if star else ""
+        if destination.replace("*", middle) == f"refs/remotes/origin/{branch}":
+            return True
+    return False
+
+
+def _excluded(refspec: str, branch: str) -> bool:
+    """Say whether a negative refspec, `^<source>`, takes a branch back."""
+    before, star, after = refspec.removeprefix("^").partition("*")
+    return any(
+        name.startswith(before) and name.endswith(after) if star else name == before
+        for name in (f"refs/heads/{branch}", branch)
+    )
+
+
+def uncovered(branches: Iterable[str], refspecs: Sequence[str]) -> tuple[str, ...]:
+    """Give the `task/` branches that no fetch refspec covers, in order.
+
+    `branches` are those under `refs/remotes/origin/`. A pruning fetch does not
+    look after the ref of a branch that is not covered.
+    """
+    negative = [one for one in refspecs if one.startswith("^")]
+    positive = [one for one in refspecs if not one.startswith("^")]
+    return tuple(
+        branch
+        for branch in sorted(branches)
+        if branch.startswith("task/")
+        and (
+            any(_excluded(one, branch) for one in negative)
+            or not any(_lands(one, branch) for one in positive)
+        )
+    )
 
 
 def start_subject(id: str) -> str:
@@ -428,8 +479,12 @@ def start(id: str, found: Found, documents: Sequence[Document]) -> Start | Refus
         )
     if reason is not None or task is None:
         return Refused(f"cannot start {id}: {reason}")
+    # A stale branch is moved to main, so it gets a new start commit there.
     return Start(
-        task, reuse=found.left is not None, started=has_start(found.left or (), id)
+        task,
+        reuse=found.left is not None,
+        started=not found.stale and has_start(found.left or (), id),
+        stale=found.stale,
     )
 
 

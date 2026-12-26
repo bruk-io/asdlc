@@ -21,6 +21,7 @@ kind: plan
 - tests/test_task_start.py
 - tests/test_task_stop.py
 - tests/test_example.py
+- tests/conftest.py
 
 ## Order of work
 

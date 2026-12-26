@@ -33,6 +33,7 @@ from asdlc.domain.build import (
     start,
     start_subject,
     stop,
+    uncovered,
     unmerged,
     unopened,
     untaken,
@@ -335,6 +336,7 @@ CLEAR = Found(
     left=None,
     behind=False,
     left_merge=False,
+    stale=False,
     merging=False,
     conflicts=(),
 )
@@ -492,6 +494,19 @@ def test_a_task_whose_branch_another_worktree_holds_is_not_started():
 def test_a_branch_a_start_left_is_used_again_and_keeps_its_start_commit():
     assert decide(left=()) == replace(decide(), reuse=True, started=False)
     assert decide(left=(START,)) == replace(decide(), reuse=True, started=True)
+
+
+@pytest.mark.parametrize("left", [(), (START,)], ids=["no start", "start commit"])
+def test_a_stale_leftover_is_moved_to_main_and_gets_a_new_start_commit(left):
+    moved = replace(decide(), reuse=True, stale=True, started=False)
+    assert decide(left=left, stale=True) == moved
+
+
+@pytest.mark.parametrize("left", [(), (START,)], ids=["no start", "start commit"])
+def test_a_leftover_that_holds_all_of_main_is_not_moved(left):
+    decided = decide(left=left, stale=False)
+    assert isinstance(decided, Start)
+    assert (decided.reuse, decided.stale) == (True, False)
 
 
 @pytest.mark.parametrize(("left", "count"), [((WORK,), 1), ((START, WORK), 2)])
@@ -1023,6 +1038,52 @@ def test_a_merge_in_progress_is_answered_before_a_checkout_git_cannot_read(decis
     decided = decision(on=BRANCH, merging=True, conflicts=("a.py",), unreadable=SAID)
     refused(decided, "a merge is in progress")
     assert decided.files == ("a.py",)
+
+
+FULL = "+refs/heads/*:refs/remotes/origin/*"
+MAIN_ONLY = "+refs/heads/main:refs/remotes/origin/main"
+HELD = ("main", "task/claims/02-panel", "task/claims/01-endpoint")
+BOTH = ("task/claims/01-endpoint", "task/claims/02-panel")
+
+
+@pytest.mark.parametrize(
+    ("refspecs", "alone"),
+    [
+        ((FULL,), ()),
+        ((MAIN_ONLY,), BOTH),
+        (
+            (
+                MAIN_ONLY,
+                "+refs/heads/task/claims/01-*:refs/remotes/origin/task/claims/01-*",
+            ),
+            ("task/claims/02-panel",),
+        ),
+        (
+            ("task/claims/01-endpoint:refs/remotes/origin/task/claims/01-endpoint",),
+            ("task/claims/02-panel",),
+        ),
+        ((FULL, "^refs/heads/task/claims/02-panel"), ("task/claims/02-panel",)),
+        ((FULL, "^refs/heads/task/*"), BOTH),
+        (("+refs/heads/*:refs/remotes/upstream/*",), BOTH),
+        (("refs/heads/task/claims/01-endpoint",), BOTH),
+    ],
+    ids=[
+        "full clone",
+        "single branch",
+        "a pattern that covers some",
+        "a short source",
+        "a negative one",
+        "a negative pattern",
+        "fetched to another place",
+        "no destination",
+    ],
+)
+def test_the_task_branches_no_fetch_refspec_covers(refspecs, alone):
+    assert uncovered(HELD, refspecs) == alone
+
+
+def test_a_branch_that_is_not_a_tasks_is_never_given():
+    assert uncovered(("main", "spec/claims", "x/task/a/01-b"), (MAIN_ONLY,)) == ()
 
 
 def decide_each(**changes: object):

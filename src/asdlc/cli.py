@@ -9,6 +9,7 @@ usage; 3 the target matched nothing; 4 there is no repository or no main to
 compare with; 130 interrupted.
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -54,7 +55,13 @@ from asdlc.domain.measures import (
     since,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
-from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
+from asdlc.domain.requirements import (
+    Requirement,
+    in_default_list,
+    lineage,
+    requirement_ids,
+    requirements,
+)
 from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
     Pull,
@@ -241,23 +248,58 @@ def _repository(options: Options) -> tuple[Path, str]:
     return found
 
 
-def _fetched(options: Options, must: bool) -> None:
-    """Fetch from the remote before a `task` command reads what is on it.
+def _drop_gone(root: Path, deadline: float) -> bool:
+    """Remove each task's ref that the fetch does not cover and the remote lacks.
+
+    Such a ref was brought in by itself, so the pruning fetch leaves it when its
+    branch is deleted, and it would go on reading as a claim. False when the
+    remote gave no answer by `deadline`, and then none is removed.
+    """
+    alone = build.uncovered(git.remote_branches(root), git.fetch_refspecs(root))
+    found = git.remote_heads(root, alone, deadline - time.monotonic())
+    if found is None:
+        return False
+    for branch in alone:
+        if branch not in found:
+            git.drop_remote_ref(root, branch)
+    return True
+
+
+def _fetched(options: Options, must: bool) -> float:
+    """Fetch from the remote before a command reads what is on it.
 
     A repository with no remote is not fetched, and that is no failure. When the
     fetch fails the command says so. With `must` it stops there, and without it
     it carries on with what was last fetched.
+
+    Give the deadline, on `time.monotonic`, that the fetch and whatever else is
+    asked of the remote before the command reads it have to share.
     """
+    deadline = time.monotonic() + git.FETCH_LIMIT
     root = git.repository(options.root)
     if root is None or not git.has_remote(root):
-        return
-    if git.fetch(root):
+        return deadline
+    if git.fetch(root) and _drop_gone(root, deadline):
         _note(options, "fetched from the remote")
-        return
+        return deadline
     failed = "could not fetch from the remote"
     if must:
         raise _fail(failed, FAILED)
     click.echo(text.warning(f"{failed}, so this is as of the last fetch"), err=True)
+    return deadline
+
+
+def _brought_in(root: Path, id: str, deadline: float) -> None:
+    """Bring the branch of the task a command names in from the remote.
+
+    The fetch before this follows the clone's settings, which in a single-branch
+    or `--depth 1` clone leave the branch out. It has until `deadline`, which it
+    shares with that fetch. A repository with no remote is not asked.
+    """
+    if not git.has_remote(root):
+        return
+    if not git.fetch_branch(root, branch_of(id), deadline - time.monotonic()):
+        raise _fail("could not fetch from the remote", FAILED)
 
 
 def _remote_library(
@@ -329,7 +371,14 @@ def _requirements(options: Options) -> tuple[Requirement, ...]:
     documents, found = _library(options)
     _warn_of(found)
     finished = done(tasks(documents, merged=_merged(options)))
-    return requirements(documents, finished, _changed(options))
+    accepted = None
+    if _main(options) is not None:
+        # Of main's findings, which are not the checkout's, only the documents
+        # that cannot be read are named, where the reader says which ref it read.
+        on_main, broken, ref = _remote_library(options)
+        _name_unreadable(broken, ref)
+        accepted = requirement_ids(on_main)
+    return requirements(documents, finished, _changed(options), accepted)
 
 
 def _split(target: str) -> tuple[str, str | None]:
@@ -389,7 +438,7 @@ def _record_start(root: Path, ref: str, slug: str, branch: str) -> None:
     The time from that commit to the one that adds `intent.md` is how long the
     intent took to capture. A branch that has a commit already has its start.
     """
-    written = files.read_text(root / scaffold.path(Kind.INTENT, slug)) is not None
+    written = files.has_file(root / scaffold.path(Kind.INTENT, slug))
     if written or git.ahead(root, ref):
         return
     if not git.commit_empty(root, f"Start intent {slug}"):
@@ -448,7 +497,7 @@ def read_start(root: Path, id: str) -> build.Found:
     slug, name = id.split("/")
     branch = f"refs/heads/{branch_of(id)}"
     document = scaffold.path(Kind.TASK, slug, name)
-    here = files.read_text(root / document) is not None
+    here = files.has_file(root / document)
     main = git.REMOTE_MAIN
     left = (
         git.commits(root, f"{main}..{branch}") if git.has_branch(root, branch) else None
@@ -468,12 +517,13 @@ def read_start(root: Path, id: str) -> build.Found:
         unreadable_documents=unreadable_documents,
         branches=git.remote_branches(root),
         merges=git.merge_subjects(root, main),
-        cut=here or git.file_at(root, f"origin/tasks/{slug}", document) is not None,
+        cut=here or document in git.documents_on(root, f"origin/tasks/{slug}"),
         on=git.current_branch(root),
         held=git.held_elsewhere(root),
         left=None if left is None else tuple(build.Commit(*row) for row in left),
         behind=left is not None and git.lacks(root, branch, theirs),
         left_merge=left is not None and git.holds_merge(root, f"{main}..{branch}"),
+        stale=left is not None and git.lacks(root, branch, main),
         merging=merging,
         conflicts=git.conflicts(root) if merging else (),
     )
@@ -492,7 +542,9 @@ def _after_losing(
     """
     if flag not in ("=", "!"):
         return (), None
-    git.fetch(root)
+    deadline = time.monotonic() + git.FETCH_LIMIT
+    if git.fetch(root):
+        _drop_gone(root, deadline)
     return _pulls(root) or (), git.remote_branch(root, branch)
 
 
@@ -504,7 +556,9 @@ def _carry_out(root: Path, start: build.Start) -> str:
     branch off the remote again, while the remote still has this start's commit.
     """
     task = start.task
-    if start.reuse:
+    if start.stale:
+        moved = git.switch_at(root, task.branch, git.REMOTE_MAIN)
+    elif start.reuse:
         moved = git.switch(root, task.branch)
     else:
         moved = git.switch_new(root, task.branch, git.REMOTE_MAIN)
@@ -598,20 +652,31 @@ def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool]:
     return link, False
 
 
-def _put_back(root: Path, position: str, branch: str, made: bool) -> None:
+def _put_back(
+    root: Path, position: str, branch: str, made: bool, commit: str = ""
+) -> None:
     """Undo a start, a resume or a `new` that failed after it moved the checkout.
 
     The checkout goes back where it was. The local branch goes when this run
-    made it, and stays when it was there before.
+    made it, and stays when it was there before: at `commit` when one is given,
+    and otherwise as the run left it.
     """
-    if position == branch:
+    if position != branch:
+        if not git.switch_back(root, position):
+            click.echo(
+                text.warning(f"could not put the checkout back on '{position}'"),
+                err=True,
+            )
+        elif made:
+            git.delete_branch(root, branch)
+    if not commit:
         return
-    if not git.switch_back(root, position):
-        click.echo(
-            text.warning(f"could not put the checkout back on '{position}'"), err=True
-        )
-    elif made:
-        git.delete_branch(root, branch)
+    if position == branch:
+        moved = git.move_checkout(root, commit)
+    else:
+        moved = git.move_branch(root, branch, commit)
+    if not moved:
+        click.echo(text.warning(f"could not put '{branch}' back at {commit}"), err=True)
 
 
 @contextmanager
@@ -743,7 +808,7 @@ def _measures(options: Options) -> tuple[Measure, ...]:
     planned = _planned(documents, _tasks(options, documents))
     evaluated = [
         Change(run.case, float(run.verdict == "passed"), int(run.at))
-        for run in _recorded(root)
+        for run in evals.counted(_recorded(root))
     ]
     return measures(
         history,
@@ -879,13 +944,19 @@ _CHECK_SECONDS = 1800
 _TAIL = 300
 
 
+def _run_check(line: str, folder: Path, env: dict[str, str]) -> evals.Checked:
+    """Run one check line in a copy."""
+    status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
+    return evals.Checked(line, status, why, " ".join(lines)[-_TAIL:])
+
+
 def _failing(folder: Path, case: evals.Case, env: dict[str, str]) -> str:
     """Run a case's checks in a copy; say which failed first, or nothing."""
     for line in case.checks:
-        status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
-        if why or status != 0:
-            tail = " ".join(lines)[-_TAIL:]
-            return f"`{line}` {why or f'exited {status}'}: {tail}"
+        check = _run_check(line, folder, env)
+        if check.stopped or check.status != 0:
+            why = check.stopped or f"exited {check.status}"
+            return f"`{line}` {why}: {check.tail}"
     return ""
 
 
@@ -909,14 +980,16 @@ def _replay(
 ) -> evals.Outcome:
     """Run one case in copies of its own, and judge what the run left.
 
-    A first copy shows the checks do not pass untouched. A second is run in. A
-    third is never touched, and says what the second started as.
+    A first copy shows the programs the checks name are there and the checks do
+    not pass untouched. A second is run in. A third is never touched, and says
+    what the second started as.
 
     The outcome is given to `append` before the copies are removed. So is the one
-    of a run interrupted after its program started and before that.
+    of a run interrupted after its program started and before that. The copies are
+    removed, or with `keep` left and named, also when it is interrupted.
     """
     env = evals.environment(os.environ)
-    up, written = False, False
+    up, written, named = False, False, False
     printed: list[str] = []
 
     def started() -> None:
@@ -938,91 +1011,126 @@ def _replay(
     def refused(why: str) -> evals.Outcome:
         return recorded(evals.Outcome(case.name, "refused", 0.0, why))
 
+    folders: list[Path] = []
+
+    def folder() -> Path:
+        # Held: a folder that was made is one that is removed.
+        with copies.held():
+            folders.append(copies.new_folder())
+        return folders[-1]
+
+    def left() -> bool:
+        # Until the three are named none holds a copy, so none of them is kept.
+        return keep and named
+
+    def remove() -> None:
+        with copies.held():
+            for made in folders:
+                copies.remove_folder(made)
+
     graded = {}
     for path in case.grading:
         content = copies.file_bytes(root, case.graded_at, path)
         if content is None:
             return refused(f"{path} is not at {case.graded_at[:7]} in this repository")
         graded[path] = content
-    clean, untouched, ran = (copies.new_folder() for _ in range(3))
     try:
         try:
-            if not copies.make_copy(root, case.start, clean):
-                return refused(
-                    f"{case.start[:7]} could not be had from this repository"
+            try:
+                clean, untouched, ran = (folder() for _ in range(3))
+                named = True
+                if not copies.make_copy(root, case.start, clean):
+                    return refused(
+                        f"{case.start[:7]} could not be had from this repository"
+                    )
+                for name in ("settings.json", "settings.local.json"):
+                    problem = evals.settings_problem(
+                        files.read_text(clean / ".claude" / name)
+                    )
+                    if problem:
+                        return refused(problem)
+                copies.copy_folder(clean, untouched)
+                _whole(untouched, clean)
+                if not copies.write_files(untouched, graded):
+                    return refused("a grading file would be written outside the copy")
+                programs = evals.program_names(case.checks, str(untouched))
+                found = copies.present([n for n, _ in programs], untouched, env)
+                if why := evals.missing_refusal(programs, found):
+                    return refused(why)
+                checked = [_run_check(line, untouched, env) for line in case.checks]
+                if why := evals.untouched_refusal(checked):
+                    return refused(why)
+                copies.copy_folder(clean, ran)
+                _whole(ran, clean)
+                before = copies.manifest(ran)
+                argv = evals.command(copies.program(root), case, plugin, limit, model)
+                status, lines, stopped = copies.run(
+                    argv, ran, env, _RUN_SECONDS, heard, started
                 )
-            for name in ("settings.json", "settings.local.json"):
-                problem = evals.settings_problem(
-                    files.read_text(clean / ".claude" / name)
-                )
-                if problem:
-                    return refused(problem)
-            copies.copy_folder(clean, untouched)
-            _whole(untouched, clean)
-            if not copies.write_files(untouched, graded):
-                return refused("a grading file would be written outside the copy")
-            if not _failing(untouched, case, env):
-                return refused("the checks already pass on the untouched copy")
-            copies.copy_folder(clean, ran)
-            _whole(ran, clean)
-            before = copies.manifest(ran)
-            argv = evals.command(copies.program(root), case, plugin, limit, model)
-            status, lines, stopped = copies.run(
-                argv, ran, env, _RUN_SECONDS, heard, started
-            )
-            # A run that was stopped may not have handed over every line.
-            printed[:] = lines
-            if keep:
-                copies.write_lines(Path(f"{ran}.jsonl"), lines)
-            if status is None:
-                return refused(stopped)
-            how = evals.ended(lines)
-            cost = limit if how.cost is None else how.cost
+                # A run that was stopped may not have handed over every line.
+                printed[:] = lines
+                if keep:
+                    copies.write_lines(Path(f"{ran}.jsonl"), lines)
+                if status is None:
+                    return refused(stopped)
+                how = evals.ended(lines)
+                cost = limit if how.cost is None else how.cost
 
-            def failed(why: str) -> evals.Outcome:
-                return recorded(
-                    evals.Outcome(case.name, "failed", cost, why, how.model)
-                )
+                def failed(why: str) -> evals.Outcome:
+                    return recorded(
+                        evals.Outcome(case.name, "failed", cost, why, how.model)
+                    )
 
-            if stopped:
-                return failed(stopped)
-            if not how.started:
-                return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
-            after = copies.manifest(ran)
-            ignored = copies.ignored(clean, [p for p in after if p not in before])
-            # What git would ignore is not judged, so it must not be there to steer a
-            # check either.
-            copies.remove_files(ran, sorted(ignored))
-            changed = [
-                p for p in {*before, *after} - ignored if before.get(p) != after.get(p)
-            ]
-            if out := evals.outside(changed, case.may_change):
-                return failed(
-                    f"it changed {', '.join(out)}, which the case does not allow"
+                if stopped:
+                    return failed(stopped)
+                if not how.started:
+                    return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
+                after = copies.manifest(ran)
+                ignored = copies.ignored(clean, [p for p in after if p not in before])
+                # What git would ignore is not judged, so it must not be there to
+                # steer a check either.
+                copies.remove_files(ran, sorted(ignored))
+                changed = [
+                    p
+                    for p in {*before, *after} - ignored
+                    if before.get(p) != after.get(p)
+                ]
+                if out := evals.outside(changed, case.may_change):
+                    return failed(
+                        f"it changed {', '.join(out)}, which the case does not allow"
+                    )
+                copies.restore_git(ran, clean)
+                _whole(ran, clean)
+                if not copies.write_files(ran, graded):
+                    return failed("a grading file would be written outside the copy")
+                if why := _failing(ran, case, env):
+                    return failed(f"{why}; {how.error}" if how.error else why)
+                return recorded(evals.Outcome(case.name, "passed", cost, "", how.model))
+            except KeyboardInterrupt:
+                # Only the first signal raises, so nothing stops this.
+                if up and not written:
+                    how = evals.ended(printed)
+                    recorded(evals.interrupted(case.name, how.cost, limit, how.model))
+                if up and keep:
+                    with contextlib.suppress(OSError):
+                        copies.write_lines(Path(f"{ran}.jsonl"), printed)
+                raise
+        finally:
+            if left():
+                kept = (
+                    f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
+                    f"the clean copy {clean} and the untouched one {untouched}"
                 )
-            copies.restore_git(ran, clean)
-            _whole(ran, clean)
-            if not copies.write_files(ran, graded):
-                return failed("a grading file would be written outside the copy")
-            if why := _failing(ran, case, env):
-                return failed(f"{why}; {how.error}" if how.error else why)
-            return recorded(evals.Outcome(case.name, "passed", cost, "", how.model))
-        except KeyboardInterrupt:
-            # Only the first signal raises, so nothing stops this.
-            if up and not written:
-                how = evals.ended(printed)
-                recorded(evals.interrupted(case.name, how.cost, limit, how.model))
-            raise
-    finally:
-        if keep:
-            kept = (
-                f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
-                f"the clean copy {clean} and the untouched one {untouched}"
-            )
-            click.echo(text.warning(kept), err=True)
-        else:
-            for folder in (clean, untouched, ran):
-                copies.remove_folder(folder)
+                # A failed write must not take the place of an interrupt.
+                with contextlib.suppress(OSError):
+                    click.echo(text.warning(kept), err=True)
+            else:
+                remove()
+    except KeyboardInterrupt:
+        # The signal can land before `remove` holds it.
+        if not left():
+            remove()
+        raise
 
 
 def _plugin(root: Path, given: Path | None) -> str:
@@ -1184,16 +1292,16 @@ def eval_show(options: Options) -> None:
 @universal
 def eval_new(options: Options, name: str, number: int) -> None:
     """Write an eval case from a merged pull request, for a person to read over."""
-    root, ref = _repository(options)
     if not scaffold.well_named(name):
         raise click.UsageError(f"'{name}' is not lowercase words joined by hyphens")
+    _fetched(options, must=False)
+    root, ref = _repository(options)
     checks = build.check_lines(git.file_at(root, ref, build.CHECKS))
     if not checks:
         raise _fail(
             f"main has no {build.CHECKS}, so there is nothing to judge a run by",
             FAILED,
         )
-    _fetched(options, must=False)
     read = github.merged_pull(root, number)
     if read is None:
         raise _fail(
@@ -1221,7 +1329,10 @@ def eval_new(options: Options, name: str, number: int) -> None:
     task = None
     if branch.startswith("task/"):
         slug, _, folder = branch.removeprefix("task/").partition("/")
-        task = git.file_at(root, start, scaffold.path(Kind.TASK, slug, folder))
+        document = scaffold.path(Kind.TASK, slug, folder)
+        task, undecodable = git.utf8_at(root, start, document)
+        if undecodable:
+            raise _fail(f"{document} at {start[:7]} is not UTF-8 text", FAILED)
     changed = git.changes_between(root, found.before, found.after)
     pull = evals.Merged(number, branch, title, body, start, found.after, changed, task)
     path = f"{evals.FOLDER}/{name}.toml"
@@ -1414,6 +1525,7 @@ def spec_new(options: Options, slug: str, title: str) -> None:
     if task is not None:
         raise click.UsageError("a spec belongs to an intent: give its slug alone")
     root, ref = _repository(options)
+    _fetched(options, must=False)
     branch = f"spec/{slug}"
     with _putting_back(root, branch):
         _on_branch(root, ref, branch)
@@ -1442,13 +1554,15 @@ def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
     root, ref = _repository(options)
     relative = scaffold.path(Kind.SPEC, slug)
     listed, undecodable = files.read_utf8(root / policies.PATH)
+    spec, spec_undecodable = files.read_exact(root / relative)
     decided = policies.spec_set(
         slug,
-        files.read_exact(root / relative),
+        spec,
         relative in git.documents_on(root, ref),
         listed,
         names,
         list_undecodable=undecodable,
+        spec_undecodable=spec_undecodable,
     )
     if isinstance(decided, policies.Refusal):
         raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
@@ -1476,6 +1590,7 @@ def plan_new(options: Options, target: str, title: str) -> None:
     slug, task = _split(target)
     branch = f"plan/{slug}" if task is None else f"task/{slug}/{task}"
     root, ref = _repository(options)
+    _fetched(options, must=False)
     with _putting_back(root, branch):
         _on_branch(root, ref, branch)
         if not title and task is None:
@@ -1576,7 +1691,7 @@ def task_start(options: Options, id: str, resume: bool) -> None:
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
     documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _note(options, f"read {len(documents)} documents at {git.REMOTE_MAIN}")
@@ -1588,13 +1703,17 @@ def task_start(options: Options, id: str, resume: bool) -> None:
         raise _fail(decided.reason, _STOPS[decided.stop])
     position = git.position(root)
     branch = decided.task.branch
+    # A start adds to a branch that was there already, so where it was is noted.
+    was = ""
+    if isinstance(decided, build.Start) and decided.reuse:
+        was = git.commit_at(root, f"refs/heads/{branch}")
     try:
         if isinstance(decided, build.Start):
             link, merged = _carry_out(root, decided), True
         else:
             link, merged = _carry_on(root, decided)
     except BaseException:
-        _put_back(root, position, branch, made=not decided.reuse)
+        _put_back(root, position, branch, made=not decided.reuse, commit=was)
         raise
     if not merged:
         left = git.conflicts(root)
@@ -1784,7 +1903,7 @@ def task_stop(options: Options, id: str, message: str) -> None:
             f"{build.MESSAGE_LIMIT}"
         )
     root = _top(options)
-    _fetched(options, must=True)
+    _brought_in(root, id, _fetched(options, must=True))
     found = read_start(root, id)
     documents, findings = library(found.texts, unreadable=found.unreadable_documents)
     _warn_of(findings, git.REMOTE_MAIN)
@@ -1872,6 +1991,7 @@ def task_new(
     if name is None:
         raise click.UsageError("a task is named <slug>/<task>")
     root, ref = _repository(options)
+    _fetched(options, must=False)
     branch = f"tasks/{slug}"
     with _putting_back(root, branch):
         _on_branch(root, ref, branch)
@@ -1917,11 +2037,7 @@ def requirement() -> None:
 def requirement_list(options: Options, everything: bool) -> None:
     """List the requirements in force: id, state, title."""
     _refuse_root(options)
-    rows = [
-        row
-        for row in _requirements(options)
-        if everything or row.standing is Standing.IN_FORCE
-    ]
+    rows = [row for row in _requirements(options) if everything or in_default_list(row)]
     _emit(
         output.listing(
             rows,
@@ -2047,6 +2163,7 @@ def branch_new(options: Options, name: str) -> None:
             f"{options.root} is not a git repository with a main branch",
             NO_REPOSITORY,
         )
+    _fetched(options, must=False)
     reason = waiting(name, git.documents_on(root, ref))
     if reason is not None:
         raise _fail(f"cannot start '{name}': {reason}", FAILED)

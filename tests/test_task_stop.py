@@ -15,11 +15,16 @@ from click.testing import CliRunner
 from asdlc.cli import cli
 from asdlc.domain.build import ROOM as COMMENT_ROOM
 from tests.conftest import (
+    NARROW,
+    UNREADABLE,
     calls,
+    clone_of,
     commit_files,
     git,
     held_pulls,
+    narrow_clone,
     pull_row,
+    ran_without_traceback,
     second_clone,
     write_pulls,
 )
@@ -684,3 +689,72 @@ def test_an_unreadable_document_on_main_refuses_and_merges_and_pushes_nothing(
     assert (head(started), theirs(started)) == before
     assert comments(gh) == []
     assert held_pulls(gh)[0]["draft"] is True
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_a_task_md_in_the_checkout_that_cannot_be_read_raises_nothing(remote, gh, make):
+    # Ignored, so it is no uncommitted change: the stop only asks what is there.
+    (remote / ".git" / "info" / "exclude").write_text("05-local/\n")
+    make(remote / "intent" / "claims" / "tasks" / "05-local" / "task.md")
+
+    done = run("task", "stop", "claims/05-local", "--root", remote)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 3, done.output
+    assert "no task 'claims/05-local' on the remote's main" in done.stderr
+
+
+def move_on(root) -> tuple[str, str]:
+    """Move main and the task's branch on from another clone; give both commits."""
+    other = clone_of(root.parent / "origin.git", root.parent / "mover")
+    commit_files(other, {"main.py": "moved = 1\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    git(other, "switch", "-q", BRANCH)
+    commit_files(other, {"theirs.py": "theirs = 1\n"}, "theirs")
+    git(other, "push", "-q", "origin", BRANCH)
+    return theirs(root, "main"), theirs(root)
+
+
+@pytest.fixture(params=NARROW)
+def narrow(request, remote, gh):
+    """A narrow clone on the branch of a task that was started in it."""
+    clone = narrow_clone(remote, request.param)
+    done = run("task", "start", ENDPOINT, "--root", clone)
+    assert done.exit_code == 0, done.output
+    return clone
+
+
+def test_a_narrow_clone_stops_the_task_it_started(narrow, gh):
+    build(narrow, status="ok = True\n")
+
+    done = stop(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{LINK}\tready\n"
+    assert theirs(narrow) == head(narrow)
+    assert held_pulls(gh)[0]["draft"] is False
+    assert "Exit status 0." in comments(gh)[0]
+
+
+def test_a_stop_in_a_narrow_clone_merges_what_the_remote_gained(narrow, gh):
+    build(narrow, status="ok = True\n")
+    main, moved = move_on(narrow)
+
+    done = stop(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{LINK}\tready\n"
+    assert theirs(narrow) == head(narrow)
+    for commit_ in (main, moved):
+        git(narrow, "merge-base", "--is-ancestor", commit_, "HEAD")
+
+
+def test_a_narrow_clone_is_refused_a_stop_once_the_branch_is_deleted(narrow, gh):
+    build(narrow, status="ok = True\n")
+    assert stop(narrow).exit_code == 0
+    git(narrow.parent / "origin.git", "branch", "-q", "-D", BRANCH)
+
+    done = stop(narrow)
+
+    assert done.exit_code == 1, done.output
+    assert "is not on the remote" in done.stderr

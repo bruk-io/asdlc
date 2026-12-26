@@ -12,12 +12,18 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
+from asdlc.io.git import fetch_branch
 from tests.conftest import (
     ACCEPTED,
+    UNREADABLE,
     calls,
     commit_files,
+    dangling,
+    folder,
     git,
+    not_utf8,
     pull_row,
+    ran_without_traceback,
     second_clone,
     task_text,
     write_pulls,
@@ -134,6 +140,7 @@ def test_a_named_folder_below_the_top_has_its_own_documents_read(
     repository, monkeypatch
 ):
     folder = nested_project(repository)
+    commit_files(repository, {}, "refunds, accepted")
     monkeypatch.chdir(folder)
     listed = run("requirement", "list", "--root", ".")
     assert listed.exit_code == 0
@@ -254,6 +261,60 @@ def test_a_root_below_the_top_counts_its_own_documents_as_documents(repository):
     git(repository, "merge", "-q", "--no-ff", "--no-edit", "change/refunds")
 
     assert states(root) == UNBUILT
+
+
+def read_as(root: Path) -> dict[str, object]:
+    """Give what the listing and `requirement show` say of `refunds.R1`."""
+
+    def out(*words: str) -> str:
+        done = run("requirement", *words, "--root", root)
+        assert done.exit_code == 0
+        return done.stdout
+
+    everything = json.loads(out("list", "--all", "--json"))
+    shown = json.loads(out("show", "refunds.R1", "--json"))
+    return {
+        "list": out("list", "-q").split(),
+        "list --json": [r["id"] for r in json.loads(out("list", "--json"))],
+        "list --all": out("list", "--all").split("\t")[1],
+        "list --all --json": [(r["state"], r["progress"]) for r in everything],
+        "show": out("show", "refunds.R1").split("state\t")[1].split("\n")[0],
+        "show --json": (shown["state"], shown["progress"]),
+    }
+
+
+def reads(state: str, listed: list[str]) -> dict[str, object]:
+    return {
+        "list": listed,
+        "list --json": listed,
+        "list --all": state,
+        "list --all --json": [(state, state)],
+        "show": state,
+        "show --json": (state, state),
+    }
+
+
+@pytest.mark.parametrize("folder", ["", "examples/one/"], ids=["top", "below"])
+def test_a_requirement_is_not_accepted_until_its_spec_is_on_main(repository, folder):
+    root = repository / folder
+    spec = f"{folder}intent/refunds/spec.md"
+    text = "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    (repository / spec).parent.mkdir(parents=True)
+    (repository / spec).write_text(text)
+    assert read_as(root) == reads("not accepted", [])
+
+    git(repository, "switch", "-q", "-c", "spec/refunds")
+    commit_files(repository, {spec: text}, "refunds spec")
+    assert read_as(root) == reads("not accepted", [])
+
+    git(repository, "switch", "-q", "main")
+    git(repository, "merge", "-q", "--no-ff", "--no-edit", "spec/refunds")
+    assert read_as(root) == reads("approved", ["refunds.R1"])
+
+
+def test_outside_a_repository_a_requirement_is_still_approved(tmp_path):
+    nested_project(tmp_path)
+    assert read_as(tmp_path / "examples" / "one") == reads("approved", ["refunds.R1"])
 
 
 def test_requirement_list_is_what_is_in_force_unless_asked(example):
@@ -890,7 +951,7 @@ def test_in_a_folder_that_is_no_repository_the_tasks_are_read_from_its_files(
     assert task_ids(tmp_path)[-1] == "claims/03-export"
 
 
-def test_only_the_task_commands_fetch(remote):
+def test_the_commands_that_only_read_or_lint_do_not_fetch(remote):
     git(second_clone(remote), "push", "-q", "origin", "main:task/claims/01-endpoint")
     for command in (
         ("intent", "list"),
@@ -905,8 +966,211 @@ def test_only_the_task_commands_fetch(remote):
     assert git(remote, "branch", "-r", "--list", "origin/task/*").strip() != ""
 
 
+# An intent the remote does not hold yet, and the documents that follow it.
+AUDIT_INTENT = {"intent/audit/intent.md": "---\nkind: intent\nauthor: a\n---\n# A\n"}
+AUDIT_SPEC = {"intent/audit/spec.md": "---\nkind: spec\n---\n# S\n### R1: one\n"}
+AUDIT_PLAN = {
+    "intent/audit/plan.md": (
+        "---\nkind: plan\n---\n# P\n## Files that change\n- a.py (new)\n"
+        "## Order of work\n### Step 1: the log\n- delivers: R1\n"
+    )
+}
+
+
+def merged_elsewhere(remote: Path, texts: dict[str, str]) -> None:
+    """Put documents on the remote's main from another clone, as a merge would."""
+    other = second_clone(remote)
+    commit_files(other, texts, "merged")
+    git(other, "push", "-q", "origin", "main")
+
+
+@pytest.mark.parametrize(
+    ("merged", "command", "branch", "written"),
+    [
+        pytest.param(
+            AUDIT_INTENT,
+            ("spec", "new", "audit"),
+            "spec/audit",
+            "intent/audit/spec.md",
+            id="spec-new",
+        ),
+        pytest.param(
+            AUDIT_INTENT | AUDIT_SPEC,
+            ("plan", "new", "audit"),
+            "plan/audit",
+            "intent/audit/plan.md",
+            id="plan-new-of-an-intent",
+        ),
+        pytest.param(
+            EXPORT,
+            ("plan", "new", "claims/03-export"),
+            "task/claims/03-export",
+            "intent/claims/tasks/03-export/plan.md",
+            id="plan-new-of-a-task",
+        ),
+    ],
+)
+def test_a_new_document_starts_on_what_was_merged_and_not_fetched(
+    remote, merged, command, branch, written
+):
+    merged_elsewhere(remote, merged)
+    done = run(*command, "--root", remote)
+    assert (done.exit_code, done.stdout) == (0, f"{written}\n"), done.output
+    assert git(remote, "branch", "--show-current").strip() == branch
+    held = git(remote, "ls-tree", "-r", "--name-only", branch).split()
+    assert set(merged) <= set(held)
+
+
+def test_task_new_cuts_from_a_plan_merged_and_not_fetched(remote):
+    merged_elsewhere(remote, AUDIT_INTENT | AUDIT_SPEC | AUDIT_PLAN)
+    done = run("task", "new", "audit/01-log", "--step", "1", "--root", remote)
+    written = "intent/audit/tasks/01-log/task.md"
+    assert (done.exit_code, done.stdout) == (0, f"{written}\n"), done.output
+    assert "delivers: [R1]" in (remote / written).read_text()
+
+
+def test_branch_new_starts_on_what_was_merged_and_not_fetched(remote):
+    merged_elsewhere(remote, AUDIT_INTENT)
+    done = run("branch", "new", "spec/audit", "--root", remote)
+    assert (done.exit_code, done.stdout) == (0, "spec/audit\n"), done.output
+    held = git(remote, "ls-tree", "-r", "--name-only", "spec/audit").split()
+    assert set(AUDIT_INTENT) <= set(held)
+
+
+FETCH_FAILED = "could not fetch from the remote, so this is as of the last fetch"
+
+
+@pytest.mark.parametrize(
+    ("fetched", "command"),
+    [
+        (AUDIT_INTENT, ("spec", "new", "audit")),
+        (AUDIT_INTENT | AUDIT_SPEC, ("plan", "new", "audit")),
+        (
+            AUDIT_INTENT | AUDIT_SPEC | AUDIT_PLAN,
+            ("task", "new", "audit/01-log", "--step", "1"),
+        ),
+        (AUDIT_INTENT, ("branch", "new", "spec/audit")),
+    ],
+)
+def test_when_the_fetch_fails_a_new_document_starts_on_what_was_last_fetched(
+    remote, fetched, command
+):
+    merged_elsewhere(remote, fetched)
+    git(remote, "fetch", "-q", "origin")
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+    done = run(*command, "--root", remote)
+    assert done.exit_code == 0, done.output
+    assert FETCH_FAILED in done.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("spec", "new", "audit"),
+        ("plan", "new", "audit"),
+        ("task", "new", "audit/01-log", "--step", "1"),
+        ("branch", "new", "spec/audit"),
+    ],
+)
+def test_when_the_fetch_fails_a_refusal_says_first_that_it_may_be_out_of_date(
+    remote, command
+):
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+    done = run(*command, "-q", "--root", remote)
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    warned, _, reason = done.stderr.partition(FETCH_FAILED)
+    assert "cannot start" not in warned
+    assert "cannot start" in reason
+
+
+@pytest.mark.parametrize(
+    ("command", "status", "stdout"),
+    [
+        (("spec", "new", "claims"), 0, "intent/claims/spec.md\n"),
+        (("plan", "new", "claims"), 1, ""),
+        (("task", "new", "claims/01-a", "--step", "1"), 1, ""),
+        (("branch", "new", "spec/claims"), 0, "spec/claims\n"),
+    ],
+)
+def test_with_no_remote_a_new_document_says_nothing_about_a_fetch(
+    repository, command, status, stdout
+):
+    done = run(*command, "-v", "--root", repository)
+    assert (done.exit_code, done.stdout) == (status, stdout), done.output
+    assert "fetch" not in done.stderr
+
+
 ENDPOINT = "task/claims/01-endpoint"
 LINK = "https://example.invalid/pull/7"
+
+
+def single_branch_clone(remote: Path, name: str) -> Path:
+    """Give a `--single-branch` clone of the `remote` fixture's origin.
+
+    Its `asdlc.gh` names a program that is not there, so no real `gh` is run.
+    """
+    folder = remote.parent / name
+    gh = f"asdlc.gh={remote.parent / 'gh' / 'gh'}"
+    origin = remote.parent / "origin.git"
+    git(remote.parent, "clone", "-q", "--single-branch", "-c", gh, origin, folder)
+    return folder
+
+
+def holding_a_deleted_branch(remote: Path) -> Path:
+    """Give a narrow clone that brought a task's branch in, since deleted."""
+    git(remote, "push", "-q", "origin", f"main:{ENDPOINT}")
+    narrow = single_branch_clone(remote, "narrow")
+    assert fetch_branch(narrow, ENDPOINT, 20) is True
+    git(remote, "push", "-q", "origin", "--delete", ENDPOINT)
+    return narrow
+
+
+def held_refs(root: Path) -> list[str]:
+    return git(root, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("task", "list"), ("task", "show", "claims/01-endpoint")],
+    ids=["list", "show"],
+)
+def test_a_narrow_clone_stops_reading_a_deleted_branch_as_a_claim(remote, command):
+    narrow = holding_a_deleted_branch(remote)
+    never = single_branch_clone(remote, "never")
+
+    assert shown_json(narrow, *command) == shown_json(never, *command)
+    assert f"refs/remotes/origin/{ENDPOINT}" not in held_refs(narrow)
+
+
+def answering_once(narrow: Path) -> None:
+    """Have the remote answer the fetch, and nothing that is asked after it."""
+    program = narrow.parent / "once.sh"
+    program.write_text(
+        '#!/bin/sh\nmkdir "$0.asked" 2>/dev/null || exit 1\nexec git-upload-pack "$@"\n'
+    )
+    program.chmod(0o755)
+    git(narrow, "config", "remote.origin.uploadpack", str(program))
+
+
+@pytest.mark.parametrize(
+    ("command", "status"),
+    [
+        (("task", "list"), 0),
+        (("task", "start", "claims/02-panel"), 1),
+    ],
+    ids=["list", "start"],
+)
+def test_no_ref_is_removed_when_the_remote_does_not_say_what_it_has(
+    remote, command, status
+):
+    narrow = holding_a_deleted_branch(remote)
+    answering_once(narrow)
+
+    done = run(*command, "--root", narrow)
+
+    assert done.exit_code == status, done.output
+    assert "could not fetch from the remote" in done.stderr
+    assert f"refs/remotes/origin/{ENDPOINT}" in held_refs(narrow)
 
 
 def shown_json(root, *command: str):
@@ -1072,18 +1336,18 @@ def test_eval_list_gives_each_case_and_says_which_file_is_not_one(repository):
     assert ".asdlc/evals/b.toml" in done.stderr
 
 
-def _merged_fix(remote: Path) -> None:
+def _merged_fix(remote: Path, branch: str = "fix/a") -> None:
     """Merge a branch into main, and have `gh` answer for its pull request."""
     commit_files(remote, {".asdlc/checks": "true\n"}, "checks")
     git(remote, "push", "-q", "origin", "main")
-    git(remote, "switch", "-q", "-c", "fix/a")
+    git(remote, "switch", "-q", "-c", branch)
     commit_files(remote, {"a.py": "x", "tests/test_a.py": "y"}, "fix")
     git(remote, "switch", "-q", "main")
-    git(remote, "merge", "-q", "--no-ff", "--no-edit", "fix/a")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", branch)
     merge = git(remote, "rev-parse", "HEAD").strip()
     answer = remote.parent / "one.json"
     answer.write_text(
-        '{"head": {"ref": "fix/a"}, "title": "Fix a", "body": "Because.",'
+        f'{{"head": {{"ref": "{branch}"}}, "title": "Fix a", "body": "Because.",'
         f' "merged_at": "2026-01-01T00:00:00Z", "merge_commit_sha": "{merge}"}}'
     )
     program = remote.parent / "one-gh"
@@ -1102,6 +1366,71 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     assert (done.exit_code, done.stdout) == (0, ".asdlc/evals/fix-a.toml\n")
     assert "\t1\tMake the change described below" in listed.stdout
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
+
+
+UNFETCHED = "could not fetch from the remote, so this is as of the last fetch"
+
+
+def _case_checks(root: Path) -> list[str]:
+    """Read the check lines of the case `eval new` wrote as `fix-a`."""
+    return tomllib.loads((root / ".asdlc/evals/fix-a.toml").read_text())["checks"]
+
+
+def _push_no_checks(remote: Path) -> str:
+    """Remove `.asdlc/checks` from main, push that, and return the commit."""
+    git(remote, "rm", "-q", ".asdlc/checks")
+    git(remote, "commit", "-q", "-m", "no checks")
+    git(remote, "push", "-q", "origin", "main")
+    return git(remote, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("checks_before", ["none", "old"])
+def test_eval_new_fetches_before_it_reads_the_checks(remote, gh, checks_before):
+    if checks_before == "none":
+        stale = _push_no_checks(remote)
+    else:
+        stale = git(remote, "rev-parse", "HEAD").strip()
+    _merged_fix(remote)
+    git(remote, "update-ref", "refs/remotes/origin/main", stale)
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert _case_checks(remote) == ["true"]
+
+
+def test_eval_new_with_no_remote_reads_the_local_main_and_does_not_warn(remote, gh):
+    _merged_fix(remote)
+    git(remote, "remote", "remove", "origin")
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert _case_checks(remote) == ["true"]
+    assert "could not fetch from the remote" not in done.stderr
+
+
+def test_eval_new_goes_on_with_what_was_last_fetched_when_the_fetch_fails(remote, gh):
+    _merged_fix(remote)
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert _case_checks(remote) == ["true"]
+    assert UNFETCHED in done.stderr
+
+
+def test_eval_new_still_refuses_when_the_fetch_fails_with_no_checks(remote, gh):
+    _push_no_checks(remote)
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 1
+    assert "main has no .asdlc/checks" in done.stderr
+    assert UNFETCHED in done.stderr
+    assert not (remote / ".asdlc/evals/fix-a.toml").exists()
 
 
 def test_eval_new_prints_the_path_as_json(remote, gh):
@@ -1533,20 +1862,6 @@ def test_spec_set_with_no_main_is_status_4_and_leaves_the_file(tmp_path):
     assert spec.read_text() == "---\nkind: spec\n---\n"
 
 
-def not_utf8(entry: Path) -> None:
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_bytes(b"\xff\xfe")
-
-
-def dangling(entry: Path) -> None:
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.symlink_to("no-such-file")
-
-
-def folder(entry: Path) -> None:
-    entry.mkdir(parents=True)
-
-
 SPEC = "intent/claims/spec.md"
 
 
@@ -1588,6 +1903,23 @@ def test_requirement_list_names_what_it_cannot_read_on_stderr(tmp_path):
 
     assert (done.exit_code, done.stdout) == (0, ""), done.output
     assert f"Warning: {SPEC} cannot be read: it is not UTF-8 text\n" in done.stderr
+
+
+@pytest.mark.parametrize("words", [["list"], ["show", "refunds.R1"]])
+def test_a_requirement_command_names_what_it_cannot_read_on_main(repository, words):
+    spec = "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    commit_files(repository, {"intent/refunds/spec.md": spec}, "refunds spec")
+    not_utf8(repository / SPEC)
+    git(repository, "add", SPEC)
+    git(repository, "commit", "-q", "-m", "a spec that cannot be read")
+    (repository / SPEC).unlink()
+
+    done = run("requirement", *words, "--root", repository)
+
+    assert done.exit_code == 0, done.output
+    assert "refunds.R1" in done.stdout
+    warned = f"Warning: {SPEC} at main cannot be read: it is not UTF-8 text\n"
+    assert warned in done.stderr
 
 
 def test_spec_new_names_what_it_cannot_read_and_writes_the_spec(repository):
@@ -1648,11 +1980,6 @@ def undecodable_list(root: Path) -> None:
     listed.write_bytes(listed.read_bytes() + b"\xff\n")
 
 
-def ran_without_traceback(done) -> None:
-    assert done.exception is None or isinstance(done.exception, SystemExit)
-    assert "Traceback" not in done.output
-
-
 def test_policy_list_reports_a_list_that_is_not_utf8(tmp_path):
     undecodable_list(tmp_path)
     done = run("policy", "list", "--root", tmp_path)
@@ -1698,6 +2025,16 @@ def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
     assert ".asdlc/policies.md: [policy-list]" in context
 
 
+def test_spec_set_refuses_a_spec_that_is_not_utf8(repository):
+    spec = a_spec(repository, b"---\nkind: spec\n---\n# Spec \xff\n")
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "pii-in-logs")
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "intent/claims/spec.md" in done.stderr
+    assert spec.read_bytes() == before
+
+
 def test_task_list_names_what_it_cannot_read_on_main_and_at_which_ref(remote):
     spec = "intent/claims/spec.md"
     not_utf8(remote / spec)
@@ -1710,3 +2047,109 @@ def test_task_list_names_what_it_cannot_read_on_main_and_at_which_ref(remote):
     assert done.exit_code == 0, done.output
     assert "claims/01-endpoint\t" in done.stdout
     assert f"Warning: {spec} at origin/main cannot be read" in done.stderr
+
+
+# A document of an intent that no command below acts on.
+OTHER = "intent/other/spec.md"
+READS = [
+    ("requirement", "list"),
+    ("requirement", "show", "claims.R1"),
+    ("intent", "list"),
+    ("intent", "show", "claims"),
+    ("task", "list"),
+    ("task", "show", "claims/01-endpoint"),
+]
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+@pytest.mark.parametrize("command", READS, ids=" ".join)
+def test_a_command_that_reads_the_files_names_what_it_cannot_read(
+    tmp_path, command, make
+):
+    # No repository, so `task list` and `task show` read the files too.
+    for relative, content in ACCEPTED.items():
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text(content)
+    make(tmp_path / OTHER)
+
+    done = run(*command, "--root", tmp_path)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert f"Warning: {OTHER} cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_the_lint_hook_names_each_thing_it_cannot_read(repository, make):
+    make(repository / SPEC)
+    intent = repository / "intent" / "claims" / "intent.md"
+
+    context = lint_hook(repository, intent)["hookSpecificOutput"]["additionalContext"]
+
+    assert f"{SPEC}: [unreadable]" in context
+
+
+WRITES = [
+    ("task", "new", "claims/03-more", "--step", "1", "--size", "2"),
+    ("intent", "close", "claims"),
+]
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+@pytest.mark.parametrize("command", WRITES, ids=["task new", "intent close"])
+def test_a_command_that_writes_names_what_it_cannot_read(remote, command, make):
+    make(remote / OTHER)
+
+    done = run(*command, "--root", remote)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert f"Warning: {OTHER} cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+@pytest.mark.parametrize("noun", ["spec", "plan"])
+def test_a_new_that_looks_up_the_title_names_what_it_cannot_read(
+    repository, noun, make
+):
+    if noun == "plan":
+        commit_files(repository, {SPEC: ACCEPTED[SPEC]}, "spec")
+    make(repository / OTHER)
+
+    done = run(noun, "new", "claims", "--root", repository)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert f"Warning: {OTHER} cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_intent_new_on_an_intent_it_cannot_read_raises_nothing(repository, make):
+    entry = repository / "intent" / "slow-claims" / "intent.md"
+    make(entry)
+    root = known_to_git(repository)
+
+    done = run("intent", "new", "slow-claims", "--author", "Dana", "--root", root)
+
+    ran_without_traceback(done)
+    # A dangling link is no file, so the intent is written through it.
+    if make is dangling:
+        assert done.exit_code == 0, done.output
+    else:
+        assert done.exit_code == 1, done.output
+        assert "already exists" in done.stderr
+
+
+def test_eval_new_names_a_task_at_the_start_that_is_not_utf8(remote, gh):
+    task = "intent/claims/tasks/01-endpoint/task.md"
+    not_utf8(remote / task)
+    git(remote, "commit", "-q", "-a", "-m", "a task that is not UTF-8")
+    _merged_fix(remote, "task/claims/01-endpoint")
+    start = git(remote, "rev-parse", "HEAD^1").strip()
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert f"{task} at {start[:7]} is not UTF-8 text" in done.stderr
+    assert not (remote / ".asdlc" / "evals" / "fix-a.toml").exists()

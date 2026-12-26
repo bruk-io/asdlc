@@ -22,12 +22,19 @@ from asdlc.domain.build import Commit, Found
 from asdlc.domain.tasks import Pull
 from tests.conftest import (
     ACCEPTED,
+    NARROW,
+    UNREADABLE,
     calls,
     clone_of,
     commit_files,
+    dangling,
+    folder,
     git,
     held_pulls,
+    narrow_clone,
+    not_utf8,
     pull_row,
+    ran_without_traceback,
     second_clone,
     task_text,
     write_pulls,
@@ -138,6 +145,7 @@ def test_a_start_reads_the_remote_as_last_fetched_and_the_checkout_it_is_in(remo
     assert found.on == "elsewhere"
     assert found.held == {PANEL_BRANCH: str(tree)}
     assert found.left == (Commit(left, SUBJECT, ()),)
+    assert found.stale is False
 
     # Where the task's document is, and whether a local branch has its name.
     assert found.cut is True
@@ -180,6 +188,7 @@ def test_with_no_remote_a_start_reads_that_there_is_nothing_there(repository):
         left=None,
         behind=False,
         left_merge=False,
+        stale=False,
         merging=False,
         conflicts=(),
     )
@@ -360,6 +369,7 @@ def test_when_the_remote_will_not_give_the_branch_up_it_is_left_and_a_resume_is_
     )
     hook.chmod(0o755)
     git(remote, "branch", "--no-track", BRANCH, "origin/main")
+    was = commit(remote, BRANCH)
     gh.fail.write_text("create\n")
 
     failed(
@@ -371,9 +381,17 @@ def test_when_the_remote_will_not_give_the_branch_up_it_is_left_and_a_resume_is_
 
     assert on(remote) == "main"
     assert git(remote, "status", "--porcelain") == ""
-    assert git(remote, "log", "-1", "--format=%s", BRANCH).strip() == SUBJECT
-    assert commit(origin(remote), BRANCH) == commit(remote, BRANCH)
+    # The local branch is where it was, and the remote keeps the start commit.
+    assert commit(remote, BRANCH) == was
+    claim = git(origin(remote), "log", "-1", "--format=%s", BRANCH).strip()
+    assert claim == SUBJECT
     assert held_pulls(gh) == []
+
+    # The resume that is named brings the local branch up to the claim.
+    gh.fail.unlink()
+    assert resume(remote).exit_code == 0
+    assert on(remote) == BRANCH
+    assert commit(remote) == commit(origin(remote), BRANCH)
 
 
 def racing(loser, winner, hook: str):
@@ -453,6 +471,95 @@ def test_a_branch_a_start_left_is_used_again_with_the_start_commit_it_has(remote
     assert (on(remote), commit(remote)) == (BRANCH, left)
     assert commit(origin(remote), BRANCH) == left
     assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
+
+
+def main_moves(root) -> str:
+    """Add a commit to the remote's main from elsewhere, and give it."""
+    other = second_clone(root)
+    commit_files(other, {"dep.py": "x = 1\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    return commit(other)
+
+
+@pytest.mark.parametrize("checkout", ["main", BRANCH], ids=["main", "leftover"])
+@pytest.mark.parametrize("started", [False, True], ids=["no start", "start commit"])
+def test_a_stale_leftover_is_moved_to_the_remotes_main_and_started_there(
+    remote, gh, started: bool, checkout: str
+):
+    git(remote, "switch", "-q", "--track", "-c", BRANCH, "origin/main")
+    if started:
+        git(remote, "commit", "-q", "--allow-empty", "-m", SUBJECT)
+    was = commit(remote)
+    git(remote, "switch", "-q", checkout)
+    main = main_moves(remote)
+
+    done = start(remote)
+
+    assert done.exit_code == 0, done.output
+    assert on(remote) == BRANCH
+    assert git(remote, "rev-list", "--count", f"{BRANCH}..origin/main") == "0\n"
+    assert commit(remote, f"{BRANCH}~1") == main
+    assert commit(remote) != was
+    assert git(remote, "log", "-1", "--format=%s") == f"{SUBJECT}\n"
+    assert commit(origin(remote), BRANCH) == commit(remote)
+    upstream = git(remote, "rev-parse", "--abbrev-ref", f"{BRANCH}@{{upstream}}")
+    assert upstream == f"origin/{BRANCH}\n"
+
+
+@pytest.mark.parametrize("stale", [False, True], ids=["current", "stale"])
+@pytest.mark.parametrize("checkout", ["main", BRANCH], ids=["main", "leftover"])
+@pytest.mark.parametrize("failure", ["push", "draft", "interrupt"])
+def test_a_start_that_fails_puts_a_leftover_branch_back_at_the_commit_it_was_at(
+    remote, gh, monkeypatch, failure: str, checkout: str, stale: bool
+):
+    # A leftover with no start commit, so the start adds one before it fails.
+    git(remote, "branch", "--no-track", BRANCH, "origin/main")
+    git(remote, "switch", "-q", checkout)
+    was = commit(remote, BRANCH)
+    if stale:
+        main_moves(remote)
+    added = []
+
+    def interrupt(root, *args):
+        added.append(commit(root) != was)
+        raise KeyboardInterrupt
+
+    if failure == "push":
+        git(remote, "config", "remote.origin.pushurl", str(remote.parent / "gone.git"))
+    elif failure == "draft":
+        gh.fail.write_text("create\n")
+    else:
+        monkeypatch.setattr("asdlc.cli.github.open_draft", interrupt)
+
+    done = start(remote)
+
+    assert done.exit_code != 0, done.output
+    assert done.stdout == ""
+    assert "warning" not in done.stderr
+    assert added == ([True] if failure == "interrupt" else [])
+    assert commit(remote, BRANCH) == was
+    assert (on(remote), commit(remote)) == (checkout, was)
+    assert git(remote, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("checkout", ["main", BRANCH], ids=["main", "leftover"])
+def test_when_git_will_not_move_a_leftover_back_a_warning_names_its_commit(
+    remote, gh, checkout: str
+):
+    git(remote, "branch", "--no-track", BRANCH, "origin/main")
+    git(remote, "switch", "-q", checkout)
+    was = commit(remote, BRANCH)
+    # As the branch is pushed, something else takes git's lock on it.
+    hook = remote / ".git" / "hooks" / "pre-push"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch .git/refs/heads/{BRANCH}.lock\nexit 1\n")
+    hook.chmod(0o755)
+
+    done = start(remote)
+
+    failed(done, f"could not put '{BRANCH}' back at {was}")
+    assert on(remote) == checkout
+    assert commit(remote, f"{BRANCH}~1") == was
 
 
 def test_a_branch_with_an_unpushed_merge_commit_is_refused_and_left_as_it_was(
@@ -943,3 +1050,115 @@ def test_an_unreadable_document_on_main_refuses_and_changes_nothing(remote, gh, 
     )
     assert everything(remote, gh) == before
     assert opened(gh) == []
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_a_task_md_in_the_checkout_that_cannot_be_read_raises_nothing(remote, gh, make):
+    # Ignored, so the checkout is clean and the start gets as far as asking
+    # whether the task is there.
+    (remote / ".git" / "info" / "exclude").write_text("05-local/\n")
+    make(remote / LOCAL_FILE)
+    before = everything(remote, gh)
+
+    done = start(remote, "claims/05-local")
+
+    ran_without_traceback(done)
+    # A file that is there is a task not merged yet. Nothing else is a file.
+    if make in (dangling, folder):
+        assert done.exit_code == 3, done.output
+    else:
+        failed(done, "cannot start claims/05-local: ")
+    assert everything(remote, gh) == before
+
+
+def test_a_task_md_on_the_tasks_branch_that_is_not_utf8_raises_nothing(remote, gh):
+    breaker = second_clone(remote)
+    git(breaker, "switch", "-q", "-c", "tasks/claims")
+    not_utf8(breaker / EXPORT_FILE)
+    git(breaker, "add", "-A")
+    git(breaker, "commit", "-q", "-m", "cut a task")
+    git(breaker, "push", "-q", "origin", "tasks/claims")
+
+    done = start(remote, "claims/03-export")
+
+    ran_without_traceback(done)
+    failed(done, "cannot start claims/03-export: ")
+
+
+def move_on(remote) -> tuple[str, str]:
+    """Move main and the task's branch on from another clone; give both commits."""
+    other = clone_of(origin(remote), remote.parent / "mover")
+    commit_files(other, {"main.py": "moved = 1\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    git(other, "switch", "-q", BRANCH)
+    commit_files(other, {"theirs.py": "theirs = 1\n"}, "theirs")
+    git(other, "push", "-q", "origin", BRANCH)
+    return commit(other, "main"), commit(other, BRANCH)
+
+
+@pytest.mark.parametrize("kind", NARROW)
+def test_a_narrow_clone_resumes_the_task_it_started(remote, gh, kind):
+    narrow = narrow_clone(remote, kind)
+    refspecs = git(narrow, "config", "--get-all", "remote.origin.fetch")
+    assert start(narrow).exit_code == 0
+
+    done = resume(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{BRANCH}\t{LINK}\n"
+    assert on(narrow) == BRANCH
+    assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
+    assert git(narrow, "config", "--get-all", "remote.origin.fetch") == refspecs
+
+
+@pytest.mark.parametrize("kind", NARROW)
+def test_a_resume_in_a_narrow_clone_merges_what_the_remotes_branch_gained(
+    remote, gh, kind
+):
+    narrow = narrow_clone(remote, kind)
+    assert start(narrow).exit_code == 0
+    commit_files(narrow, {"mine.py": "mine = 1\n"}, "mine")
+    mine = commit(narrow)
+    _, theirs = move_on(remote)
+
+    done = resume(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert on(narrow) == BRANCH
+    assert {commit(narrow, "HEAD^1"), commit(narrow, "HEAD^2")} == {mine, theirs}
+    assert git(narrow, "status", "--porcelain") == ""
+    assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
+
+
+@pytest.mark.parametrize("kind", NARROW)
+def test_a_narrow_clone_is_refused_a_resume_once_the_branch_is_deleted(
+    remote, gh, kind
+):
+    narrow = narrow_clone(remote, kind)
+    assert start(narrow).exit_code == 0
+    assert resume(narrow).exit_code == 0
+    git(origin(remote), "branch", "-q", "-D", BRANCH)
+
+    failed(resume(narrow), "is not started")
+
+
+@pytest.mark.parametrize(
+    "flags", [(), ("--depth", "1", "--no-single-branch")], ids=["full", "shallow"]
+)
+def test_a_clone_of_every_branch_learns_and_forgets_each_after_a_task_command(
+    remote, gh, flags
+):
+    address = origin(remote).as_uri()
+    clone = (
+        clone_of(origin(remote), remote.parent / "every", *flags, address=address)
+        if flags
+        else remote
+    )
+    git(origin(remote), "branch", "other", "main")
+
+    assert run("task", "list", "--root", clone).exit_code == 0
+    assert git(clone, "rev-parse", "origin/other")
+
+    git(origin(remote), "branch", "-q", "-D", "other")
+    assert run("task", "list", "--root", clone).exit_code == 0
+    assert git(clone, "branch", "-r", "--list", "origin/other") == ""

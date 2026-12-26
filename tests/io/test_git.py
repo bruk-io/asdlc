@@ -345,6 +345,16 @@ def test_a_file_is_read_at_a_ref_and_is_none_when_the_ref_has_none(remote):
     assert git.file_at(remote, "origin/no-such-branch", ".asdlc/checks") is None
 
 
+def test_a_file_at_a_ref_is_told_apart_as_text_not_utf8_or_not_there(remote):
+    (remote / "notes.md").write_bytes(b"caf\xe9\n")
+    run_git(remote, "add", "-A")
+    run_git(remote, "commit", "-q", "-m", "a file that is not UTF-8")
+
+    assert git.utf8_at(remote, "main", ".asdlc/checks") == ("echo checked\n", False)
+    assert git.utf8_at(remote, "main", "notes.md") == (None, True)
+    assert git.utf8_at(remote, "main", "nothing.md") == (None, False)
+
+
 def test_a_clean_checkout_has_nothing_uncommitted(remote):
     assert git.uncommitted(remote) == ((), None)
 
@@ -428,6 +438,66 @@ def test_a_local_branch_is_deleted_merged_or_not(remote):
     assert git.delete_branch(remote, "task/claims/01-endpoint") is True
     assert git.has_branch(remote, "refs/heads/task/claims/01-endpoint") is False
     assert git.delete_branch(remote, "task/claims/01-endpoint") is False
+
+
+def test_a_branch_that_is_not_checked_out_is_moved_to_a_commit(repository):
+    was = run_git(repository, "rev-parse", "main").strip()
+    run_git(repository, "switch", "-q", "-c", "spec/claims")
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    added = run_git(repository, "rev-parse", "HEAD").strip()
+
+    assert git.move_branch(repository, "spec/claims", was) is False
+    assert git.commit_at(repository, "spec/claims") == added
+
+    run_git(repository, "switch", "-q", "main")
+    assert git.move_branch(repository, "spec/claims", was) is True
+    assert git.commit_at(repository, "spec/claims") == was
+    assert git.current_branch(repository) == "main"
+
+
+@pytest.mark.parametrize("checked_out", [False, True], ids=["elsewhere", "on it"])
+def test_a_branch_is_put_at_a_ref_and_loses_the_upstream_it_had(
+    remote, checked_out: bool
+):
+    branch = "task/claims/01-endpoint"
+    run_git(remote, "branch", "--track", branch, "origin/main")
+    other = second_clone(remote)
+    commit_files(other, {"app.py": "x = 1\n"}, "main moves on")
+    run_git(other, "push", "-q", "origin", "main")
+    run_git(remote, "fetch", "-q", "origin")
+    if checked_out:
+        run_git(remote, "switch", "-q", branch)
+
+    assert git.switch_at(remote, branch, "origin/main") is True
+
+    assert git.current_branch(remote) == branch
+    assert git.commit_at(remote, branch) == git.commit_at(remote, "origin/main")
+    assert (remote / "app.py").read_text() == "x = 1\n"
+    assert git.setting(remote, f"branch.{branch}.merge") == ""
+    # A branch with no upstream is put there too, and a ref that is not there
+    # is refused.
+    assert git.switch_at(remote, branch, "origin/main") is True
+    assert git.switch_at(remote, branch, "origin/nothing") is False
+
+
+def test_the_checked_out_branch_is_moved_unless_a_change_would_be_lost(repository):
+    was = run_git(repository, "rev-parse", "HEAD").strip()
+    commit_files(repository, {"app.py": "x = 1\n"}, "code")
+    added = run_git(repository, "rev-parse", "HEAD").strip()
+
+    # A change to the file the move would take away is not written over.
+    (repository / "app.py").write_text("x = 2\n")
+    assert git.move_checkout(repository, was) is False
+    assert git.commit_at(repository, "main") == added
+    assert (repository / "app.py").read_text() == "x = 2\n"
+
+    run_git(repository, "restore", "app.py")
+    (repository / "notes.txt").write_text("not committed\n")
+    assert git.move_checkout(repository, was) is True
+    assert git.current_branch(repository) == "main"
+    assert git.commit_at(repository, "main") == was
+    assert not (repository / "app.py").exists()
+    assert (repository / "notes.txt").read_text() == "not committed\n"
 
 
 def test_each_worktrees_branch_is_listed_with_its_folder(remote):

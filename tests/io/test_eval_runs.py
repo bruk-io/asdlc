@@ -357,12 +357,18 @@ def test_an_interrupted_run_hands_over_each_line_not_yet_handed_over(copy, handl
     def refused(line):
         handed.append(line)
         if line == "a":
+            # `printf` may write the lines in more than one write, so the
+            # interrupt waits for the marker the program makes after the last.
+            until = time.monotonic() + 20
+            while not (copy / "written").exists():
+                if time.monotonic() > until:
+                    pytest.fail("the program did not finish writing its lines")
+                time.sleep(0.01)
             signal.raise_signal(signal.SIGTERM)
             return None
         return "ignored once interrupted"
 
-    # One write, so all three are there when the first is handed over.
-    script = "printf 'a\\nb\\nc'; sleep 60"
+    script = "printf 'a\\nb\\nc'; touch written; sleep 60"
 
     with pytest.raises(KeyboardInterrupt), evals.interruptible():
         evals.run(["sh", "-c", script], copy, ENV, 30, refused)
@@ -453,3 +459,15 @@ def test_a_deleted_branch_is_reported_in_a_copy(original, second):
     (second / ".git" / "refs" / "heads" / "main").unlink()
 
     assert evals.history(second) == (None, "")
+
+
+def test_a_program_is_there_when_sh_finds_it_or_a_file_is_at_its_path(tmp_path):
+    (tmp_path / "bin").mkdir()
+    tool = tmp_path / "bin" / "tool"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    env = {"PATH": f"bin{os.pathsep}{ENV['PATH']}"}
+    there = ["cd", "if", "sh", "tool", str(tool)]
+    missing = ["jsut", str(tmp_path / "jsut"), str(tmp_path / "bin")]
+
+    assert evals.present([*there, *missing], tmp_path, env) == frozenset(there)
