@@ -250,6 +250,7 @@ def test_a_line_that_cannot_be_read_for_certain_gives_nothing(item):
         ("command one", ("command", "one")),
         ("env one", ("env", "one")),
         ("env A=1 B=2 one", ("env", "one")),
+        ("env a.b=1 npm_config_x-y=1 one", ("env", "one")),
         ("exec one", ("exec", "one")),
         ("nohup one", ("nohup", "one")),
         ("sudo one", ("sudo", "one")),

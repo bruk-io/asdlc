@@ -406,7 +406,10 @@ def _names(words: list[_Word]) -> list[str] | None:
             return None
         at += 1
         if name == "env":
-            while at < len(words) and _SET.match(words[at].text):
+            # `env` takes any word that holds `=` as an assignment.
+            while at < len(words) and not words[at].text.startswith("-"):
+                if "=" not in words[at].text:
+                    break
                 at += 1
         if name == "timeout" and at < len(words) and not words[at].text.startswith("-"):
             if words[at].expands:  # it may be more words than the duration
