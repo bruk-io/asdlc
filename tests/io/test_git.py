@@ -78,6 +78,14 @@ def test_a_diff_with_no_merge_base_gives_no_files_and_what_git_printed(repositor
     assert "no merge base" in said
 
 
+def test_a_diff_of_a_name_git_cannot_resolve_gives_no_files_and_what_git_printed(
+    repository,
+):
+    files_changed, said = git.changed_since(repository, "main", "spec/nowhere")
+    assert files_changed == ()
+    assert "spec/nowhere" in said
+
+
 def test_files_that_only_main_changed_are_not_the_branchs_changes(repository):
     run_git(repository, "switch", "-q", "-c", "spec/claims")
     commit_files(repository, {"app.py": "x = 1\n"}, "code")

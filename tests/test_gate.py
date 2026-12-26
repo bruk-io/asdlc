@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -642,3 +643,70 @@ def test_a_large_content_is_answered_well_within_the_hooks_minute(
     )
 
     assert done.returncode == status
+
+
+def write_hook() -> tuple[str, dict]:
+    """Return the matcher in hooks.json that runs `run-gate write`, and its hook."""
+    registered = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())
+    [found] = [
+        (entry["matcher"], hook)
+        for entry in registered["hooks"]["PreToolUse"]
+        for hook in entry["hooks"]
+        if hook["command"].endswith('/run-gate" write')
+    ]
+    return found
+
+
+@pytest.mark.parametrize("server", ["github", "plugin_github_github"])
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_the_write_hook_is_matched_on_a_tool_that_writes(server, tool):
+    matcher, hook = write_hook()
+
+    assert re.search(matcher, f"mcp__{server}__{tool}")
+    assert (hook["timeout"], hook["onFailure"]) == (60, "block")
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "mcp__github__get_file_contents",
+        "mcp__github__list_commits",
+        "mcp__github__pull_request_read",
+        "mcp__github__update_pull_request_branch",
+        "Write",
+        "Bash",
+    ],
+)
+def test_the_write_hook_is_not_matched_on_another_tool(tool):
+    matcher, _ = write_hook()
+
+    assert not re.search(matcher, tool)
+
+
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+@pytest.mark.parametrize(("branch", "refused"), [("main", True), ("other", False)])
+def test_the_registered_hook_and_the_installed_command_judge_a_write(
+    remote, gh, tmp_path_factory, tool, branch, refused
+):
+    gh.intent.write_text(A_LISTING)
+    data = tmp_path_factory.mktemp("data")
+    install(data, f'exec "{Path(sys.executable).parent / "asdlc"}" "$@"')
+    call = json.loads(write_call(remote, tool, branch=branch))
+    call["session_id"] = "s"
+    _, hook = write_hook()
+
+    done = subprocess.run(
+        ["/bin/sh", "-c", hook["command"]],
+        input=json.dumps(call),
+        env=environment(data),
+        capture_output=True,
+        text=True,
+    )
+
+    assert (done.returncode, done.stderr) == (0, "")
+    if refused:
+        answer = json.loads(done.stdout)["hookSpecificOutput"]
+        assert answer["permissionDecision"] == "deny"
+        assert "would move main" in answer["permissionDecisionReason"]
+    else:
+        assert done.stdout == ""

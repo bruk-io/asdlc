@@ -30,7 +30,7 @@ It gives the empty set for the whole line when it cannot be sure of the quoting:
 
 Two more forms can make a scan lose its place: the `)` of a `case` pattern inside a `$(...)`, and quoting inside backticks that stand outside single quotes. For each, the scan either follows the form as the shell does, or gives the empty set for the whole line. It never gives a `$(` that the shell runs.
 
-As built, it also gives the empty set for a line with a `${...}` that holds more than a name, a single quote inside arithmetic, `$[`, `<(` or `>(`, `=~`, a carriage return, a here-document body still to come when a word runs over a line break, or, inside a `$(...)`, a body line that starts with the delimiter and holds a `)`. Each is a place where the scan could lose its place or where the shell runs what is quoted.
+As built, it reads only a line made of simple forms: words, quotes, `$name`, `$(...)`, and `;`, `&&`, `||`, `|` or a new line between commands. It gives the empty set for any other line, so for every line with a comment, a redirect or a here-document, parentheses, braces, brackets, backticks, `$'...'`, a line continuation or the word `case`. Where this step says such a form is followed, it is given nothing instead. It is a reading of its own, not the one `pushes` uses, which guesses at those forms.
 
 Before writing it, see whether task `01-second-push-reading` of `push-behind-shell-syntax-seen` is on `main`, because it reads single quotes too. When it is, use the scan it wrote and give it the name and the answer above, without changing what its tests expect (C2). When it is not, that task is the one to use this scan.
 

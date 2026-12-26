@@ -23,14 +23,20 @@ _ESCAPED_IN_QUOTED_BACKTICKS = re.compile(r'\\([`\\$"])')
 _BEFORE_A_COMMENT = frozenset(" \t\r\n;&|()<>")
 # A command that runs another: its options that take a value, and how many
 # words of its own come before the one it runs.
-_WRAPPERS = {
+_WRAPPERS: dict[str, tuple[tuple[str, ...], int]] = {
+    "command": ((), 0),
+    "env": (("-u", "--unset"), 0),
+    "nice": (("-n", "--adjustment"), 0),
+    "sudo": (("-u", "-g"), 0),
+    "time": ((), 0),
     "timeout": (("-s", "--signal", "-k", "--kill-after"), 1),
     "xargs": (("-I", "-n", "-P", "-L", "-d"), 0),
-    "sudo": (("-u", "-g"), 0),
 }
+# The wrappers known by the last part of a path too.
+_KNOWN_BY_PATH = frozenset({"env", "nice"})
 # Words that come before the command they run.
-_BEFORE = frozenset({"!", "{", "command", "do", "else", "env", "exec", "if"})
-_BEFORE_TOO = frozenset({"nohup", "then", "time", "until", "while"})
+_BEFORE = frozenset({"!", "{", "do", "elif", "else", "exec", "if"})
+_BEFORE_TOO = frozenset({"nohup", "then", "until", "while"})
 
 # What `programs` reads a line by. It shares nothing with the reading above.
 # The longest of the operators that start alike comes first.
@@ -173,20 +179,62 @@ def _substituted(word: str) -> list[str]:
     return inside
 
 
+def _takes_the_next_word(wrapper: str, option: str) -> bool:
+    """Say whether the value of a wrapper's option is the word after it."""
+    if option in _WRAPPERS[wrapper][0]:
+        return True
+    # A group such as `-iu`. After its first `u` comes the name that is unset.
+    if wrapper != "env" or option.startswith("--"):
+        return False
+    return option.find("u") == len(option) - 1
+
+
+def _leaves_unread(wrapper: str, option: str) -> bool:
+    """Say whether an option of a wrapper keeps what follows it from being read.
+
+    `command -v` only looks a program up, and `env -C` runs it in a folder that
+    is not followed.
+    """
+    short = "" if option.startswith("--") else option[1:]
+    if wrapper == "command":
+        return bool(set("vV") & set(short))
+    if wrapper != "env":
+        return False
+    chdir = option == "--chdir" or option.startswith("--chdir=")
+    return chdir or "C" in short.partition("u")[0]
+
+
+def _after_wrapper(words: list[str], at: int, wrapper: str) -> int | None:
+    """Give where the command a wrapper runs starts; None when it is left unread.
+
+    `at` is the word after the wrapper's own name.
+    """
+    while at < len(words) and words[at].startswith("-"):
+        if _leaves_unread(wrapper, words[at]):
+            return None
+        at += 2 if _takes_the_next_word(wrapper, words[at]) else 1
+    return at + _WRAPPERS[wrapper][1]
+
+
 def _unwrapped(words: list[str]) -> list[str]:
-    """Drop what comes before the program a command runs."""
+    """Drop what comes before the program a command runs.
+
+    A wrapper whose command is left unread is dropped alone, so that its option
+    is taken for the program.
+    """
     at, before = 0, _BEFORE | _BEFORE_TOO
     while at < len(words):
         if _ASSIGNMENT.match(words[at]) or words[at] in before:
             at += 1
-        elif words[at] in _WRAPPERS:
-            values, skip = _WRAPPERS[words[at]]
-            at += 1
-            while at < len(words) and words[at].startswith("-"):
-                at += 2 if words[at] in values else 1
-            at += skip
-        else:
+            continue
+        last = words[at].rpartition("/")[2]
+        wrapper = last if last in _KNOWN_BY_PATH else words[at]
+        if wrapper not in _WRAPPERS:
             break
+        after = _after_wrapper(words, at + 1, wrapper)
+        if after is None:
+            return words[at + 1 :]
+        at = after
     return words[at:]
 
 
@@ -714,9 +762,8 @@ def programs(line: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-# What `pushes` reads a line by beside `push_folder`, and `single_quoted` by
-# itself. It finds commands as `parts` does, and keeps what is quoted, so that
-# text is not taken for one.
+# What `pushes` reads a line by beside `push_folder`. It finds commands as
+# `parts` does, and keeps what is quoted, so that text is not taken for one.
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _ARRAY = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 _ENDS_A_WORD = frozenset(" \t\r\n;&|()<>")
@@ -727,26 +774,33 @@ _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
 # out to be no arithmetic doubles the time the one inside it takes.
 _MOST_READ = 200_000
 _SUBSTITUTION = re.compile(r"\$\(")
-# A here-document delimiter whose end of the body is certain.
-_DELIMITER_NAME = re.compile(r"(['\"]?)[A-Za-z_][A-Za-z0-9_]*\1")
-# The only `${...}` whose quoting is certain: one that holds a name alone.
-_PLAIN_PARAMETER = re.compile(r"\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?])\}")
-# A word with a subscript, which the shell reads as arithmetic: what an
-# assignment sets, or in zsh what follows the `$` of a parameter.
-_SUBSCRIPTED = re.compile(r"\A[A-Za-z_]\w*\[|\$[\^=~#+]*(?:\w+|[@*#?$!-])\[")
-# An array with a subscript or a zsh glob qualifier among its elements.
-_SUBSCRIPT_OR_GLOB_IN_ARRAY = re.compile(
-    r"\A[A-Za-z_]\w*\+?=\(.*(?:\[|[^\s($<>;&|]\()", re.DOTALL
+# What can come before a `cd` that still moves the shell that reads the line.
+_KEEPS_THE_SHELL = frozenset(
+    {"!", "{", "builtin", "command", "do", "elif", "else", "if"}
+    | {"then", "time", "until", "while"}
 )
-# What a `(` or a `)` of a zsh glob group, or what else comes right before a
-# `#`, can leave it part of a word and no comment.
-_BEFORE_NO_COMMENT_IN_ZSH = frozenset("()|<>")
 
 
-class _Found(NamedTuple):
-    folder: str  # of its own last `git -C`, or ""
+class ReadPush(NamedTuple):
+    """One push as the second reading finds it, and where it runs."""
+
+    dash_c: str  # of its own last `git -C`, or ""
     plain: bool  # nothing but variable assignments comes before its `git`
     words: tuple[str, ...]  # what comes after `push`
+    folder: str  # what each `cd` before it and each `git -C` of its own add up to
+    written: str  # as the last `cd`, `pushd`, `popd` or `git -C` wrote it
+    unknown: bool  # the folder cannot be worked out
+    moved: bool  # a `cd`, `pushd` or `popd` changed where it runs
+    at: int  # where its `push` word starts in the line as given
+
+
+class _Where(NamedTuple):
+    """Where the next command of a line runs."""
+
+    folder: str = ""
+    written: str = ""
+    unknown: bool = False
+    moved: bool = False
 
 
 @dataclass
@@ -755,6 +809,7 @@ class _Command:
 
     plain: bool
     words: list[str] = field(default_factory=list)
+    starts: list[int] = field(default_factory=list)  # where each word starts
     stdin: object = None  # the here-document it is given to read, if any
 
 
@@ -776,12 +831,9 @@ class _TooMuch(Exception):
 class _Reading:
     """What the second reading of one line has found, and how much it may still do."""
 
-    # Where each `$(` in single quotes has its `$`, and whether the line holds
-    # something that keeps the quoting from being certain.
-    quoted: list[int] = field(default_factory=list)
-    unsure: bool = False
-
-    pushes: list[_Found] = field(default_factory=list)
+    pushes: list[ReadPush] = field(default_factory=list)
+    where: _Where = _Where()
+    offset: int = 0  # where the script being read starts in the line as given
     left: int = field(default_factory=lambda: _MOST_READ)
 
     def spend(self, characters: int) -> None:
@@ -789,15 +841,6 @@ class _Reading:
         self.left -= characters
         if self.left < 0:
             raise _TooMuch
-
-    def single(self, line: str, at: int, end: int) -> None:
-        """Keep where each `$(` is between a pair of single quotes."""
-        found = _SUBSTITUTION.finditer(line, at, end)
-        self.quoted.extend(match.start() for match in found)
-
-    def plain(self, char: str) -> None:
-        """Note a character read as itself. Quoting inside backticks is not followed."""
-        self.unsure = self.unsure or char == "`"
 
 
 def _next(line: str, at: int, reading: _Reading) -> int:
@@ -828,20 +871,94 @@ def _reads_its_input(words: list[str]) -> bool:
     return at >= len(words)
 
 
+def _to(where: _Where, target: str) -> _Where:
+    """Give where a `cd` or a `git -C` to `target` leads from `where`."""
+    if not target:  # neither the shell nor git moves for an empty one
+        return where
+    relative = not target.startswith(("/", "~"))
+    unknown = "$" in target or "`" in target or (where.unknown and relative)
+    return where._replace(
+        folder=_joined(where.folder, target), written=target, unknown=unknown
+    )
+
+
+def _in_this_shell(words: list[str]) -> list[str]:
+    """Drop what comes before a command that the shell runs itself."""
+    at = 0
+    while at < len(words) and (
+        words[at] in _KEEPS_THE_SHELL or _ASSIGNMENT.match(words[at])
+    ):
+        at += 1
+    return words[at:]
+
+
+def _operand(words: list[str]) -> str | None:
+    """Give the folder a `cd` or `pushd` names, past its options."""
+    at = 1
+    while at < len(words) and words[at].startswith("-") and words[at] != "-":
+        at += 1
+        if words[at - 1] == "--":
+            break
+    return words[at] if at < len(words) else None
+
+
+def _move(words: list[str], where: _Where) -> _Where:
+    """Give where the commands after this one run."""
+    words = _in_this_shell(words)
+    if not words or words[0] not in ("cd", "pushd", "popd"):
+        return where
+    name, target = words[0], _operand(words)
+    if name == "cd":
+        target = "~" if target is None else target
+        if not target:
+            return where
+        moved = _to(where, target)
+        return moved._replace(unknown=moved.unknown or target == "-", moved=True)
+    # What `pushd` and `popd` leave depends on a stack that is not followed.
+    if name == "popd" or target is None:
+        return where._replace(written=name, unknown=True, moved=True)
+    return _to(where, target)._replace(unknown=True, moved=True)
+
+
 def _add_push(command: _Command, reading: _Reading) -> None:
     """Add the push a command is, when it is one."""
     words = _unwrapped(command.words)
     if not words or words[0] != "git":
         return
-    before = command.words[: len(command.words) - len(words)]
-    folder, at = "", 1
+    skipped = len(command.words) - len(words)
+    dash_c, where, at = "", reading.where, 1
     while at < len(words) and words[at].startswith("-"):
         if words[at] == "-C" and at + 1 < len(words):
-            folder = words[at + 1]
+            dash_c = words[at + 1]
+            where = _to(where, dash_c)
         at += 2 if words[at] in ("-C", *_GIT_OPTIONS_WITH_A_VALUE) else 1
     if at < len(words) and words[at] == "push":
+        before = command.words[:skipped]
         plain = command.plain and all(_ASSIGNMENT.match(word) for word in before)
-        reading.pushes.append(_Found(folder, plain, tuple(words[at + 1 :])))
+        push = ReadPush(
+            dash_c,
+            plain,
+            tuple(words[at + 1 :]),
+            *where,
+            at=command.starts[skipped + at],
+        )
+        reading.pushes.append(push)
+
+
+def _end_command(command: _Command, reading: _Reading) -> None:
+    """Take in what a command that has been read does: push, or move."""
+    _add_push(command, reading)
+    reading.where = _move(command.words, reading.where)
+
+
+def _takes_a_folder(words: list[str], reading: _Reading) -> bool:
+    """Say whether the word after these is the folder of a `cd` or a `git -C`."""
+    if not words or words[-1] not in ("cd", "pushd", "--", "-L", "-P", "-C"):
+        return False
+    reading.spend(len(words))
+    if words[-1] == "-C":
+        return _unwrapped(words)[:1] == ["git"]
+    return _in_this_shell(words)[:1] in (["cd"], ["pushd"])
 
 
 def _read_commands(
@@ -855,7 +972,6 @@ def _read_commands(
     command = _Command(plain=not nested)
     heredocs: list[_Heredoc] = []
     redirect, descriptor, depth = "", "", 0
-    glob = 0  # the depth of the outermost open `(` that is written against a word
     while (at := _next(line, at, reading)) < len(line):
         if line[at] in " \t\r":
             at += 1
@@ -864,10 +980,6 @@ def _read_commands(
             stop = line.find("\n", at)
             stop = len(line) if stop < 0 else stop
             reading.spend(stop - at)
-            # zsh takes a `#` in or against a glob group for part of it.
-            if depth or line[at - 1 : at] in _BEFORE_NO_COMMENT_IN_ZSH:
-                if "'" in line[at:stop] or '"' in line[at:stop]:
-                    reading.unsure = True
             at = stop
             continue
         if line.startswith("((", at):
@@ -877,40 +989,33 @@ def _read_commands(
                 continue
         operator, end = _operator(line, at)
         if operator in ("<(", ">("):
-            reading.unsure = True  # what follows its `)` is still the same word
-            at = _read_commands(line, end, reading, ")", True)
             command.words.append(operator)
+            command.starts.append(reading.offset + at)
+            at = _read_commands(line, end, reading, ")", True)
         elif operator.startswith(("<", ">", "&>")):
             if command.plain:
                 reading.spend(len(command.words))
                 command.plain = not all(map(_ASSIGNMENT.match, command.words))
             redirect, at = operator, end
         elif operator:
-            _add_push(command, reading)
+            _end_command(command, reading)
             if operator == "\n":
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
                     reading.spend(end - start)
-                    if closer:  # some shells end a body at `EOF)` in a `$(...)`
-                        early = rf"^\t*{re.escape(heredoc.end)}[^\n]*\)"
-                        if re.compile(early, re.MULTILINE).search(line, start, end):
-                            reading.unsure = True
                     reader = heredoc.command
                     if reader.stdin is heredoc and _reads_its_input(reader.words):
                         rows = line[start:end].removesuffix("\n").split("\n")
                         if rows[-1].lstrip("\t") == heredoc.end:
                             rows.pop()
-                        kept = len(reading.quoted)
+                        outer = reading.offset
+                        reading.offset = outer + start
                         _read_commands("\n".join(rows), 0, reading, "", nested)
-                        del reading.quoted[kept:]  # nothing in a body is quoted
+                        reading.offset = outer
                 heredocs = []
             elif operator == "(":
                 depth += 1
-                before = line[end - 2 : end - 1] if end > 1 else ""
-                if before and before not in " \t\n;&|(<>":
-                    glob = glob or depth
             elif operator == ")" and depth:
-                glob = 0 if glob == depth else glob
                 depth -= 1
             elif operator == ")" and closer:
                 if heredocs:
@@ -919,25 +1024,9 @@ def _read_commands(
             command = _Command(plain=not nested and operator in _PLAIN_AFTER)
             redirect, at = "", end
         else:
-            start, kept = at, len(reading.quoted)
-            word, quoted, at = _read_word(line, at, reading)
-            single = len(reading.quoted) > kept  # a `$(` in single quotes
-            # The shell expands a `>&` target again, and a zsh glob qualifier
-            # can run what is quoted in it.
-            if single and (redirect == ">&" or glob):
-                reading.unsure = True
-            if _runs_a_subscript(line[start:at].replace("\\\n", ""), single):
-                reading.unsure = True
-            if redirect in ("<<", "<<-"):
-                if not _DELIMITER_NAME.fullmatch(line, start, at):
-                    reading.unsure = True
-            # A body still to come would start inside this word.
-            if heredocs and "\n" in line[start:at]:
-                reading.unsure = True
-            # The `)` of a `case` pattern would end the `$(...)` too soon, and
-            # after `=~` a `(` or a `#` is part of the pattern.
-            if (closer and word == "case" and not quoted) or word == "=~":
-                reading.unsure = True
+            start = reading.offset + at
+            whole = not redirect and _takes_a_folder(command.words, reading)
+            word, quoted, at = _read_word(line, at, reading, whole)
             if (
                 not quoted
                 and _DESCRIPTOR.fullmatch(word)
@@ -947,6 +1036,7 @@ def _read_commands(
                 continue
             if not redirect:
                 command.words.append(word)
+                command.starts.append(start)
                 continue
             if redirect.startswith("<") and descriptor in ("", "0"):
                 command.stdin = None
@@ -957,24 +1047,18 @@ def _read_commands(
             redirect, descriptor = "", ""
     if closer:
         raise ValueError("a `$(` that is not closed")
-    _add_push(command, reading)
+    _end_command(command, reading)
     return at
 
 
-def _runs_a_subscript(written: str, single: bool) -> bool:
-    """Say whether a word, as written, can lose the quoting in a subscript.
+def _read_word(
+    line: str, at: int, reading: _Reading, whole_backticks: bool
+) -> tuple[str, bool, int]:
+    """Give the word at `at`, whether any of it is quoted, and where it ends.
 
-    `single` says whether it holds a `$(` in single quotes, which the shell runs
-    in a subscript. A subscript left open holds blanks, `<<` and `#` that the
-    reading takes for its own.
+    With `whole_backticks`, a pair of backticks is part of the word, spaces and
+    all, and nothing inside it is read.
     """
-    if _SUBSCRIPTED.search(written):
-        return single or written.count("[") != written.count("]")
-    return single and _SUBSCRIPT_OR_GLOB_IN_ARRAY.match(written) is not None
-
-
-def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
-    """Give the word at `at`, whether any of it is quoted, and where it ends."""
     text, quoted = "", False
     while (at := _next(line, at, reading)) < len(line):
         char = line[at]
@@ -983,10 +1067,16 @@ def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
             text, at = text + line[at:end], end
         elif char in _ENDS_A_WORD:
             break
+        elif (
+            char == "`"
+            and whole_backticks
+            and (close := _closing_backtick(line, at + 1)) is not None
+        ):
+            reading.spend(close - at)
+            text, at = text + line[at : close + 1], close + 1
         elif char == "'":
             end = line.index("'", at + 1)
             reading.spend(end - at)
-            reading.single(line, at + 1, end)
             text, quoted, at = text + line[at + 1 : end], True, end + 1
         elif char == '"':
             inside, at = _read_double_quoted(line, at + 1, reading)
@@ -997,7 +1087,6 @@ def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
             end = _read_expansion(line, at, reading, in_quotes=False)
             text, at = text + line[at:end], end
         else:
-            reading.plain(char)
             text, at = text + char, at + 1
     return text, quoted, at
 
@@ -1016,7 +1105,6 @@ def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int
             end = _read_expansion(line, at, reading, in_quotes=True)
             text, at = text + line[at:end], end
         else:
-            reading.plain(line[at])
             text, at = text + line[at], at + 1
     raise ValueError("a double quote that is not closed")
 
@@ -1028,7 +1116,6 @@ def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> i
     if char == "$":
         return opens + 1
     if char == "'" and not in_quotes:
-        reading.unsure = True
         end = opens + 1
         while end < len(line) and line[end] != "'":
             end += 2 if line[end] == "\\" else 1
@@ -1036,11 +1123,7 @@ def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> i
         if end >= len(line):
             raise ValueError("a `$'` that is not closed")
         return end + 1
-    if char == "[":  # the old arithmetic, where single quotes quote nothing
-        reading.unsure = True
     if char == "{":
-        if not _PLAIN_PARAMETER.match(line, opens):
-            reading.unsure = True
         return _read_enclosed(line, opens + 1, reading, "}", in_quotes=in_quotes)
     if char == "(":
         if line.startswith("(", opens + 1):
@@ -1071,7 +1154,6 @@ def _read_enclosed(
         elif char == "'" and not in_quotes:
             end = line.index("'", at + 1)
             reading.spend(end - at)
-            reading.single(line, at + 1, end)
             at = end + 1
         elif char == '"':
             at = _read_double_quoted(line, at + 1, reading)[1]
@@ -1083,7 +1165,6 @@ def _read_enclosed(
             reading.spend(stop - at)
             at = stop
         else:
-            reading.plain(char)
             if closer == ")":
                 depth += {"(": 1, ")": -1}.get(char, 0)
             at += 1
@@ -1095,34 +1176,72 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
 
     Return None when it does not end in `))`, so it is two subshells.
     """
-    before, kept = len(reading.pushes), len(reading.quoted)
+    before, where = len(reading.pushes), reading.where
     try:
         end = _read_enclosed(line, at, reading, ")")
     except ValueError:
         end = None
     if end is None or not line.startswith(")", end):
         del reading.pushes[before:]
-        del reading.quoted[kept:]
+        reading.where = where
         return None
-    # The shell runs a `$(...)` in single quotes there.
-    reading.unsure = reading.unsure or "'" in line[at:end]
     return end + 1
+
+
+# The simple forms `single_quoted` reads, outside quotes and `$(...)` included.
+# Nothing else is in them: no comment, redirect, here-document, array, subshell,
+# arithmetic, subscript, brace, backtick, `$'...'` or line continuation.
+_NAME = r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"
+_SIMPLE = re.compile(
+    rf"""(?P<single>'[^']*')
+    |(?P<double>")
+    |(?P<open>\$\()
+    |(?P<close>\))
+    |(?P<case>(?<![A-Za-z0-9_])case(?![A-Za-z0-9_]))
+    |[ \t\n;|]+|&&|\\[^\n]|{_NAME}|[A-Za-z0-9_./:=,@%+~*?-]""",
+    re.VERBOSE,
+)
+_SIMPLE_IN_DOUBLE = re.compile(
+    rf"""(?P<double>")|(?P<open>\$\()|\\.|{_NAME}|[^"\\$`]+""", re.DOTALL
+)
+# A shell may drop these, or read them its own way.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def single_quoted(command: str) -> frozenset[int]:
     """Give where each `$(` in single quotes has its `$`, as the shell reads it.
 
-    Give nothing for the whole line when its quoting cannot be read with
-    certainty, so that no `$(` the shell runs is ever given. Never raise.
+    Only a line made of simple forms is read: words, quotes, `$name`, `$(...)`
+    and `;`, `&&`, `||`, `|` or a new line between commands. Give nothing for
+    any other line, so that no `$(` the shell runs is ever given. It does not
+    use the reading of `pushes`, which guesses at the forms left out here.
     """
-    if "\r" in command:  # it ends no word for a shell, and does for the reading
+    if _CONTROL.search(command):
         return frozenset()
-    reading = _Reading()
-    try:
-        _read_commands(command, 0, reading, "", False)
-    except Exception:  # a line that cannot be read, or a fault in the reading
-        return frozenset()
-    return frozenset() if reading.unsure else frozenset(reading.quoted)
+    given: list[int] = []
+    open_: list[str] = []  # the `"` and `$(` not yet closed, the last one last
+    at = 0
+    while at < len(command):
+        quoted = bool(open_) and open_[-1] == '"'
+        token = (_SIMPLE_IN_DOUBLE if quoted else _SIMPLE).match(command, at)
+        if token is None:
+            return frozenset()
+        match token.lastgroup:
+            case "single":
+                found = _SUBSTITUTION.finditer(command, at, token.end())
+                given.extend(match.start() for match in found)
+            case "double" if quoted:
+                open_.pop()
+            case "double":
+                open_.append('"')
+            case "open":
+                open_.append("$(")
+            case "close" if open_:
+                open_.pop()
+            case "close" | "case":  # a `case` pattern's `)` closes no `$(`
+                return frozenset()
+        at = token.end()
+    return frozenset() if open_ else frozenset(given)
 
 
 class Push(NamedTuple):
@@ -1130,6 +1249,20 @@ class Push(NamedTuple):
 
     folder: str  # as `push_folder` gives it
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
+
+
+def read_pushes(command: str) -> tuple[ReadPush, ...]:
+    """Give every push of the second reading, a lone plain one included.
+
+    Give nothing for a line it cannot read or that takes too much reading.
+    Never raise.
+    """
+    reading = _Reading()
+    try:
+        _read_commands(command, 0, reading, "", False)
+    except Exception:  # a fault in this reading must not lose today's answer
+        return ()
+    return tuple(reading.pushes)
 
 
 def pushes(command: str) -> tuple[Push, ...]:
@@ -1140,15 +1273,10 @@ def pushes(command: str) -> tuple[Push, ...]:
     when the line takes too much reading. Never raise.
     """
     today = push_folder(command)
-    reading = _Reading()
-    try:
-        _read_commands(command, 0, reading, "", False)
-        found = reading.pushes
-    except Exception:  # a fault in this reading must not lose today's answer
-        found = []
-    if len(found) == 1 and found[0].plain and found[0].folder != today:
-        found = []
-    given = [Push(push.folder, push.words) for push in found]
+    found = read_pushes(command)
+    if len(found) == 1 and found[0].plain and found[0].dash_c != today:
+        found = ()
+    given = [Push(push.dash_c, push.words) for push in found]
     if today is not None and all(push.folder != today for push in given):
         given.insert(0, Push(today, None))
     return tuple(sorted(given, key=lambda push: push.folder != today))
