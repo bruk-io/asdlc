@@ -999,3 +999,45 @@ def test_asking_the_remote_gives_up_at_its_limit(remote, monkeypatch):
     started = time.monotonic()
     assert git.remote_heads(remote, ("main",), 0.5) is None
     assert time.monotonic() - started < 4
+
+
+SPEC = "intent/claims/spec.md"
+HELD = frozenset({"intent/claims/intent.md"})
+
+
+def test_the_paths_held_include_a_document_deleted_since(repository):
+    commit_files(repository, {SPEC: "s\n", ".asdlc/checks": "x\n", "a.py": ""}, "add")
+    run_git(repository, "rm", "-q", "-r", "intent", ".asdlc")
+    run_git(repository, "commit", "-q", "-m", "delete")
+    assert git.documents_on(repository, "main") == frozenset()
+    assert git.paths_held(repository) == HELD | {SPEC, ".asdlc/checks"}
+
+
+@pytest.mark.parametrize("kind", ["branch", "tag"])
+def test_the_paths_held_include_one_only_a_branch_or_a_tag_reaches(repository, kind):
+    run_git(repository, "switch", "-q", "-c", "other")
+    commit_files(repository, {SPEC: "s\n"}, "spec")
+    if kind == "tag":
+        run_git(repository, "tag", "kept")
+    run_git(repository, "switch", "-q", "main")
+    if kind == "tag":
+        run_git(repository, "branch", "-q", "-D", "other")
+    assert git.paths_held(repository) == HELD | {SPEC}
+
+
+def test_the_paths_held_include_a_file_that_only_a_merge_commit_adds(repository):
+    run_git(repository, "switch", "-q", "-c", "other")
+    commit_files(repository, {"a.py": ""}, "code")
+    run_git(repository, "switch", "-q", "main")
+    run_git(repository, "merge", "-q", "--no-ff", "--no-commit", "other")
+    commit_files(repository, {SPEC: "s\n"}, "merge")
+    assert git.paths_held(repository) == HELD | {SPEC}
+
+
+def test_the_paths_held_are_read_when_head_is_unborn(repository):
+    run_git(repository, "switch", "-q", "--orphan", "empty")
+    assert git.paths_held(repository) == HELD
+
+
+def test_a_history_git_cannot_read_gives_no_paths_held(tmp_path):
+    assert git.paths_held(tmp_path) is None
