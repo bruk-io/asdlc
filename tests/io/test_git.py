@@ -1,3 +1,4 @@
+import subprocess
 import time
 
 import pytest
@@ -156,6 +157,51 @@ def test_each_merge_on_the_line_comes_with_its_subject_and_files(repository):
         (removal, ("app.py",)),
         (subject, ("app.py", "intent/small/plan.md")),
     )
+
+
+def show_a_signature_on_head(repository, checker):
+    """Give the last commit a signature header, and git a program to check it with.
+
+    Nothing is signed: the header is a dummy, and the program only prints a line,
+    as a real one does for git to show.
+    """
+    checker.write_text("#!/bin/sh\necho 'checked a signature' >&2\n")
+    checker.chmod(0o755)
+    header, _, message = run_git(repository, "cat-file", "commit", "HEAD").partition(
+        "\n\n"
+    )
+    signature = "-----BEGIN PGP SIGNATURE-----\n dummy\n -----END PGP SIGNATURE-----"
+    made = subprocess.run(
+        ["git", "-C", str(repository), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=f"{header}\ngpgsig {signature}\n\n{message}",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    run_git(repository, "reset", "-q", "--hard", made.stdout.strip())
+    run_git(repository, "config", "gpg.program", str(checker))
+    run_git(repository, "config", "log.showSignature", "true")
+
+
+def test_a_signature_git_is_set_to_show_is_no_file_of_a_merge(repository):
+    for name in ("first", "second"):
+        run_git(repository, "switch", "-q", "-c", name, "main")
+        commit_files(repository, {f"{name}.py": "x = 1\n"}, name)
+        run_git(repository, "switch", "-q", "main")
+        run_git(repository, "merge", "-q", "--no-ff", "-m", name, name)
+        if name == "first":
+            show_a_signature_on_head(repository, repository / ".git" / "checker")
+    # Git does print the line when it is not told otherwise.
+    assert "checked a signature" in run_git(repository, "log", "--format=%s", "main")
+
+    assert git.merges(repository, "main") == (
+        ("second", ("second.py",)),
+        ("first", ("first.py",)),
+    )
+    assert sorted(git.merged_files(repository, "main").values()) == [
+        ("first.py",),
+        ("second.py",),
+    ]
 
 
 def test_the_commits_a_ref_holds_include_merges_and_what_they_brought(repository):

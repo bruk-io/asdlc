@@ -731,6 +731,7 @@ def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
         root,
         *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
         *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        "--no-show-signature",
         *("--format=%x1e%H", ref),
     )
     found = {}
@@ -749,6 +750,7 @@ def merges(root: Path, ref: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
         root,
         *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
         *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        "--no-show-signature",
         *("--format=%x1e%s", ref),
     )
     found = []
