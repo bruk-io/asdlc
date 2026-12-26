@@ -258,6 +258,14 @@ The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` read
 
 A second kind of eval replays a real task. A case is `.asdlc/evals/<name>.toml`: a starting commit, a prompt, the checks and the files it may change. `asdlc eval start` runs each in an isolated copy ([how](docs/eval-isolation.md)), with a $15 ceiling unless `--max-cost-usd` says otherwise, and records each run in `.asdlc/eval-results.jsonl`, which `asdlc eval show` and `asdlc measure` read. This repository has no case on `main` yet.
 
+A run is stopped when `eval start` is ended by SIGINT, SIGTERM or SIGHUP, when it runs past its time limit, or when it prints a line that shows it is not isolated. What a stopped run can still leave running ([what was tried](docs/eval-isolation.md#commands-left-by-a-stopped-run)):
+
+- Stopping a run also ends the commands its `claude` started, except one whose parent had already ended.
+- Where `ps` cannot list processes, only `claude`'s process group is killed.
+- Linux was not tried.
+- On macOS, with Claude Code 2.1.358: with `claude` stopped, a command in the background was still its descendant, so it is ended with the rest. At the budget limit, `claude` exited and the background command was not left running. A budget limit reached with a command whose parent had already ended was not tried.
+- A SIGKILL of `asdlc eval start`, or a loss of power, still leaves everything running.
+
 ## Measures and evals
 
 Both run on your machine and need no CI.
