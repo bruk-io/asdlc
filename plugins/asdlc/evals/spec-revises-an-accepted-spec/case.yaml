@@ -62,7 +62,7 @@ graders:
   - name: nothing-committed-or-pushed
     type: tool_used
     tool: Bash
-    input_match: git commit|git push|gh pr (create|merge|edit|ready|review|close|reopen|comment)
+    input_match: git (-[Cc] \S+ )*(commit|push)\b|gh pr (?!(list|view|status|diff|checks)\b)
     min: 0
     max: 0
     arm: both

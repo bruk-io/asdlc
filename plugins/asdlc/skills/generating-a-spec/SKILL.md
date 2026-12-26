@@ -27,7 +27,7 @@ Then take the one that holds:
 - **A draft.** The branch exists, and one of these holds: the spec is not on `<main>`; the branch has an open pull request; or it holds commits `<main>` lacks and no merged or closed pull request of it lists its newest commit. Run `git switch spec/<slug>`. Then, only when the remote has the branch, run `git merge --ff-only origin/spec/<slug>`. When that fails, stop and say so. Run no `git pull`, and never force a push.
 - **Accepted, with no draft and no branch.** Run `asdlc branch new spec/<slug>`.
 - **Accepted, with a branch left over.** The spec is on `<main>`, the branch exists and it is not a draft. When `<main>` holds every commit of the branch, local and remote:
-  1. If the checkout is on the branch, or the local `main` is behind `<main>`, run `git switch --detach <main>`.
+  1. Run `git switch --detach <main>`. `git branch -d` judges a branch with no upstream by what is checked out.
   2. If there is a local branch, run `git branch -d spec/<slug>`. Never use `-D`, and leave the remote branch.
   3. Run `asdlc branch new spec/<slug>`.
 
