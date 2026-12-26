@@ -374,6 +374,18 @@ def file_at(root: Path, ref: str, path: str) -> str | None:
     return _git(root, "show", f"{ref}:{path}")
 
 
+def utf8_at(root: Path, ref: str, path: str) -> tuple[str | None, bool]:
+    """Give a file's text at a ref, and whether the file is there and is not UTF-8.
+
+    The pair is the one `files.read_utf8` gives: with no file it is `(None, False)`,
+    and for one that is not UTF-8 `(None, True)`.
+    """
+    try:
+        return file_at(root, ref, path), False
+    except UnicodeDecodeError:
+        return None, True
+
+
 def uncommitted(root: Path) -> tuple[tuple[str, ...], str | None]:
     """List the paths with a change that is not committed, or say why it cannot.
 

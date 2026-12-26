@@ -100,3 +100,22 @@ def test_read_exact_keeps_line_endings_and_tells_a_file_not_utf8(
     if content is not None:
         path.write_bytes(content)
     assert files.read_exact(path) == read
+
+
+@pytest.mark.parametrize(
+    "content, mode", [(b"text", 0o644), (b"\xff\xfe", 0o644), (b"text", 0o000)]
+)
+def test_a_file_is_there_whether_or_not_it_can_be_read(tmp_path, content, mode):
+    path = tmp_path / "task.md"
+    path.write_bytes(content)
+    path.chmod(mode)
+
+    assert files.has_file(path)
+
+
+def test_no_file_is_there_for_nothing_a_folder_or_a_dangling_link(tmp_path):
+    (tmp_path / "folder.md").mkdir()
+    (tmp_path / "link.md").symlink_to("no-such-file")
+
+    for name in ("nothing.md", "folder.md", "link.md"):
+        assert not files.has_file(tmp_path / name)

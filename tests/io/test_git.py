@@ -345,6 +345,16 @@ def test_a_file_is_read_at_a_ref_and_is_none_when_the_ref_has_none(remote):
     assert git.file_at(remote, "origin/no-such-branch", ".asdlc/checks") is None
 
 
+def test_a_file_at_a_ref_is_told_apart_as_text_not_utf8_or_not_there(remote):
+    (remote / "notes.md").write_bytes(b"caf\xe9\n")
+    run_git(remote, "add", "-A")
+    run_git(remote, "commit", "-q", "-m", "a file that is not UTF-8")
+
+    assert git.utf8_at(remote, "main", ".asdlc/checks") == ("echo checked\n", False)
+    assert git.utf8_at(remote, "main", "notes.md") == (None, True)
+    assert git.utf8_at(remote, "main", "nothing.md") == (None, False)
+
+
 def test_a_clean_checkout_has_nothing_uncommitted(remote):
     assert git.uncommitted(remote) == ((), None)
 

@@ -22,12 +22,17 @@ from asdlc.domain.build import Commit, Found
 from asdlc.domain.tasks import Pull
 from tests.conftest import (
     ACCEPTED,
+    UNREADABLE,
     calls,
     clone_of,
     commit_files,
+    dangling,
+    folder,
     git,
     held_pulls,
+    not_utf8,
     pull_row,
+    ran_without_traceback,
     second_clone,
     task_text,
     write_pulls,
@@ -1005,3 +1010,36 @@ def test_an_unreadable_document_on_main_refuses_and_changes_nothing(remote, gh, 
     )
     assert everything(remote, gh) == before
     assert opened(gh) == []
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_a_task_md_in_the_checkout_that_cannot_be_read_raises_nothing(remote, gh, make):
+    # Ignored, so the checkout is clean and the start gets as far as asking
+    # whether the task is there.
+    (remote / ".git" / "info" / "exclude").write_text("05-local/\n")
+    make(remote / LOCAL_FILE)
+    before = everything(remote, gh)
+
+    done = start(remote, "claims/05-local")
+
+    ran_without_traceback(done)
+    # A file that is there is a task not merged yet. Nothing else is a file.
+    if make in (dangling, folder):
+        assert done.exit_code == 3, done.output
+    else:
+        failed(done, "cannot start claims/05-local: ")
+    assert everything(remote, gh) == before
+
+
+def test_a_task_md_on_the_tasks_branch_that_is_not_utf8_raises_nothing(remote, gh):
+    breaker = second_clone(remote)
+    git(breaker, "switch", "-q", "-c", "tasks/claims")
+    not_utf8(breaker / EXPORT_FILE)
+    git(breaker, "add", "-A")
+    git(breaker, "commit", "-q", "-m", "cut a task")
+    git(breaker, "push", "-q", "origin", "tasks/claims")
+
+    done = start(remote, "claims/03-export")
+
+    ran_without_traceback(done)
+    failed(done, "cannot start claims/03-export: ")

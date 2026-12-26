@@ -55,6 +55,39 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
+def not_utf8(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(b"\xff\xfe")
+
+
+def dangling(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.symlink_to("no-such-file")
+
+
+def folder(entry: Path) -> None:
+    entry.mkdir(parents=True)
+
+
+def locked(entry: Path) -> None:
+    """Make a file nobody may read. Root reads it all the same, so it skips there."""
+    if os.geteuid() == 0:
+        pytest.skip("root may read any file")
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text("---\nkind: task\n---\n")
+    entry.chmod(0o000)
+
+
+# Each way an entry under `intent/` named `.md` cannot be read.
+UNREADABLE = [not_utf8, dangling, folder, locked]
+
+
+def ran_without_traceback(done) -> None:
+    """Check that a command run in process ended by its own exit, with no error."""
+    assert done.exception is None or isinstance(done.exception, SystemExit), done
+    assert "Traceback" not in done.output
+
+
 @pytest.fixture
 def example() -> Path:
     """The worked example: four intents, two replacing a requirement of the first."""

@@ -15,10 +15,15 @@ from asdlc.cli import cli
 from asdlc.io.git import fetch_branch
 from tests.conftest import (
     ACCEPTED,
+    UNREADABLE,
     calls,
     commit_files,
+    dangling,
+    folder,
     git,
+    not_utf8,
     pull_row,
+    ran_without_traceback,
     second_clone,
     task_text,
     write_pulls,
@@ -1197,18 +1202,18 @@ def test_eval_list_gives_each_case_and_says_which_file_is_not_one(repository):
     assert ".asdlc/evals/b.toml" in done.stderr
 
 
-def _merged_fix(remote: Path) -> None:
+def _merged_fix(remote: Path, branch: str = "fix/a") -> None:
     """Merge a branch into main, and have `gh` answer for its pull request."""
     commit_files(remote, {".asdlc/checks": "true\n"}, "checks")
     git(remote, "push", "-q", "origin", "main")
-    git(remote, "switch", "-q", "-c", "fix/a")
+    git(remote, "switch", "-q", "-c", branch)
     commit_files(remote, {"a.py": "x", "tests/test_a.py": "y"}, "fix")
     git(remote, "switch", "-q", "main")
-    git(remote, "merge", "-q", "--no-ff", "--no-edit", "fix/a")
+    git(remote, "merge", "-q", "--no-ff", "--no-edit", branch)
     merge = git(remote, "rev-parse", "HEAD").strip()
     answer = remote.parent / "one.json"
     answer.write_text(
-        '{"head": {"ref": "fix/a"}, "title": "Fix a", "body": "Because.",'
+        f'{{"head": {{"ref": "{branch}"}}, "title": "Fix a", "body": "Because.",'
         f' "merged_at": "2026-01-01T00:00:00Z", "merge_commit_sha": "{merge}"}}'
     )
     program = remote.parent / "one-gh"
@@ -1658,20 +1663,6 @@ def test_spec_set_with_no_main_is_status_4_and_leaves_the_file(tmp_path):
     assert spec.read_text() == "---\nkind: spec\n---\n"
 
 
-def not_utf8(entry: Path) -> None:
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_bytes(b"\xff\xfe")
-
-
-def dangling(entry: Path) -> None:
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.symlink_to("no-such-file")
-
-
-def folder(entry: Path) -> None:
-    entry.mkdir(parents=True)
-
-
 SPEC = "intent/claims/spec.md"
 
 
@@ -1790,11 +1781,6 @@ def undecodable_list(root: Path) -> None:
     listed.write_bytes(listed.read_bytes() + b"\xff\n")
 
 
-def ran_without_traceback(done) -> None:
-    assert done.exception is None or isinstance(done.exception, SystemExit)
-    assert "Traceback" not in done.output
-
-
 def test_policy_list_reports_a_list_that_is_not_utf8(tmp_path):
     undecodable_list(tmp_path)
     done = run("policy", "list", "--root", tmp_path)
@@ -1862,3 +1848,109 @@ def test_task_list_names_what_it_cannot_read_on_main_and_at_which_ref(remote):
     assert done.exit_code == 0, done.output
     assert "claims/01-endpoint\t" in done.stdout
     assert f"Warning: {spec} at origin/main cannot be read" in done.stderr
+
+
+# A document of an intent that no command below acts on.
+OTHER = "intent/other/spec.md"
+READS = [
+    ("requirement", "list"),
+    ("requirement", "show", "claims.R1"),
+    ("intent", "list"),
+    ("intent", "show", "claims"),
+    ("task", "list"),
+    ("task", "show", "claims/01-endpoint"),
+]
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+@pytest.mark.parametrize("command", READS, ids=" ".join)
+def test_a_command_that_reads_the_files_names_what_it_cannot_read(
+    tmp_path, command, make
+):
+    # No repository, so `task list` and `task show` read the files too.
+    for relative, content in ACCEPTED.items():
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text(content)
+    make(tmp_path / OTHER)
+
+    done = run(*command, "--root", tmp_path)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert f"Warning: {OTHER} cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_the_lint_hook_names_each_thing_it_cannot_read(repository, make):
+    make(repository / SPEC)
+    intent = repository / "intent" / "claims" / "intent.md"
+
+    context = lint_hook(repository, intent)["hookSpecificOutput"]["additionalContext"]
+
+    assert f"{SPEC}: [unreadable]" in context
+
+
+WRITES = [
+    ("task", "new", "claims/03-more", "--step", "1", "--size", "2"),
+    ("intent", "close", "claims"),
+]
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+@pytest.mark.parametrize("command", WRITES, ids=["task new", "intent close"])
+def test_a_command_that_writes_names_what_it_cannot_read(remote, command, make):
+    make(remote / OTHER)
+
+    done = run(*command, "--root", remote)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert f"Warning: {OTHER} cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+@pytest.mark.parametrize("noun", ["spec", "plan"])
+def test_a_new_that_looks_up_the_title_names_what_it_cannot_read(
+    repository, noun, make
+):
+    if noun == "plan":
+        commit_files(repository, {SPEC: ACCEPTED[SPEC]}, "spec")
+    make(repository / OTHER)
+
+    done = run(noun, "new", "claims", "--root", repository)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert f"Warning: {OTHER} cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_intent_new_on_an_intent_it_cannot_read_raises_nothing(repository, make):
+    entry = repository / "intent" / "slow-claims" / "intent.md"
+    make(entry)
+    root = known_to_git(repository)
+
+    done = run("intent", "new", "slow-claims", "--author", "Dana", "--root", root)
+
+    ran_without_traceback(done)
+    # A dangling link is no file, so the intent is written through it.
+    if make is dangling:
+        assert done.exit_code == 0, done.output
+    else:
+        assert done.exit_code == 1, done.output
+        assert "already exists" in done.stderr
+
+
+def test_eval_new_names_a_task_at_the_start_that_is_not_utf8(remote, gh):
+    task = "intent/claims/tasks/01-endpoint/task.md"
+    not_utf8(remote / task)
+    git(remote, "commit", "-q", "-a", "-m", "a task that is not UTF-8")
+    _merged_fix(remote, "task/claims/01-endpoint")
+    start = git(remote, "rev-parse", "HEAD^1").strip()
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert f"{task} at {start[:7]} is not UTF-8 text" in done.stderr
+    assert not (remote / ".asdlc" / "evals" / "fix-a.toml").exists()
