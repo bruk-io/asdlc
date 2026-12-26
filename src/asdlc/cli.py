@@ -336,7 +336,7 @@ def _merged(options: Options) -> frozenset[str]:
     if found is None:
         _note(options, "no git repository with a main branch, so nothing reads as done")
         return frozenset()
-    return merged_branches(git.merge_subjects(*found))
+    return merged_branches(git.merges(*found))
 
 
 def _pulls(root: Path) -> tuple[Pull, ...] | None:
@@ -358,8 +358,13 @@ def _tasks(options: Options, documents: tuple[Document, ...]) -> tuple[Task, ...
             options,
             f"{program} listed no pull requests, so no task reads as in review",
         )
-    merges = git.merge_subjects(root, ref)
-    return stated(documents, git.branches(root), listed or (), merges)
+    return stated(
+        documents,
+        git.branches(root),
+        listed or (),
+        git.merges(root, ref),
+        git.branches_within(root, ref),
+    )
 
 
 def _changed(options: Options) -> frozenset[str]:
@@ -522,7 +527,9 @@ def read_start(root: Path, id: str) -> build.Found:
         texts=texts,
         unreadable_documents=unreadable_documents,
         branches=git.remote_branches(root),
-        merges=git.merge_subjects(root, main),
+        merges=git.merges(root, main),
+        spent=git.branches_within(root, main),
+        tip=git.commit_at(root, theirs) or None,
         cut=here or document in git.documents_on(root, f"origin/tasks/{slug}"),
         on=git.current_branch(root),
         held=git.held_elsewhere(root),
@@ -1837,7 +1844,7 @@ def _faults(
     span = f"{git.REMOTE_MAIN}..HEAD"
     made = tuple(build.Commit(*row) for row in git.commits(root, span))
     local = {row[0] for row in git.commits(root, f"{expected}..HEAD")}
-    found = build.faults(task.size, made, task.slug, task.name)
+    found = build.faults(task.size, task.has_plan, made, task.slug, task.name)
     refused = [build.named(one) for one in found if one.commit.id in local]
     if refused:
         raise _fail(
