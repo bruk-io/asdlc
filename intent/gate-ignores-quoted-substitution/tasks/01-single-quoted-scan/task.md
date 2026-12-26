@@ -25,7 +25,7 @@ It gives the empty set for the whole line when it cannot be sure of the quoting:
 - a `$'...'`;
 - a `<<`, other than `<<<`, whose whole delimiter word, up to the next blank or operator, is not a name, plain or wholly in one pair of quotes. A name is letters, digits and underscores, and does not start with a digit. The scan checks the whole word itself and does not use `_HEREDOC`, which matches the start of `<<END-1` and `<<E'O'F`.
 
-Two more forms can make a scan lose its place: the `)` of a `case` pattern inside a `$(...)`, and quoting inside backticks that stand outside single quotes. For each, the scan either follows the form as the shell does, or gives the empty set for the whole line. It never gives a `$(` that the shell runs.
+Three more forms can make a scan lose its place: the `)` of a `case` pattern inside a `$(...)`, quoting inside backticks that stand outside single quotes, and a `${...}`, inside which a `"` can open quoting of its own even between double quotes, so that `echo "${x:-"'$(gh pr merge 5)'"}"` runs the `$(`. For each, the scan either follows the form as the shell does, or gives the empty set for the whole line. It never gives a `$(` that the shell runs.
 
 **Before writing it**, see whether task `01-second-push-reading` of `push-behind-shell-syntax-seen` is on `main`, because it reads single quotes too (concern C2 of the spec). When it is, use the scan it wrote and give it the name and the answer above, without changing what its tests expect. When it is not, that task is the one to use this scan.
 
@@ -37,5 +37,6 @@ Two more forms can make a scan lose its place: the `)` of a `case` pattern insid
 - Tests show none is given for one after a `'` that a backslash, double quotes, a comment or a here-document body makes ordinary.
 - Tests show the empty set for each line the scan cannot be sure of: a quote left open, a `$'...'`, and delimiters such as `<<\EOF`, `<<END-1` and `<<E'O'F`.
 - Tests show none is given for `echo "$(case a in a) echo "'$(gh pr merge 5)'";; esac)"` and for `` echo "`echo "'$(gh pr merge 5)'"`" ``.
+- Tests show none is given for `echo "${x:-"'$(gh pr merge 5)'"}"`.
 - When task `01-second-push-reading` was on `main` first, there is one scan of single quotes in `shell.py`, and that task's tests pass unchanged.
 - `just check` exits 0.
