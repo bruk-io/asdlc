@@ -710,7 +710,7 @@ def test_a_hook_that_matches_nothing_is_status_3():
     done = run("hook", "run", "nothing", input="{}")
     assert (
         done.exit_code,
-        "The hooks are: grant, guard, lint, merge, revoke" in done.stderr,
+        "The hooks are: grant, guard, lint, merge, revoke, write" in done.stderr,
     ) == (3, True)
     done = run("hook", "new", "nothing")
     assert (done.exit_code, "The git hooks are: pre-push" in done.stderr) == (3, True)
@@ -1648,6 +1648,83 @@ def test_nothing_is_refused_where_main_has_no_intent(tmp_path, monkeypatch):
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "first")
 
     assert _merge_hook(_bash("gh pr merge 5 && git push origin main", tmp_path)) == ""
+
+
+def _write(cwd: Path, branch: str | None = "main", **more: str) -> str:
+    tool_input = {"owner": "someone", "repo": "thing"}
+    if branch is not None:
+        tool_input["branch"] = branch
+    return json.dumps(
+        {
+            "tool_name": "mcp__github__push_files",
+            "tool_input": tool_input,
+            "cwd": str(cwd),
+            "session_id": "s1",
+            **more,
+        }
+    )
+
+
+def _write_hook(given: str) -> str:
+    done = CliRunner().invoke(cli, ["hook", "run", "write"], input=given)
+    assert done.exit_code == 0, done.output
+    return done.stdout
+
+
+def _denial(said: str) -> str:
+    out = json.loads(said)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny"
+    return out["permissionDecisionReason"]
+
+
+@pytest.fixture
+def data(tmp_path_factory, monkeypatch) -> None:
+    """Give the hooks a folder of their own to keep grants in."""
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path_factory.mktemp("data")))
+
+
+@pytest.mark.parametrize("branch", ["main", None])
+def test_a_write_to_main_is_refused_where_the_named_repository_uses_asdlc(
+    remote, gh, data, branch
+):
+    gh.intent.write_text('[{"name": "claims"}]')
+
+    reason = _denial(_write_hook(_write(remote, branch)))
+
+    assert "would move main" in reason
+    assert "Ask them to type /asdlc:allow-merge" in reason
+    assert "could not find out" not in reason
+    assert "repos/someone/thing/contents/intent?ref=main" in calls(gh)[0]
+
+
+def test_a_write_is_refused_where_the_repository_cannot_be_looked_up(remote, gh, data):
+    gh.fail.write_text("intent")
+
+    reason = _denial(_write_hook(_write(remote)))
+
+    assert "could not find out whether the repository uses it" in reason
+
+
+def test_a_write_to_main_is_let_through_where_it_has_no_intent(remote, gh, data):
+    gh.main.write_text('{"name": "main"}')
+
+    assert _write_hook(_write(remote)) == ""
+
+
+def test_a_write_to_another_branch_is_not_looked_up(remote, gh, data):
+    gh.intent.write_text('[{"name": "claims"}]')
+
+    assert _write_hook(_write(remote, "work")) == ""
+    assert calls(gh) == []
+
+
+def test_a_grant_lets_the_main_agent_write_to_main_and_no_subagent(remote, gh, data):
+    gh.intent.write_text('[{"name": "claims"}]')
+    CliRunner().invoke(cli, ["hook", "run", "grant"], input=_typed("asdlc:allow-merge"))
+
+    assert _write_hook(_write(remote)) == ""
+    assert calls(gh) == []
+    assert "subagent" in _denial(_write_hook(_write(remote, agent_id="a")))
 
 
 def test_eval_list_gives_each_case_and_says_which_file_is_not_one(repository):

@@ -63,7 +63,7 @@ from asdlc.domain.measures import (
     planned_path,
     since,
 )
-from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
+from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, is_main, refusal
 from asdlc.domain.requirements import (
     Requirement,
     in_default_list,
@@ -90,6 +90,7 @@ from asdlc.io import evals as copies
 from asdlc.io.hook import (
     read_file_write,
     read_gated_call,
+    read_repository_write,
     read_session,
     read_shell_command,
     read_typed_command,
@@ -2305,6 +2306,21 @@ def _merge_hook() -> None:
         click.echo(hook_text.merge_denial(refused))
 
 
+def _write_hook() -> None:
+    call = read_repository_write(sys.stdin)
+    if call is None or not is_main(call.branch):
+        return
+    granted = grants.held(_grants(), call.session)
+    refused = refusal((Act.PUSH,), granted, call.agent)
+    if not refused:
+        return
+    # The repository the call names, not the one the session is in.
+    holds = github.holds_intent(call.cwd, call.owner, call.repo)
+    if holds is False:
+        return
+    click.echo(hook_text.merge_denial(refused, unknown=holds is None))
+
+
 def _revoke_hook() -> None:
     grants.remove(_grants(), read_session(sys.stdin))
 
@@ -2315,6 +2331,7 @@ _HOOKS = {
     "lint": _lint_hook,
     "merge": _merge_hook,
     "revoke": _revoke_hook,
+    "write": _write_hook,
 }
 
 
@@ -2329,7 +2346,8 @@ def hook() -> None:
 def hook_run(options: Options, name: str) -> None:
     """Run one hook. It reads the tool call as JSON on standard input.
 
-    The target is the hook's name. The hooks are: grant, guard, lint, merge, revoke.
+    The target is the hook's name. The hooks are: grant, guard, lint, merge, revoke,
+    write.
     """
     if name not in _HOOKS:
         raise _fail(f"no hook '{name}'. The hooks are: {', '.join(_HOOKS)}", NO_TARGET)
