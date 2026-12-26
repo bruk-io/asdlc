@@ -582,9 +582,9 @@ def test_a_line_of_inline_backticks_in_a_fence_does_not_end_it():
     assert document.items == ()
 
 
-@pytest.mark.parametrize("run", ["~~~", "~~~~", "````", "`````"])
+@pytest.mark.parametrize("run", ["~~~", "~~~~", "```", "````", "`````"])
 @pytest.mark.parametrize("kind", ["intent", "spec"])
-def test_a_long_or_tilde_fence_never_closed_is_a_finding(kind, run):
+def test_a_fence_never_closed_is_a_finding(kind, run):
     path = f"intent/a/{kind}.md"
     author = "author: x\n" if kind == "intent" else ""
     text = f"---\nkind: {kind}\n{author}---\n# A\n{run}md\nan example\n"
@@ -599,11 +599,10 @@ def test_a_long_or_tilde_fence_never_closed_is_a_finding(kind, run):
         "~~~\nan example\n~~~",
         "````\n```\n````",
         "```\nan example\n```",
-        "```\nan unclosed three-backtick fence",
         "  ~~~\nan unclosed indented fence",
     ],
 )
-def test_a_closed_fence_or_an_unclosed_three_backtick_one_is_no_fence_finding(block):
+def test_a_closed_fence_or_an_unclosed_indented_one_is_no_fence_finding(block):
     _, findings = spec_with(block)
     assert "fence" not in rules(findings)
 

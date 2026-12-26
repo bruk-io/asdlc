@@ -204,6 +204,18 @@ def test_a_denied_file_is_printed_and_nothing_is_pushed_or_merged(started, gh, f
     assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
 
 
+def test_a_document_whose_name_is_not_ascii_is_judged_by_the_guard(started, gh):
+    changed = {"intent/claims/noté.md": "a note\n", "api/status.py": "ok = True\n"}
+    commit_files(started, changed, "build")
+    before, mine = theirs(started), head(started)
+
+    done = stop(started)
+
+    assert done.exit_code == 1, done.output
+    assert "deny\tintent/claims/noté.md\t" in done.stderr
+    assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
+
+
 def test_a_closed_intent_is_not_pushed(started, gh):
     other = second_clone(started)
     commit_files(other, {"intent/claims/closed.md": "closed\n"}, "close")
