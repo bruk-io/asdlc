@@ -29,8 +29,12 @@ def push_denial(branch: str, denied: Sequence[Ruling]) -> str:
     )
 
 
-def merge_denial(refused: Refusal) -> str:
-    """Give the JSON that refuses a merge or a push to main, and what to do instead."""
+def merge_denial(refused: Refusal, unknown: bool = False) -> str:
+    """Give the JSON that refuses a merge or a push to main, and what to do instead.
+
+    `unknown` says that the repository the call names could not be looked up, so
+    it is refused without knowing that it uses asdlc.
+    """
     ask = {
         Why.NO_GRANT: (
             "A person has not allowed it in this session. Ask them to type "
@@ -46,6 +50,8 @@ def merge_denial(refused: Refusal) -> str:
         ),
     }[refused.why]
     reason = f"asdlc: refused, because this command {refused.act}. {ask}"
+    if unknown:
+        reason += " asdlc could not find out whether the repository uses it."
     return json.dumps(
         {
             "hookSpecificOutput": {
