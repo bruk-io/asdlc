@@ -2,6 +2,7 @@ import pytest
 
 from asdlc.domain.guard import (
     Judged,
+    Place,
     PushedRef,
     PushFacts,
     Verdict,
@@ -10,6 +11,7 @@ from asdlc.domain.guard import (
     judged,
     plan_branch,
     prerequisite,
+    refuses_commit_and_push,
     reports_missing,
     rule,
     sent,
@@ -739,3 +741,36 @@ def test_the_remote_is_the_one_git_chooses(line, facts, remote):
     push = {remote: (f"work:{remote}-got-it",)}
     refs = sent(read_push(line.split()), _facts(remote_push=push, **facts))
     assert [ref.destination for ref in refs] == [f"refs/heads/{remote}-got-it"]
+
+
+HERE = Place(known=True, repository="/here")
+ELSEWHERE = Place(known=True, repository="/elsewhere")
+NOWHERE = Place(known=True)
+UNKNOWN = Place(known=False)
+
+
+@pytest.mark.parametrize(
+    "commits", [[HERE], [UNKNOWN], [ELSEWHERE, HERE], [NOWHERE, UNKNOWN]]
+)
+def test_a_commit_before_a_push_is_refused_where_asdlc_is_used(commits):
+    assert refuses_commit_and_push(HERE, commits, uses=True)
+
+
+@pytest.mark.parametrize("commit", [HERE, ELSEWHERE, UNKNOWN])
+@pytest.mark.parametrize("uses", [True, False])
+def test_a_push_from_a_folder_that_is_not_known_is_refused(commit, uses):
+    assert refuses_commit_and_push(UNKNOWN, [commit], uses=uses)
+
+
+@pytest.mark.parametrize("commit", [HERE, UNKNOWN])
+def test_a_repository_without_asdlc_is_not_refused(commit):
+    assert not refuses_commit_and_push(HERE, [commit], uses=False)
+
+
+@pytest.mark.parametrize("commit", [ELSEWHERE, NOWHERE])
+def test_a_commit_in_another_repository_is_not_refused(commit):
+    assert not refuses_commit_and_push(HERE, [commit], uses=True)
+
+
+def test_a_push_from_a_folder_in_no_repository_is_not_refused():
+    assert not refuses_commit_and_push(NOWHERE, [NOWHERE, UNKNOWN], uses=False)

@@ -600,12 +600,54 @@ def test_the_guard_hook_judges_a_second_push_after_one_it_passes_over(
     assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+COMMIT_AND_PUSH = "git add -A && git commit -m x && git push"
+
+
+def reason_of(answer: dict) -> str:
+    denied = answer["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+    return denied["permissionDecisionReason"]
+
+
+def test_the_guard_hook_refuses_a_line_that_commits_before_it_pushes(repository):
+    reason = reason_of(guard_hook(repository, COMMIT_AND_PUSH))
+    assert "Commit first, then run `git push`" in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd nowhere && git commit -m x && git push",
+        'git commit -m x && git -C "$DIR" push',
+        "git commit -m x && git -C ~no-such-user push",
+    ],
+)
+def test_the_guard_hook_asks_for_the_folder_it_cannot_work_out(tmp_path, command):
+    reason = reason_of(guard_hook(tmp_path, command))
+    assert "`git -C <absolute path> push`" in reason
+
+
+def test_the_guard_hook_reads_history_for_a_repository_with_no_main(without_asdlc):
+    git(without_asdlc, "branch", "-m", "main", "trunk")
+    assert guard_hook(without_asdlc, COMMIT_AND_PUSH) == {}
+    commit_files(without_asdlc, {".asdlc/checks": "true\n"}, "checks")
+    assert "Commit first" in reason_of(guard_hook(without_asdlc, COMMIT_AND_PUSH))
+
+
 @pytest.fixture
 def without_asdlc(tmp_path):
     """A repository whose main and history hold no document of asdlc's."""
     root = tmp_path.resolve()
     git(root, "init", "-q", "-b", "main")
     commit_files(root, {"README.md": "mine\n"}, "first")
+    return root
+
+
+@pytest.fixture
+def without_asdlc_elsewhere(tmp_path_factory):
+    """Another checkout, beside the one a test works in."""
+    root = tmp_path_factory.mktemp("elsewhere")
+    git(root, "init", "-q", "-b", "main")
     return root
 
 
@@ -676,6 +718,18 @@ def test_the_guard_still_judges_the_branch_that_brings_asdlc_in(without_asdlc):
     reason = denied["permissionDecisionReason"]
     assert "intent/claims/intent.md is not on main yet" in reason
     assert run("branch", "check", "--root", without_asdlc).exit_code == 1
+
+
+def test_the_guard_hook_lets_the_line_be_without_asdlc(without_asdlc):
+    assert guard_hook(without_asdlc, COMMIT_AND_PUSH) == {}
+
+
+def test_the_guard_hook_takes_a_commit_elsewhere_for_no_commit_before_the_push(
+    repository, without_asdlc_elsewhere
+):
+    other = without_asdlc_elsewhere
+    line = f"git -C {other} commit -m x && git -C {repository} push"
+    assert guard_hook(repository, line) == {}
 
 
 def test_the_history_is_not_read_when_main_holds_documents(repository, monkeypatch):

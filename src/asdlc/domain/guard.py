@@ -83,6 +83,14 @@ class PushFacts:
 
 
 @dataclass(frozen=True)
+class Place:
+    """Where a command of a line runs, as the repository there is known."""
+
+    known: bool  # False when its folder cannot be worked out
+    repository: str = ""  # the top of the repository, or "" when it is in none
+
+
+@dataclass(frozen=True)
 class Judged:
     """One ref to judge: the name to judge under, and what to take the diff of."""
 
@@ -142,6 +150,24 @@ def uses_asdlc(on_main: frozenset[str], held: frozenset[str] | None) -> bool:
     if on_main or held is None:
         return True
     return any(_ASDLC_PATH.fullmatch(path) for path in held)
+
+
+def refuses_commit_and_push(push: Place, commits: Iterable[Place], uses: bool) -> bool:
+    """Say whether a push that commands which can commit come before is refused.
+
+    The guard runs before the line does, so it cannot judge a commit the line has
+    yet to make, and no file is judged. `uses` says whether the pushed repository
+    uses asdlc. A push whose folder cannot be worked out is refused whatever it
+    says. Otherwise one of `commits` has to run in the pushed repository, or in a
+    folder that cannot be worked out.
+    """
+    if not push.known:
+        return True
+    if not push.repository or not uses:
+        return False
+    return any(
+        not commit.known or commit.repository == push.repository for commit in commits
+    )
 
 
 def reports_missing(named: bool, used: bool) -> bool:

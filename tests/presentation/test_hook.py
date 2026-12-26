@@ -5,7 +5,11 @@ import json
 import pytest
 
 from asdlc.domain.merge import Act, Refusal, Why
-from asdlc.presentation.hook import merge_denial, unjudged_denial
+from asdlc.presentation.hook import (
+    commit_and_push_denial,
+    merge_denial,
+    unjudged_denial,
+)
 
 
 @pytest.mark.parametrize("why", list(Why))
@@ -47,3 +51,16 @@ def test_a_branch_that_could_not_be_judged_is_denied_with_the_reason():
             ),
         }
     }
+
+
+@pytest.mark.parametrize(
+    ("unknown", "push"),
+    [(False, "`git push`"), (True, "`git -C <absolute path> push`")],
+)
+def test_a_commit_before_a_push_is_denied_with_how_to_push(unknown, push):
+    out = json.loads(commit_and_push_denial(unknown))["hookSpecificOutput"]
+
+    assert out["permissionDecision"] == "deny"
+    reason = out["permissionDecisionReason"]
+    assert f"Commit first, then run {push} as a command of its own." in reason
+    assert ("which folder" in reason) is unknown

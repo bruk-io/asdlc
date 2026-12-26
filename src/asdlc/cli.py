@@ -34,10 +34,12 @@ from asdlc.domain.documents import (
     step_delivers,
 )
 from asdlc.domain.guard import (
+    Place,
     Verdict,
     closed,
     guard,
     plan_branch,
+    refuses_commit_and_push,
     reports_missing,
     undiffed,
     uses_asdlc,
@@ -71,7 +73,7 @@ from asdlc.domain.requirements import (
     requirement_ids,
     requirements,
 )
-from asdlc.domain.shell import parts, push_folders
+from asdlc.domain.shell import Folder, commits_before_push, parts, push_folders
 from asdlc.domain.tasks import (
     Pull,
     State,
@@ -2233,10 +2235,60 @@ def _lint_hook() -> None:
     _emit(hook_text.lint_feedback(about(found, relative.split("/")[1])))
 
 
+def _place(cwd: Path, folder: Folder) -> Place:
+    """Say which repository a folder of a line is in, as the hook runs."""
+    if not folder.known:
+        return Place(known=False)
+    try:
+        target = cwd / Path(folder.path).expanduser()
+    except RuntimeError:  # `~` and the name of nobody
+        return Place(known=False)
+    if not target.is_dir():
+        return Place(known=False)
+    root = git.repository(target)
+    return Place(known=True, repository=str(root) if root else "")
+
+
+def _holds_asdlc(place: Place) -> bool:
+    """Say whether the repository at a place uses asdlc; False where there is none."""
+    if not place.repository:
+        return False
+    root = Path(place.repository)
+    ref = git.base(root)
+    return _uses_asdlc(root, git.documents_on(root, ref) if ref else frozenset())
+
+
+def _commit_before_push(cwd: Path, command: str) -> str | None:
+    """Give the refusal of a line for a commit before its push; None for none."""
+    found = commits_before_push(command)
+    folders = dict.fromkeys(
+        folder for one in found for folder in (one.folder, *one.commits)
+    )
+    places = {folder: _place(cwd, folder) for folder in folders}
+    refused = [
+        places[one.folder]
+        for one in found
+        if refuses_commit_and_push(
+            places[one.folder],
+            [places[commit] for commit in one.commits],
+            _holds_asdlc(places[one.folder]),
+        )
+    ]
+    if not refused:
+        return None
+    unknown = not all(place.known for place in refused)
+    return hook_text.commit_and_push_denial(unknown)
+
+
 def _guard_hook() -> None:
     call = read_shell_command(sys.stdin)
     if call is None:
         return
+    # Asked first: it can find a push that the reading below does not.
+    before = _commit_before_push(call.cwd, call.text)
+    if before is not None:
+        click.echo(before)
+        return  # a hook writes one answer at most
     # A line that pushes nothing gives no folder, so there is nothing to guard.
     for folder in push_folders(call.text):
         root = git.repository(call.cwd / folder)

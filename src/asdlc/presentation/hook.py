@@ -44,6 +44,35 @@ def unjudged_denial(reason: str) -> str:
     )
 
 
+def commit_and_push_denial(unknown_folder: bool) -> str:
+    """Give the JSON that refuses a line which may commit and then pushes.
+
+    It says how to push so that the push can be judged. `unknown_folder` says that
+    the folder pushed from could not be worked out, so the push has to name it.
+    """
+    why = (
+        "this line runs a command that can make a commit before it pushes, and the "
+        "guard runs before the line does, so it cannot judge that commit"
+    )
+    push = "git push"
+    if unknown_folder:
+        why += ". Nor can it work out which folder the line pushes from"
+        push = "git -C <absolute path> push"
+    reason = (
+        f"asdlc guard: refused, because {why}. Commit first, then run `{push}` as a "
+        "command of its own."
+    )
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
+    )
+
+
 def merge_denial(refused: Refusal, unknown: bool = False) -> str:
     """Give the JSON that refuses a merge or a push to main, and what to do instead.
 
