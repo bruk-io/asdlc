@@ -1,6 +1,10 @@
 #!/bin/sh
 # Run one of asdlc's hooks that stand between Claude and main: run-gate <hook>.
 #
+# For the hooks 'merge' and 'guard', a `git push` is refused until the plugin
+# folder's own command is installed (`command current`), in a repository that
+# uses asdlc. An earlier command is not asked, whether or not it would allow it.
+#
 # When asdlc is missing or fails, a merge or a push is refused in a repository
 # that uses asdlc, one with intent/ on its main. Every other command is let
 # through, so that a broken install can still be repaired from the session.
@@ -14,12 +18,6 @@
 # another tool. It is the whole input when they cannot be read out of it.
 
 input=$(cat)
-asdlc=$("${0%/*}/command")
-if [ -x "$asdlc" ] && printf '%s' "$input" | "$asdlc" hook run "$1"; then
-    exit 0
-fi
-
-why="asdlc: the hook '$1' could not run"
 
 # Print the Bash command of the call in the input, or the name of another tool.
 # Fail when the input, read as JSON, does not give it. It needs awk alone,
@@ -111,6 +109,121 @@ END {
     print command
 }'
 }
+
+# Succeed when the repository of the folder $1 uses asdlc: its main holds intent/.
+uses_asdlc() {
+    for ref in origin/main main; do
+        git -C "$1" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || continue
+        [ -n "$(git -C "$1" ls-tree --full-tree --name-only "$ref" -- intent 2>/dev/null)" ]
+        return
+    done
+    return 1
+}
+
+# Read the command in $1, which still holds its JSON escapes, for a `git push`:
+# git, its options, then push. Print the folder that each `git -C` names, one to
+# a line, resolved against the folder $2. Exit 1 when there is no push.
+pushed() {
+    printf '%s' "$1" | BASE=$2 LC_ALL=C awk '
+# Return the word without its quotes and backslashes.
+function unquoted(word,    out, c, quote, n, k) {
+    n = length(word)
+    for (k = 1; k <= n; k++) {
+        c = substr(word, k, 1)
+        if (c == quote) quote = ""
+        else if (quote == "" && (c == "\"" || c == "\047")) quote = c
+        else if (c == "\\" && quote != "\047" && k < n) out = out substr(word, ++k, 1)
+        else out = out c
+    }
+    return out
+}
+
+# Take the next word off the front of tail, as it is written.
+function take(    found) {
+    sub(/^ +/, "", tail)
+    if (!match(tail, word)) return ""
+    found = substr(tail, 1, RLENGTH)
+    tail = substr(tail, RLENGTH + 1)
+    return found
+}
+
+# No command holds this byte, so the text is one record.
+BEGIN {
+    RS = "\001"
+    plain = "[^ \"\047\\\\;&|<>()`$]"
+    word = "^(" plain "|\\\\.|\"([^\"\\\\]|\\\\.)*\"|\047[^\047]*\047" \
+        "|[$][(][^()]*[)]|`[^`]*`|[$])+"
+}
+{ text = $0 }
+
+END {
+    # Undo the JSON escapes, a doubled backslash first.
+    gsub(/[\t\r\n]/, " ", text)
+    gsub(/\\\\/, "\002", text)
+    gsub(/\\"/, "\"", text)
+    gsub(/\\n/, "\n", text)
+    gsub(/\\[tr]/, " ", text)
+    gsub(/\002/, "\\", text)
+    # A line continued with a backslash is one command.
+    gsub(/\\\n/, "", text)
+    gsub(/\n/, " ", text)
+
+    calls = split(text, piece, "git")
+    at = 1
+    for (i = 1; i < calls; i++) {
+        at += length(piece[i])
+        before = at > 1 ? substr(text, at - 1, 1) : ""
+        tail = substr(text, at + 3, 4096)
+        at += 3
+        if (before ~ /[A-Za-z0-9_.-]/) continue
+        sub(/^["\047]/, "", tail)
+        if (tail !~ /^ /) continue
+        folder = ENVIRON["BASE"]
+        named = 0
+        while (tail ~ /^ +["\047]?-/) {
+            option = unquoted(take())
+            if (option !~ /^(-C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source)$/)
+                continue
+            value = unquoted(take())
+            if (option != "-C" || value == "") continue
+            named = 1
+            if (value == "~" || value ~ /^~\//) value = ENVIRON["HOME"] substr(value, 2)
+            folder = value ~ /^\// ? value : folder "/" value
+        }
+        if (named) print folder
+        if (tail ~ /^ +["\047]?push($|[^A-Za-z0-9_-])/) push = 1
+    }
+    exit !push
+}'
+}
+
+# Refuse the call when it pushes from a repository that uses asdlc.
+refuse_a_push() {
+    searched=$(called) || searched=$input
+    cwd=$(printf '%s' "$input" | sed -n 's/.*"cwd" *: *"\([^"]*\)".*/\1/p')
+    folders=$(pushed "$searched" "${cwd:-.}")
+    # Only 1 says there is no push. Any other failure to read is taken for one.
+    [ $? -ne 1 ] || return 0
+    while IFS= read -r folder; do
+        [ -n "$folder" ] && uses_asdlc "$folder" || continue
+        echo "asdlc: this push was refused because the installed asdlc command is not the current one of this plugin folder. Ask the person to start a new session with uv installed and the network up, or to push by hand in a terminal" >&2
+        exit 2
+    done <<EOF
+${cwd:-.}
+$folders
+EOF
+}
+
+case $1 in
+merge | guard) "${0%/*}/command" current || refuse_a_push ;;
+esac
+
+asdlc=$("${0%/*}/command")
+if [ -x "$asdlc" ] && printf '%s' "$input" | "$asdlc" hook run "$1"; then
+    exit 0
+fi
+
+why="asdlc: the hook '$1' could not run"
 
 # Print the owner, repo and branch among the direct members of tool_input, then
 # the call's cwd, one to a line. A line is empty when the value is not known: it
@@ -289,11 +402,8 @@ case $searched in
 esac
 
 cwd=$(printf '%s' "$input" | sed -n 's/.*"cwd" *: *"\([^"]*\)".*/\1/p')
-for ref in origin/main main; do
-    git -C "${cwd:-.}" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || continue
-    [ -n "$(git -C "${cwd:-.}" ls-tree --full-tree --name-only "$ref" -- intent 2>/dev/null)" ] ||
-        exit 0
+if uses_asdlc "${cwd:-.}"; then
     echo "$why, so this merge or push was refused. Ask the person to start a new session with uv installed and the network up" >&2
     exit 2
-done
+fi
 exit 0
