@@ -29,6 +29,21 @@ def push_denial(branch: str, denied: Sequence[Ruling]) -> str:
     )
 
 
+def unjudged_denial(reason: str) -> str:
+    """Give the JSON that refuses a push of a branch that could not be judged."""
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"asdlc guard: the branch was not pushed, because asdlc {reason}"
+                ),
+            }
+        }
+    )
+
+
 def merge_denial(refused: Refusal) -> str:
     """Give the JSON that refuses a merge or a push to main, and what to do instead."""
     ask = {
