@@ -2280,7 +2280,7 @@ def _guard_hook() -> None:
         on_main = git.documents_on(root, ref)
         if not _uses_asdlc(root, on_main):
             continue  # not a repository that uses asdlc, so there is nothing to guard
-        for one in judged_push(push.words, _push_facts(root)):
+        for one in judged_push(push.words, _push_facts(root), push.fed):
             changed, said = git.changed_since(root, ref, one.diff)
             if said is not None:
                 unread[one.diff, undiffed(one.name, ref, said)] = None

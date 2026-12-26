@@ -551,19 +551,22 @@ def judged(refs: tuple[PushedRef, ...]) -> tuple[Judged, ...]:
     return tuple(found)
 
 
-def judged_push(words: Sequence[str] | None, facts: PushFacts) -> tuple[Judged, ...]:
+def judged_push(
+    words: Sequence[str] | None, facts: PushFacts, fed: bool = False
+) -> tuple[Judged, ...]:
     """List what to judge of one push, as the hook before Claude's push reads it.
 
     `words` are those after `push`. A push whose words are not known, `None`, is
     judged as the checked-out branch on what `HEAD` holds. So, beside what its
     words name, is a push with a `$` or a backtick in a word: the shell may make
-    another word of it than the one read here.
+    another word of it than the one read here. So too is one `fed` words by
+    `xargs`, which are not on the line.
     """
     checked_out = Judged(facts.current, "HEAD")
     if words is None:
         return (checked_out,)
     found = judged(sent(read_push(words), facts))
-    if any("$" in word or "`" in word for word in words):
+    if fed or any("$" in word or "`" in word for word in words):
         return (*found, checked_out)
     return found
 

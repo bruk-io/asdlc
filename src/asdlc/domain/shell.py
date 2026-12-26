@@ -831,6 +831,7 @@ class ReadPush(NamedTuple):
     unknown: bool  # the folder cannot be worked out
     moved: bool  # a `cd`, `pushd` or `popd` changed where it runs
     at: int  # where its `push` word starts in the line as given
+    fed: bool = False  # `xargs` runs it, and adds words that are not on the line
 
 
 class _Where(NamedTuple):
@@ -1104,6 +1105,7 @@ def _add_push(command: _Command, reading: _Reading) -> None:
             tuple(words[at + 1 :]),
             *where,
             at=command.starts[skipped + at],
+            fed="xargs" in before,
         )
         reading.pushes.append(push)
 
@@ -1494,6 +1496,7 @@ class Push(NamedTuple):
 
     folder: str  # as `push_folder` gives it
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
+    fed: bool = False  # as in `ReadPush`
 
 
 def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
@@ -1535,7 +1538,7 @@ def _given(today: str | None, found: tuple[ReadPush, ...]) -> tuple[Push, ...]:
     """Put what `push_folder` gives and the pushes of a second reading together."""
     if len(found) == 1 and found[0].plain and found[0].dash_c != today:
         found = ()
-    given = [Push(push.dash_c, push.words) for push in found]
+    given = [Push(push.dash_c, push.words, push.fed) for push in found]
     if today is not None and all(push.folder != today for push in given):
         given.insert(0, Push(today, None))
     return tuple(sorted(given, key=lambda push: push.folder != today))
@@ -1614,6 +1617,9 @@ def split_push(words: Sequence[str]) -> PushSplit:
         if option in _PUSH_VALUES:
             value = next(left, "")
             repo = value if option == "--repo" else repo
+        elif _negated(option) == "--repo":
+            options.append(option)
+            repo = ""
         elif option.startswith("--repo="):
             repo = option.removeprefix("--repo=")
         elif option.startswith("-"):
@@ -1668,29 +1674,22 @@ def _negated(option: str) -> str:
     return found[0] if len(found) == 1 else ""
 
 
-def _still_set(options: Sequence[str]) -> set[str]:
+def still_set(options: Sequence[str]) -> set[str]:
     """Give what the options leave set, each `--no-` taking back what came before.
 
-    `-d` is given as `--delete`. `--all` and `--branches` are one switch in git,
-    so the negation of either takes both back.
+    `-d` is given as `--delete` and `-n` as `--dry-run`. `--all` and `--branches`
+    are one switch in git, so the negation of either takes both back.
     """
     found: set[str] = set()
     for option in options:
         if taken := _negated(option):
             same = {"--all", "--branches"}
             found -= same if taken in same else {taken}
+        elif option == "-n":
+            found.add("--dry-run")
         else:
             found.add("--delete" if _short_delete(option) else option)
     return found
-
-
-def _repo_left(words: Sequence[str]) -> str:
-    """Give what `--repo` names once each `--no-repo` has taken it back."""
-    after = 0
-    for at, word in enumerate(words):
-        if _negated(word) == "--repo":
-            after = at + 1
-    return split_push(words[after:]).repo
 
 
 def read_push(words: Sequence[str]) -> PushWords:
@@ -1698,10 +1697,10 @@ def read_push(words: Sequence[str]) -> PushWords:
 
     A dry run is read as the push it rehearses.
     """
-    options, rest, _ = split_push(words)
-    given = _still_set(options)
+    options, rest, repo = split_push(words)
+    given = still_set(options)
     return PushWords(
-        remote=rest[0] if rest else _repo_left(words),
+        remote=rest[0] if rest else repo,
         refspecs=_refspecs(rest[1:]),
         delete="--delete" in given,
         tags="--tags" in given,

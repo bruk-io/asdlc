@@ -19,7 +19,7 @@ from asdlc.domain.guard import (
     uses_asdlc,
     waiting,
 )
-from asdlc.domain.shell import read_push
+from asdlc.domain.shell import pushes, read_push
 
 ON_MAIN = frozenset(
     {
@@ -847,3 +847,10 @@ def test_a_flag_taken_back_leaves_the_checked_out_branch_judged(line):
     assert judged_push(line.split(), _facts()) == (
         Judged("spec/a", "refs/heads/spec/a"),
     )
+
+
+def test_a_push_that_xargs_adds_words_to_judges_the_checked_out_branch_too():
+    ((_, words, fed),) = pushes("echo spec/a | xargs git push origin v1")
+    facts = _facts(tags=frozenset({"v1"}))
+    assert judged_push(words, facts) == ()
+    assert judged_push(words, facts, fed) == (Judged(facts.current, "HEAD"),)
