@@ -6,8 +6,11 @@ kind: spec
 ## Requirements
 
 ### R1: A push after a `cd` is judged in the checkout at the folder the `cd` leads to
+- replaces: push-behind-shell-syntax-seen.R4
 
 `cd <clone> && git push`, and the same with `;` or a new line between them. A relative folder is taken from the folder before it, `~` is the home folder, a `cd` with no folder goes home, and `git -C` adds to what `cd` led to.
+
+A push that `push_folder` finds, and that the shell runs, is still judged, a here-document given to a shell and a push whose words hold a `$(...)` included. Its checkout is the one `push_folder` gives, unless this requirement gives another or R4 refuses it.
 
 ### R2: A `cd` that ends with its subshell does not move a later push
 
@@ -31,23 +34,23 @@ Whether it is judged at all, the checkout it is judged in and the verdict are wh
 
 ## Design
 
-The hook's `if` filters in `plugins/asdlc/hooks/hooks.json` stay. Claude Code's documentation says `if` is checked against each subcommand, so `cd x && git push` already starts the guard.
+This starts from the code `push-behind-shell-syntax-seen` leaves. There `push_folder` in `src/asdlc/domain/shell.py` reads as it did before, a second reading beside it finds commands as `parts` does and gives every push without following `cd`, the guard judges every folder either of them gives, and the guard's handler in `plugins/asdlc/hooks/hooks.json` has no `if` filter.
 
-- `src/asdlc/domain/shell.py` gains a function that gives, for a line, the folder of each push it holds, or says that one cannot be worked out. It has two cases.
-  - A line with no `cd`, `pushd`, `popd` or `git -C` is answered by `push_folder`, unchanged (R6).
-  - Any other line is read with `parts`, which already follows `cd`, `git -C` and parentheses, and gives every push (R1, R3). `parts` changes to keep a `cd` in a pipeline or a background job from moving what follows (R2), to take a `cd` with no folder as home (R1), and to mark a folder it cannot work out (R4).
-- `parts` is also what the merge gate reads (`src/asdlc/domain/merge.py`), so the gate gets the same corrections to where a command runs.
-- `src/asdlc/cli.py`: the guard hook reads each folder, treats one that is not there as not worked out (R4), and judges each of the others as it judges one now: the branch checked out there, against that repository's main. A folder in no repository, or in one with no main, is let through as now.
+- The second reading follows `cd`: each push runs in the folder the `cd`s before it and its own `git -C` add up to (R1, R3). A `cd` in parentheses, a `$(...)`, a here-document given to a shell, a pipeline or a background job does not move what follows it (R2). It marks a folder that cannot be worked out (R4).
+- The answer `push_folder` gives does not follow `cd`. It is dropped only when the second reading gives at least as many pushes with that same `git -C` folder as the line holds by `push_folder`'s way of splitting it. Those are then judged where the second reading says (R1). In any other case it is judged as now, so a push that only `push_folder` sees is not lost (C7).
+- `parts` answers as it does today, so the merge gate does not change.
+- `src/asdlc/cli.py`: the guard hook refuses a push of the second reading whose folder is marked or is not there (R4), a plain push with `git -C` among them. It judges the rest as it judges each folder now.
 - `src/asdlc/presentation/hook.py` words the refusal of R5 (new function).
+- `plugins/asdlc/hooks/hooks.json` does not change.
 - `tests/domain/test_shell.py` covers the reading, and `tests/test_cli.py` one `cd` into a second checkout and one refusal.
 
-No requirement in force is ended.
+`push-behind-shell-syntax-seen.R4` is ended and R1 replaces it (C7). `guard-ignores-cd.R6` was ended by `push-behind-shell-syntax-seen.R3`.
 
 ## How each constraint in the intent is met
 
 | Constraint | Met by |
 |---|---|
-| A push from the session's own folder is judged as now. | Not met for every line. R6 meets it for a line with no `cd`, `pushd`, `popd` or `git -C`. On a line with one of them, some pushes from the session's own folder are judged or refused differently from now (C5) |
+| A push from the session's own folder is judged as now. | This work judges a line with no `cd`, `pushd`, `popd` or `git -C` as it was judged before it. On a line with one of them, a push from the session's own folder can be judged or refused differently (C5) |
 
 ## Open questions from intent
 
@@ -76,16 +79,37 @@ The outcome says "judged on what it pushes". The guard judges the branch checked
 ### C4: Some ways of changing where a push runs are not read
 - owner: Bruk Habtu
 
-`env -C`, `git --git-dir` or `--work-tree`, `bash -c`, an alias, a function or a script can push from a folder the reading does not see, and `cd x || git push` pushes only when the `cd` failed, but is read as pushing from `x`. So the outcome does not hold for these. The documentation also does not say that `if` looks inside parentheses, so `(cd x && git push)` may not start the guard at all. Proposed: accept the first as the limit of reading a command, and have the plan's first step try the parentheses.
+`env -C`, `git --git-dir` or `--work-tree`, `bash -c`, an alias, a function or a script can push from a folder the reading does not see. A `cd` is taken to have run: `cd x || git push`, `false && cd x; git push` and `if false; then cd x; fi; git push` push from the session's own folder and are read as pushing from `x`. So the outcome does not hold for these.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept it as the limit of reading a command.
+
+Reason: which commands of a line run is not known before it runs.
+
+Not taken: judging the session's own folder as well on every line with a `cd`, which refuses the push the intent says is refused for what another checkout holds.
 
 ### C5: The constraint is not met for every push from the session's own folder
 - owner: Bruk Habtu
 
-`push_folder` does not see `env git push` or `(git push)`, and it judges only the first push it does see. On a line with no `cd`, `pushd`, `popd` or `git -C` this stays so (R6). Any other line is read with `parts`, which sees every push (R3). So `(cd x && ls); env git push`, `(cd x && ls); (git push)` and `git -C <other> log; env git push` are not judged today and will be, in the session's own folder. So will the second push of `git -C <other> push; git push`. Each can then be refused. A push after `pushd x; popd` runs from the session's own folder and is refused by R4.
+A push after `pushd x; popd` runs from the session's own folder and is refused by R4. So is `git -C "$DIR" push` where `$DIR` is that folder.
 
-Proposed: accept this for lines that change folder, and keep R6 for the rest, at the price of two readings of a command in the code. To meet the constraint in full, R3 and R4 have to be narrowed and the design has to keep today's reading for pushes from the session's own folder on every line. To have one reading, the constraint has to allow `env git push` and `(git push)` to be judged on any line.
+**Decided 2026-12-25 by an agent in the owner's place:** accept it.
+
+Reason: R4 is accepted, and the refusal says how to push so that the folder can be worked out.
+
+Not taken: working out what a variable or the folder stack holds.
 
 ### C6: With a failed install, a push after a `cd` is still judged by the session's folder
 - owner: Bruk Habtu
 
 `plugins/asdlc/scripts/run-gate` refuses a push when the command cannot run, and only when the session's own folder is in a repository that uses asdlc. From any other folder, `cd <asdlc clone> && git push` goes through. It is not judged and no reason is given to Claude as a refusal. Proposed: leave the script as it is, since it cannot read a command line, and accept the gap.
+
+### C7: Following a `cd` moves a push that `push-behind-shell-syntax-seen.R4` keeps in place
+- owner: Bruk Habtu
+
+`push-behind-shell-syntax-seen.R4` says a push today's reading finds is judged in the same checkout as today. Today's reading does not follow `cd`, so it gives the session's own folder for `cd x && git push`, which R1 judges in `x`. Both cannot hold.
+
+**Decided 2026-12-25 by an agent in the owner's place:** R1 replaces `push-behind-shell-syntax-seen.R4` and keeps the rest of its promise. The answer of today's reading is dropped only as the design says.
+
+Reason: the intent's outcome is that a push that changes folder first is judged on what it pushes. Counting the pushes of each `git -C` folder keeps a push that the second reading misses.
+
+Not taken: judging today's folder as well, which keeps the refusal for what another checkout holds; and dropping it on any line with a `cd`, which loses a push that only today's reading sees. The count does not tell two pushes apart, so a line where the second reading misses one push and finds another that today's splitting does not can still lose it.
