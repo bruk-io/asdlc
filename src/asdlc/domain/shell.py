@@ -1517,15 +1517,18 @@ def pushes(command: str) -> tuple[Push, ...]:
     adds no folder to that one when all it finds is one plain push, and nothing
     when the line takes too much reading. Never raise.
 
-    A line that gives no push is read again with the `)` of a `case` pattern
-    taken to close what is open. That reads the line wrongly, but what follows a
-    `$(case ...)` is then not plain, and `push_folder`, which splits at the `;`
-    of a `case`, may see no push there.
+    Each line is read a second time with the `)` of a `case` pattern taken to
+    close what is open, and the pushes of folders not yet given are added. That
+    reads the line wrongly, but what follows a `$(case ...)` is then not plain,
+    and `push_folder`, which splits at the `;` of a `case`, may see no push
+    there.
     """
     today = push_folder(command)
-    return _given(today, read_pushes(command)) or _given(
-        today, read_pushes(command, patterns=False)
-    )
+    given = _given(today, read_pushes(command))
+    folders = {push.folder for push in given}
+    again = _given(today, read_pushes(command, patterns=False))
+    added = tuple(push for push in again if push.folder not in folders)
+    return tuple(sorted(given + added, key=lambda push: push.folder != today))
 
 
 def _given(today: str | None, found: tuple[ReadPush, ...]) -> tuple[Push, ...]:

@@ -1435,3 +1435,14 @@ def test_a_line_that_takes_too_much_reading_does_not_raise():
 )
 def test_a_push_after_a_case_in_a_substitution_is_judged(line):
     assert push_folders(line) == ("",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "$(case x in x) ;; esac) git -C d push && git push",
+        "git push && $(case x in x) ;; esac) git -C d push",
+    ],
+)
+def test_a_push_the_first_reading_misses_beside_one_it_finds_is_judged(line):
+    assert push_folders(line) == ("", "d")
