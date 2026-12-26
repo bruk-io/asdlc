@@ -12,6 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from asdlc.cli import cli
+from asdlc.io.git import fetch_branch
 from tests.conftest import (
     ACCEPTED,
     calls,
@@ -134,6 +135,7 @@ def test_a_named_folder_below_the_top_has_its_own_documents_read(
     repository, monkeypatch
 ):
     folder = nested_project(repository)
+    commit_files(repository, {}, "refunds, accepted")
     monkeypatch.chdir(folder)
     listed = run("requirement", "list", "--root", ".")
     assert listed.exit_code == 0
@@ -254,6 +256,60 @@ def test_a_root_below_the_top_counts_its_own_documents_as_documents(repository):
     git(repository, "merge", "-q", "--no-ff", "--no-edit", "change/refunds")
 
     assert states(root) == UNBUILT
+
+
+def read_as(root: Path) -> dict[str, object]:
+    """Give what the listing and `requirement show` say of `refunds.R1`."""
+
+    def out(*words: str) -> str:
+        done = run("requirement", *words, "--root", root)
+        assert done.exit_code == 0
+        return done.stdout
+
+    everything = json.loads(out("list", "--all", "--json"))
+    shown = json.loads(out("show", "refunds.R1", "--json"))
+    return {
+        "list": out("list", "-q").split(),
+        "list --json": [r["id"] for r in json.loads(out("list", "--json"))],
+        "list --all": out("list", "--all").split("\t")[1],
+        "list --all --json": [(r["state"], r["progress"]) for r in everything],
+        "show": out("show", "refunds.R1").split("state\t")[1].split("\n")[0],
+        "show --json": (shown["state"], shown["progress"]),
+    }
+
+
+def reads(state: str, listed: list[str]) -> dict[str, object]:
+    return {
+        "list": listed,
+        "list --json": listed,
+        "list --all": state,
+        "list --all --json": [(state, state)],
+        "show": state,
+        "show --json": (state, state),
+    }
+
+
+@pytest.mark.parametrize("folder", ["", "examples/one/"], ids=["top", "below"])
+def test_a_requirement_is_not_accepted_until_its_spec_is_on_main(repository, folder):
+    root = repository / folder
+    spec = f"{folder}intent/refunds/spec.md"
+    text = "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    (repository / spec).parent.mkdir(parents=True)
+    (repository / spec).write_text(text)
+    assert read_as(root) == reads("not accepted", [])
+
+    git(repository, "switch", "-q", "-c", "spec/refunds")
+    commit_files(repository, {spec: text}, "refunds spec")
+    assert read_as(root) == reads("not accepted", [])
+
+    git(repository, "switch", "-q", "main")
+    git(repository, "merge", "-q", "--no-ff", "--no-edit", "spec/refunds")
+    assert read_as(root) == reads("approved", ["refunds.R1"])
+
+
+def test_outside_a_repository_a_requirement_is_still_approved(tmp_path):
+    nested_project(tmp_path)
+    assert read_as(tmp_path / "examples" / "one") == reads("approved", ["refunds.R1"])
 
 
 def test_requirement_list_is_what_is_in_force_unless_asked(example):
@@ -1043,6 +1099,75 @@ ENDPOINT = "task/claims/01-endpoint"
 LINK = "https://example.invalid/pull/7"
 
 
+def single_branch_clone(remote: Path, name: str) -> Path:
+    """Give a `--single-branch` clone of the `remote` fixture's origin.
+
+    Its `asdlc.gh` names a program that is not there, so no real `gh` is run.
+    """
+    folder = remote.parent / name
+    gh = f"asdlc.gh={remote.parent / 'gh' / 'gh'}"
+    origin = remote.parent / "origin.git"
+    git(remote.parent, "clone", "-q", "--single-branch", "-c", gh, origin, folder)
+    return folder
+
+
+def holding_a_deleted_branch(remote: Path) -> Path:
+    """Give a narrow clone that brought a task's branch in, since deleted."""
+    git(remote, "push", "-q", "origin", f"main:{ENDPOINT}")
+    narrow = single_branch_clone(remote, "narrow")
+    assert fetch_branch(narrow, ENDPOINT, 20) is True
+    git(remote, "push", "-q", "origin", "--delete", ENDPOINT)
+    return narrow
+
+
+def held_refs(root: Path) -> list[str]:
+    return git(root, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("task", "list"), ("task", "show", "claims/01-endpoint")],
+    ids=["list", "show"],
+)
+def test_a_narrow_clone_stops_reading_a_deleted_branch_as_a_claim(remote, command):
+    narrow = holding_a_deleted_branch(remote)
+    never = single_branch_clone(remote, "never")
+
+    assert shown_json(narrow, *command) == shown_json(never, *command)
+    assert f"refs/remotes/origin/{ENDPOINT}" not in held_refs(narrow)
+
+
+def answering_once(narrow: Path) -> None:
+    """Have the remote answer the fetch, and nothing that is asked after it."""
+    program = narrow.parent / "once.sh"
+    program.write_text(
+        '#!/bin/sh\nmkdir "$0.asked" 2>/dev/null || exit 1\nexec git-upload-pack "$@"\n'
+    )
+    program.chmod(0o755)
+    git(narrow, "config", "remote.origin.uploadpack", str(program))
+
+
+@pytest.mark.parametrize(
+    ("command", "status"),
+    [
+        (("task", "list"), 0),
+        (("task", "start", "claims/02-panel"), 1),
+    ],
+    ids=["list", "start"],
+)
+def test_no_ref_is_removed_when_the_remote_does_not_say_what_it_has(
+    remote, command, status
+):
+    narrow = holding_a_deleted_branch(remote)
+    answering_once(narrow)
+
+    done = run(*command, "--root", narrow)
+
+    assert done.exit_code == status, done.output
+    assert "could not fetch from the remote" in done.stderr
+    assert f"refs/remotes/origin/{ENDPOINT}" in held_refs(narrow)
+
+
 def shown_json(root, *command: str):
     done = run(*command, "--json", "--root", root)
     assert done.exit_code == 0, done.output
@@ -1724,6 +1849,23 @@ def test_requirement_list_names_what_it_cannot_read_on_stderr(tmp_path):
     assert f"Warning: {SPEC} cannot be read: it is not UTF-8 text\n" in done.stderr
 
 
+@pytest.mark.parametrize("words", [["list"], ["show", "refunds.R1"]])
+def test_a_requirement_command_names_what_it_cannot_read_on_main(repository, words):
+    spec = "---\nkind: spec\n---\n# Spec: refunds\n### R1: money goes back\n"
+    commit_files(repository, {"intent/refunds/spec.md": spec}, "refunds spec")
+    not_utf8(repository / SPEC)
+    git(repository, "add", SPEC)
+    git(repository, "commit", "-q", "-m", "a spec that cannot be read")
+    (repository / SPEC).unlink()
+
+    done = run("requirement", *words, "--root", repository)
+
+    assert done.exit_code == 0, done.output
+    assert "refunds.R1" in done.stdout
+    warned = f"Warning: {SPEC} at main cannot be read: it is not UTF-8 text\n"
+    assert warned in done.stderr
+
+
 def test_spec_new_names_what_it_cannot_read_and_writes_the_spec(repository):
     other = "intent/other/intent.md"
     not_utf8(repository / other)
@@ -1830,6 +1972,16 @@ def test_the_lint_hook_names_a_policy_list_that_is_not_utf8(repository):
     assert done.exit_code == 0
     context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
     assert ".asdlc/policies.md: [policy-list]" in context
+
+
+def test_spec_set_refuses_a_spec_that_is_not_utf8(repository):
+    spec = a_spec(repository, b"---\nkind: spec\n---\n# Spec \xff\n")
+    before = spec.read_bytes()
+    done = spec_set(repository, "--policy", "pii-in-logs")
+    ran_without_traceback(done)
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "intent/claims/spec.md" in done.stderr
+    assert spec.read_bytes() == before
 
 
 def test_task_list_names_what_it_cannot_read_on_main_and_at_which_ref(remote):
