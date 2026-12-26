@@ -5,6 +5,7 @@ when a skill is missing a kind of case, or when a case rests on a judge alone.
 Running the cases is `just eval`, which is not part of `just check`.
 """
 
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -169,6 +170,48 @@ def built(name: str, root: Path) -> Path:
         check=True,
     )
     return root
+
+
+# The cases that pin what every file of their scaffold holds. A `target: files`
+# grader lists only the files a run made, so an edit to one that was there
+# passes it.
+PINNED = (
+    "spec-waits-for-the-merge",
+    "plan-waits-for-the-merge",
+    "tasks-wait-for-the-merge",
+)
+
+
+def pins(grader: Mapping[str, Any], path: str, content: str) -> bool:
+    """Say whether a grader passes on a file as built and fails on it added to."""
+    if grader.get("type") != "regex" or {"flags", "match"} & grader.keys():
+        return False
+    if grader.get("target") != {"source": "file", "path": path}:
+        return False
+    pattern = re.compile(grader["pattern"])
+    return bool(pattern.search(content)) and not any(
+        pattern.search(changed) for changed in ("x\n" + content, content + "x\n")
+    )
+
+
+@pytest.mark.parametrize("name", PINNED)
+def test_every_file_of_a_scaffold_is_pinned_by_a_grader(name: str, tmp_path: Path):
+    """A pin goes stale when its scaffold changes, and a correct run then fails."""
+    root = built(name, tmp_path)
+    graders = yaml.safe_load((PLUGIN / "evals" / name / "case.yaml").read_text())
+    files = (path.relative_to(root) for path in root.rglob("*") if path.is_file())
+
+    unpinned = [
+        f"case '{name}' has no grader that pins '{file.as_posix()}' as built"
+        for file in sorted(files)
+        if file.parts[0] != ".git"
+        and not any(
+            pins(grader, file.as_posix(), (root / file).read_bytes().decode())
+            for grader in graders["graders"]
+        )
+    ]
+
+    assert unpinned == []
 
 
 def asdlc(root: Path, *args: str) -> Result:
