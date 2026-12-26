@@ -12,9 +12,9 @@ In these requirements a continued line is one that ends in a backslash and a lin
 
 Whether it is judged at all, the checkout it is judged in, what it is taken to send and the verdict are those of the one-line form. This holds wherever the line is continued: between words, inside a word such as `git` or `push`, and after the last word. It holds too for a push in a here-document that a shell is given.
 
-### R2: A line that is not a push is not judged, continued or not
+### R2: A line that is not a push gets no refusal that its one-line form does not get
 
-A line whose one-line form pushes nothing gets no refusal. A backslash and a line break that the shell keeps join nothing: in single quotes, at the end of a comment, after an escaped backslash, and in the text of a here-document with a quoted delimiter that no shell is given. So `echo # \` followed by a line with `git push` is judged as the push it is, and the delimiter that closes a here-document stays on its own line.
+This is about a line whose one-line form pushes nothing. A backslash and a line break that the shell keeps join nothing: in single quotes, at the end of a comment, after an escaped backslash, and in the text of a here-document with a quoted delimiter that no shell is given. So `echo # \` followed by a line with `git push` is judged as the push it is.
 
 ### R3: This work changes nothing about how a line with no continued line is judged
 
@@ -36,7 +36,7 @@ What the code does today, read on `main`. `push_folders` in `src/asdlc/domain/sh
 
 | Constraint | Met by |
 |---|---|
-| A line that is not a push is not judged. | R2 |
+| A line that is not a push is not judged. | R2 for what continuing a line adds. Not met for text that today's reading takes for a push in the one-line form, which a continued line now gets too (C2) |
 
 ## Open questions from intent
 
@@ -51,3 +51,8 @@ From the code: yes. `_merge_hook` in `src/asdlc/cli.py` reads a line with `parts
 - owner: Bruk Habtu
 
 `guard-judges-what-is-pushed.R5` says that its work changes nothing about how a push that sends only the checked-out branch, to the same name, is judged. A continued push of that kind is not judged today and is judged under R1. A requirement ends one requirement, and R1 ends `push-behind-shell-syntax-seen.R3`, which is about whether a plain push is judged at all. Proposed: read `guard-judges-what-is-pushed.R5` as a promise about what that work changed, and leave it in force. The other choice is a further requirement here that replaces it.
+
+### C2: Text that today's reading takes for a push is refused when continued too
+- owner: Bruk Habtu
+
+`push_folder` splits a line at `;`, `|`, `&&` and line breaks without minding quotes or here-documents. So it takes `echo "x; git push; y"`, and a `git push` line in the body of a here-document given to `cat`, for pushes. Under R1 the continued forms of such lines get the same answer, among them some that are not judged today, such as that `echo` continued inside `push`. On a branch the guard denies, they are then refused. This conflicts with the intent's constraint as written. `push-behind-shell-syntax-seen.C6` accepts the same for lines that are not continued. Proposed: accept it here too, as R2 says. The other choice is to change which text `push_folder` takes for a push, and C6 there records that no safe rule for that was found.
