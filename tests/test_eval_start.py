@@ -144,6 +144,18 @@ def test_a_case_whose_checks_pass_untouched_is_refused_and_nothing_is_run(replay
     assert not (seen / "args").exists()
 
 
+def test_a_check_that_names_a_missing_program_refuses_before_anything_runs(replay):
+    made, start_eval, seen = replay
+    made("echo x > done.txt", more=("jsut test",))
+
+    done = start_eval("--runs", "3")
+
+    assert (done.exit_code, verdict(done)) == (1, ["a", "refused", "$0.00"])
+    assert "`jsut test` names `jsut`, and there is no such program" in done.stdout
+    assert not (seen / "checks").exists()
+    assert not (seen / "args").exists()
+
+
 def test_a_check_that_does_not_finish_untouched_refuses_the_case(replay, monkeypatch):
     made, start_eval, seen = replay
     made("echo x > done.txt", more=("exec sleep 60",))

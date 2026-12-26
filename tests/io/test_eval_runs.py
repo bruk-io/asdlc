@@ -459,3 +459,15 @@ def test_a_deleted_branch_is_reported_in_a_copy(original, second):
     (second / ".git" / "refs" / "heads" / "main").unlink()
 
     assert evals.history(second) == (None, "")
+
+
+def test_a_program_is_there_when_sh_finds_it_or_a_file_is_at_its_path(tmp_path):
+    (tmp_path / "bin").mkdir()
+    tool = tmp_path / "bin" / "tool"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    env = {"PATH": f"bin{os.pathsep}{ENV['PATH']}"}
+    there = ["cd", "if", "sh", "tool", str(tool)]
+    missing = ["jsut", str(tmp_path / "jsut"), str(tmp_path / "bin")]
+
+    assert evals.present([*there, *missing], tmp_path, env) == frozenset(there)
