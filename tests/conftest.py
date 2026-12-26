@@ -3,7 +3,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -199,6 +199,52 @@ def narrow_clone(remote: Path, kind: str) -> Path:
 def second_clone(remote: Path) -> Path:
     """Give another clone of the `remote` fixture's origin, beside the first."""
     return clone_of(remote.parent / "origin.git", remote.parent / "second")
+
+
+@pytest.fixture
+def unwritable(remote: Path) -> Iterator[Callable[..., None]]:
+    """Give a way to put a name git cannot create onto a branch of the remote.
+
+    Calling it commits `api/keep` to the remote's main and brings that into the
+    `remote` clone, so that `api/` is a folder in its checkout. It then pushes
+    `name`, whose bytes need not be UTF-8, to `branch`, and takes away the right
+    to write in `api/`, until the test ends. So git in that clone cannot create
+    the name, on any file system. `mode` is git's: `120000` is a symbolic link.
+
+    A branch other than main gets `api/keep` in the same commit as the name,
+    with the content main has, so that a switch to it leaves that file alone.
+    Root writes in any folder, so the test skips there.
+    """
+    if os.geteuid() == 0:
+        pytest.skip("root may write in any folder")
+    api = remote / "api"
+
+    def put(
+        branch: str = "main",
+        name: bytes = b"api/caf\xe9.py",
+        mode: str = "100644",
+    ) -> None:
+        namer = clone_of(remote.parent / "origin.git", remote.parent / "namer")
+        commit_files(namer, {"api/keep": "keep\n"}, "keep api")
+        git(namer, "push", "-q", "origin", "main")
+        git(remote, "pull", "-q", "--ff-only", "origin", "main")
+        if branch != "main":
+            git(namer, "switch", "-q", "-c", "named", f"origin/{branch}")
+            (namer / "api").mkdir(exist_ok=True)
+            (namer / "api" / "keep").write_text("keep\n")
+            git(namer, "add", "api/keep")
+        # The name is put in the index alone: no file of that name is on disk.
+        blob = git(namer, "hash-object", "-w", "api/keep").strip()
+        entry = f"{mode} {blob}\t".encode() + name + b"\0"
+        command = ["git", "-C", str(namer), "update-index", "-z", "--index-info"]
+        subprocess.run(command, input=entry, check=True)
+        git(namer, "commit", "-q", "-m", "a name that is not UTF-8")
+        git(namer, "push", "-q", "origin", f"HEAD:{branch}")
+        api.chmod(0o500)
+
+    yield put
+    if api.exists():
+        api.chmod(0o755)
 
 
 @pytest.fixture(scope="session")

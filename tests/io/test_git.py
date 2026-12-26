@@ -260,9 +260,9 @@ def test_the_commits_a_ref_holds_include_merges_and_what_they_brought(repository
 
 def test_switching_to_a_branch_that_exists(repository):
     git.create_branch(repository, "spec/claims", "main")
-    assert git.switch(repository, "main") is True
+    assert git.switch(repository, "main").ok
     assert git.current_branch(repository) == "main"
-    assert git.switch(repository, "nothing") is False
+    assert not git.switch(repository, "nothing").ok
 
 
 def test_a_new_file_is_written_once(repository):
@@ -514,7 +514,7 @@ def test_a_position_is_the_branch_or_the_commit_and_the_checkout_goes_back_to_it
     remote,
 ):
     assert git.position(remote) == "main"
-    assert git.switch_new(remote, "task/claims/01-endpoint", "origin/main") is True
+    assert git.switch_new(remote, "task/claims/01-endpoint", "origin/main").ok
     assert git.switch_back(remote, "main") is True
     assert git.current_branch(remote) == "main"
 
@@ -528,10 +528,10 @@ def test_a_position_is_the_branch_or_the_commit_and_the_checkout_goes_back_to_it
 
 
 def test_a_new_branch_takes_no_upstream_and_one_from_create_branch_takes_main(remote):
-    assert git.switch_new(remote, "task/claims/01-endpoint", "origin/main") is True
+    assert git.switch_new(remote, "task/claims/01-endpoint", "origin/main").ok
     assert git.current_branch(remote) == "task/claims/01-endpoint"
     assert git.setting(remote, "branch.task/claims/01-endpoint.merge") == ""
-    assert git.switch_new(remote, "task/claims/01-endpoint", "origin/main") is False
+    assert not git.switch_new(remote, "task/claims/01-endpoint", "origin/main").ok
 
     assert git.create_branch(remote, "spec/other", "origin/main") is True
     assert git.setting(remote, "branch.spec/other.merge") == "refs/heads/main"
@@ -575,7 +575,7 @@ def test_a_branch_is_put_at_a_ref_and_loses_the_upstream_it_had(
     if checked_out:
         run_git(remote, "switch", "-q", branch)
 
-    assert git.switch_at(remote, branch, "origin/main") is True
+    assert git.switch_at(remote, branch, "origin/main").ok
 
     assert git.current_branch(remote) == branch
     assert git.commit_at(remote, branch) == git.commit_at(remote, "origin/main")
@@ -583,8 +583,8 @@ def test_a_branch_is_put_at_a_ref_and_loses_the_upstream_it_had(
     assert git.setting(remote, f"branch.{branch}.merge") == ""
     # A branch with no upstream is put there too, and a ref that is not there
     # is refused.
-    assert git.switch_at(remote, branch, "origin/main") is True
-    assert git.switch_at(remote, branch, "origin/nothing") is False
+    assert git.switch_at(remote, branch, "origin/main").ok
+    assert not git.switch_at(remote, branch, "origin/nothing").ok
 
 
 def test_the_checked_out_branch_is_moved_unless_a_change_would_be_lost(repository):
@@ -869,7 +869,7 @@ def test_a_branch_is_put_at_the_remotes_commit_whether_it_is_made_or_moved(remot
     theirs = run_git(other, "rev-parse", "HEAD")
 
     # The clone has no such branch: it is made, with the remote's as its upstream.
-    assert git.switch_from_remote(remote, task) is True
+    assert git.switch_from_remote(remote, task).ok
     assert git.current_branch(remote) == task
     assert run_git(remote, "rev-parse", "HEAD") == theirs
     assert run_git(remote, "status", "--porcelain") == ""
@@ -880,17 +880,17 @@ def test_a_branch_is_put_at_the_remotes_commit_whether_it_is_made_or_moved(remot
     # from the branch itself.
     run_git(remote, "switch", "-q", "main")
     run_git(remote, "branch", "-q", "-f", task, "main")
-    assert git.switch_from_remote(remote, task) is True
+    assert git.switch_from_remote(remote, task).ok
     assert run_git(remote, "rev-parse", "HEAD") == theirs
     run_git(remote, "reset", "-q", "--hard", "main")
-    assert git.switch_from_remote(remote, task) is True
+    assert git.switch_from_remote(remote, task).ok
     assert (git.current_branch(remote), run_git(remote, "rev-parse", "HEAD")) == (
         task,
         theirs,
     )
 
     # The remote has no branch of that name: nothing is made, and nothing moves.
-    assert git.switch_from_remote(remote, "task/claims/02-panel") is False
+    assert not git.switch_from_remote(remote, "task/claims/02-panel").ok
     assert git.current_branch(remote) == task
     assert git.has_branch(remote, "refs/heads/task/claims/02-panel") is False
 
@@ -909,7 +909,7 @@ def test_a_branch_is_put_at_the_remotes_commit_where_no_upstream_can_be_recorded
     lock = remote / ".git" / "config.lock"
     lock.write_text("")
 
-    assert git.switch_from_remote(remote, task) is True
+    assert git.switch_from_remote(remote, task).ok
 
     lock.unlink()
     assert git.current_branch(remote) == task
@@ -1366,3 +1366,44 @@ def test_the_upstream_ref_of_each_branch_that_has_one(repository):
         "spec/a.b": "refs/heads/up",
         "Work": "refs/heads/Other",
     }
+
+
+def test_a_switch_that_leaves_a_name_out_is_ok_and_says_so_with_the_bytes_replaced(
+    remote, unwritable
+):
+    unwritable()
+    run_git(remote, "fetch", "-q", "origin")
+    main = run_git(remote, "rev-parse", "origin/main").strip()
+
+    moved = git.switch_new(remote, "task/claims/01-endpoint", "origin/main")
+
+    assert (moved.ok, moved.out) == (True, "")
+    assert "unable to create file api/caf\ufffd.py" in moved.err
+    # Going back to a commit that holds the name reads the same message.
+    assert git.switch_back(remote, "main") is True
+    assert git.switch_back(remote, main) is True
+    assert git.position(remote) == main
+
+
+@pytest.mark.parametrize(
+    "switch",
+    [
+        lambda root: git.switch(root, "there"),
+        lambda root: git.switch_new(root, "made", "main"),
+        lambda root: git.switch_at(root, "there", "main"),
+        lambda root: git.switch_from_remote(root, "main"),
+    ],
+    ids=["switch", "new", "at", "from remote"],
+)
+def test_a_switch_has_git_speak_its_own_words(remote, monkeypatch, switch):
+    run_git(remote, "branch", "there")
+    hook = remote / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\necho "locale=$LC_ALL" >&2\n')
+    hook.chmod(0o755)
+    monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
+
+    moved = switch(remote)
+
+    assert moved.ok
+    assert "locale=C\n" in moved.err

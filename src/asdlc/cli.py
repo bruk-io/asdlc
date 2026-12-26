@@ -452,7 +452,9 @@ def _on_branch(root: Path, ref: str, branch: str) -> None:
     if git.current_branch(root) == branch:
         return
     if git.has_branch(root, branch):
-        if not git.switch(root, branch):
+        moved = git.switch(root, branch)
+        if not moved.ok:
+            _say(moved.err)
             raise _fail(f"git would not switch to '{branch}'", FAILED)
         return
     reason = waiting(branch, git.documents_on(root, ref))
@@ -580,6 +582,25 @@ def _after_losing(
     return _pulls(root) or (), git.remote_branch(root, branch)
 
 
+def _say(message: str) -> None:
+    """Print on stderr what a program said, when it said anything."""
+    if message.strip():
+        click.echo(message.strip(), err=True)
+
+
+def _switched(branch: str, moved: git.Ran) -> None:
+    """Refuse a task whose switch git refused, or could not create a file in."""
+    missing = build.uncreated(moved.err)
+    if moved.ok and not missing:
+        return
+    _say(moved.err)
+    if missing:
+        reason = f"git could not create a file as it switched to '{branch}'"
+    else:
+        reason = f"git would not switch to '{branch}'"
+    raise _fail(reason, FAILED)
+
+
 def _carry_out(root: Path, start: build.Start) -> str:
     """Do what a start decided: the branch, the start commit, the push, the draft.
 
@@ -594,8 +615,7 @@ def _carry_out(root: Path, start: build.Start) -> str:
         moved = git.switch(root, task.branch)
     else:
         moved = git.switch_new(root, task.branch, git.REMOTE_MAIN)
-    if not moved:
-        raise _fail(f"git would not switch to '{task.branch}'", FAILED)
+    _switched(task.branch, moved)
     recorded = start.started or git.commit_empty(root, build.start_subject(task.id))
     if not recorded:
         raise _fail(
@@ -670,8 +690,7 @@ def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool]:
         moved = git.switch_from_remote(root, task.branch)
     else:
         moved = git.switch(root, task.branch)
-    if not moved:
-        raise _fail(f"git would not switch to '{task.branch}'", FAILED)
+    _switched(task.branch, moved)
     link = _as_draft(root, resume)
     if not resume.merge or git.merge(root, f"origin/{task.branch}"):
         return link, True
@@ -1748,9 +1767,10 @@ def task_start(options: Options, id: str, resume: bool) -> None:
         raise _fail(decided.reason, _STOPS[decided.stop])
     position = git.position(root)
     branch = decided.task.branch
-    # A start adds to a branch that was there already, so where it was is noted.
+    # A start or a resume moves a branch that was there already, so where it was
+    # is noted.
     was = ""
-    if isinstance(decided, build.Start) and decided.reuse:
+    if decided.reuse:
         was = git.commit_at(root, f"refs/heads/{branch}")
     try:
         if isinstance(decided, build.Start):

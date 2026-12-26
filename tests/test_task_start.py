@@ -1233,3 +1233,109 @@ def test_a_clone_of_every_branch_learns_and_forgets_each_after_a_task_command(
     git(origin(remote), "branch", "-q", "-D", "other")
     assert run("task", "list", "--root", clone).exit_code == 0
     assert git(clone, "branch", "-r", "--list", "origin/other") == ""
+
+
+# Each kind of name git cannot create: the name, git's mode for it, what git
+# says, and why the start is refused. For a file and a link git exits 0.
+NAMES = {
+    "file": (
+        b"api/caf\xe9.py",
+        "100644",
+        "unable to create file api/caf\ufffd.py",
+        "git could not create a file",
+    ),
+    "symlink": (
+        b"api/caf\xe9.py",
+        "120000",
+        "unable to create symlink api/caf\ufffd.py",
+        "git could not create a file",
+    ),
+    "folder": (
+        b"api/caf\xe9/menu.py",
+        "100644",
+        "cannot create directory at 'api/caf\ufffd'",
+        "git would not switch",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("case", ["start", "stale", "no local branch", "behind"])
+def test_a_name_git_cannot_create_refuses_and_leaves_everything_as_it_was(
+    remote, gh, unwritable, case: str, name: str
+):
+    path, mode, said, reason = NAMES[name]
+    flags, branch = (), "main"
+    if case == "stale":
+        git(remote, "branch", "--no-track", BRANCH, "origin/main")
+    elif case != "start":
+        flags, branch = ("--resume",), BRANCH
+        started(remote, gh)
+        if case == "behind":
+            git(remote, "fetch", "-q", "origin")
+            git(remote, "branch", "--no-track", BRANCH, f"origin/{BRANCH}")
+    unwritable(branch, path, mode)
+    before = everything(remote, gh)
+
+    done = start(remote, ENDPOINT, *flags)
+
+    ran_without_traceback(done)
+    failed(done, said, reason)
+    assert everything(remote, gh) == before
+    assert (on(remote), before[2]) == ("main", "")
+
+
+@pytest.mark.parametrize("flags", [(), ("--resume",)], ids=["start", "resume"])
+def test_a_clone_set_to_write_files_in_parallel_is_refused_too(
+    remote, gh, unwritable, flags: tuple[str, ...]
+):
+    # Git says `failed to open file` of a file a parallel worker could not create.
+    git(remote, "config", "checkout.workers", "2")
+    git(remote, "config", "checkout.thresholdForParallelism", "1")
+    if flags:
+        started(remote, gh)
+    unwritable(BRANCH if flags else "main")
+    before = everything(remote, gh)
+
+    done = start(remote, ENDPOINT, *flags)
+
+    failed(done, "unable to create file api/caf\ufffd.py", "git could not create")
+    assert everything(remote, gh) == before
+    assert (on(remote), before[2]) == ("main", "")
+
+
+def test_what_a_post_checkout_hook_leaves_uncommitted_refuses_nothing(remote, gh):
+    hook = remote / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\necho new > new.txt\necho more >> intent/claims/intent.md\n"
+        "rm -f intent/claims/spec.md\n"
+    )
+    hook.chmod(0o755)
+
+    done = start(remote)
+
+    assert done.exit_code == 0, done.output
+    assert git(remote, "status", "--porcelain").split("\n")[:-1] == [
+        " M intent/claims/intent.md",
+        " D intent/claims/spec.md",
+        "?? new.txt",
+    ]
+
+
+def test_a_submodule_left_at_another_commit_refuses_nothing(remote, gh):
+    inner = remote / "inner"
+    git(remote, "init", "-q", str(inner))
+    commit_files(inner, {"a.txt": "a\n"}, "inside")
+    git(remote, "add", "inner")
+    git(remote, "commit", "-q", "-m", "a submodule")
+    git(remote, "push", "-q", "origin", "main")
+    other = second_clone(remote)
+    git(other, "update-index", "--cacheinfo", f"160000,{'1' * 40},inner")
+    git(other, "commit", "-q", "-m", "move the submodule on")
+    git(other, "push", "-q", "origin", "main")
+
+    done = start(remote)
+
+    assert done.exit_code == 0, done.output
+    assert git(remote, "status", "--porcelain") == " M inner\n"
