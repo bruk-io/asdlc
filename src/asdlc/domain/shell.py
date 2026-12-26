@@ -725,12 +725,33 @@ _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
 # included, before it gives the line up. Without a bound, each `$((` that turns
 # out to be no arithmetic doubles the time the one inside it takes.
 _MOST_READ = 200_000
+# What can come before a `cd` that still moves the shell that reads the line.
+_KEEPS_THE_SHELL = frozenset(
+    {"!", "{", "builtin", "command", "do", "elif", "else", "if"}
+    | {"then", "time", "until", "while"}
+)
 
 
-class _Found(NamedTuple):
-    folder: str  # of its own last `git -C`, or ""
+class ReadPush(NamedTuple):
+    """One push as the second reading finds it, and where it runs."""
+
+    dash_c: str  # of its own last `git -C`, or ""
     plain: bool  # nothing but variable assignments comes before its `git`
     words: tuple[str, ...]  # what comes after `push`
+    folder: str  # what each `cd` before it and each `git -C` of its own add up to
+    written: str  # as the last `cd`, `pushd`, `popd` or `git -C` wrote it
+    unknown: bool  # the folder cannot be worked out
+    moved: bool  # a `cd`, `pushd` or `popd` changed where it runs
+    at: int  # where its `push` word starts in the line as given
+
+
+class _Where(NamedTuple):
+    """Where the next command of a line runs."""
+
+    folder: str = ""
+    written: str = ""
+    unknown: bool = False
+    moved: bool = False
 
 
 @dataclass
@@ -739,6 +760,7 @@ class _Command:
 
     plain: bool
     words: list[str] = field(default_factory=list)
+    starts: list[int] = field(default_factory=list)  # where each word starts
     stdin: object = None  # the here-document it is given to read, if any
 
 
@@ -760,7 +782,9 @@ class _TooMuch(Exception):
 class _Reading:
     """What the second reading of one line has found, and how much it may still do."""
 
-    pushes: list[_Found] = field(default_factory=list)
+    pushes: list[ReadPush] = field(default_factory=list)
+    where: _Where = _Where()
+    offset: int = 0  # where the script being read starts in the line as given
     left: int = field(default_factory=lambda: _MOST_READ)
 
     def spend(self, characters: int) -> None:
@@ -798,20 +822,94 @@ def _reads_its_input(words: list[str]) -> bool:
     return at >= len(words)
 
 
+def _to(where: _Where, target: str) -> _Where:
+    """Give where a `cd` or a `git -C` to `target` leads from `where`."""
+    if not target:  # neither the shell nor git moves for an empty one
+        return where
+    relative = not target.startswith(("/", "~"))
+    unknown = "$" in target or "`" in target or (where.unknown and relative)
+    return where._replace(
+        folder=_joined(where.folder, target), written=target, unknown=unknown
+    )
+
+
+def _in_this_shell(words: list[str]) -> list[str]:
+    """Drop what comes before a command that the shell runs itself."""
+    at = 0
+    while at < len(words) and (
+        words[at] in _KEEPS_THE_SHELL or _ASSIGNMENT.match(words[at])
+    ):
+        at += 1
+    return words[at:]
+
+
+def _operand(words: list[str]) -> str | None:
+    """Give the folder a `cd` or `pushd` names, past its options."""
+    at = 1
+    while at < len(words) and words[at].startswith("-") and words[at] != "-":
+        at += 1
+        if words[at - 1] == "--":
+            break
+    return words[at] if at < len(words) else None
+
+
+def _move(words: list[str], where: _Where) -> _Where:
+    """Give where the commands after this one run."""
+    words = _in_this_shell(words)
+    if not words or words[0] not in ("cd", "pushd", "popd"):
+        return where
+    name, target = words[0], _operand(words)
+    if name == "cd":
+        target = "~" if target is None else target
+        if not target:
+            return where
+        moved = _to(where, target)
+        return moved._replace(unknown=moved.unknown or target == "-", moved=True)
+    # What `pushd` and `popd` leave depends on a stack that is not followed.
+    if name == "popd" or target is None:
+        return where._replace(written=name, unknown=True, moved=True)
+    return _to(where, target)._replace(unknown=True, moved=True)
+
+
 def _add_push(command: _Command, reading: _Reading) -> None:
     """Add the push a command is, when it is one."""
     words = _unwrapped(command.words)
     if not words or words[0] != "git":
         return
-    before = command.words[: len(command.words) - len(words)]
-    folder, at = "", 1
+    skipped = len(command.words) - len(words)
+    dash_c, where, at = "", reading.where, 1
     while at < len(words) and words[at].startswith("-"):
         if words[at] == "-C" and at + 1 < len(words):
-            folder = words[at + 1]
+            dash_c = words[at + 1]
+            where = _to(where, dash_c)
         at += 2 if words[at] in ("-C", *_GIT_OPTIONS_WITH_A_VALUE) else 1
     if at < len(words) and words[at] == "push":
+        before = command.words[:skipped]
         plain = command.plain and all(_ASSIGNMENT.match(word) for word in before)
-        reading.pushes.append(_Found(folder, plain, tuple(words[at + 1 :])))
+        push = ReadPush(
+            dash_c,
+            plain,
+            tuple(words[at + 1 :]),
+            *where,
+            at=command.starts[skipped + at],
+        )
+        reading.pushes.append(push)
+
+
+def _end_command(command: _Command, reading: _Reading) -> None:
+    """Take in what a command that has been read does: push, or move."""
+    _add_push(command, reading)
+    reading.where = _move(command.words, reading.where)
+
+
+def _takes_a_folder(words: list[str], reading: _Reading) -> bool:
+    """Say whether the word after these is the folder of a `cd` or a `git -C`."""
+    if not words or words[-1] not in ("cd", "pushd", "--", "-L", "-P", "-C"):
+        return False
+    reading.spend(len(words))
+    if words[-1] == "-C":
+        return _unwrapped(words)[:1] == ["git"]
+    return _in_this_shell(words)[:1] in (["cd"], ["pushd"])
 
 
 def _read_commands(
@@ -842,15 +940,16 @@ def _read_commands(
                 continue
         operator, end = _operator(line, at)
         if operator in ("<(", ">("):
-            at = _read_commands(line, end, reading, ")", True)
             command.words.append(operator)
+            command.starts.append(reading.offset + at)
+            at = _read_commands(line, end, reading, ")", True)
         elif operator.startswith(("<", ">", "&>")):
             if command.plain:
                 reading.spend(len(command.words))
                 command.plain = not all(map(_ASSIGNMENT.match, command.words))
             redirect, at = operator, end
         elif operator:
-            _add_push(command, reading)
+            _end_command(command, reading)
             if operator == "\n":
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
@@ -860,7 +959,10 @@ def _read_commands(
                         rows = line[start:end].removesuffix("\n").split("\n")
                         if rows[-1].lstrip("\t") == heredoc.end:
                             rows.pop()
+                        outer = reading.offset
+                        reading.offset = outer + start
                         _read_commands("\n".join(rows), 0, reading, "", nested)
+                        reading.offset = outer
                 heredocs = []
             elif operator == "(":
                 depth += 1
@@ -873,7 +975,9 @@ def _read_commands(
             command = _Command(plain=not nested and operator in _PLAIN_AFTER)
             redirect, at = "", end
         else:
-            word, quoted, at = _read_word(line, at, reading)
+            start = reading.offset + at
+            whole = not redirect and _takes_a_folder(command.words, reading)
+            word, quoted, at = _read_word(line, at, reading, whole)
             if (
                 not quoted
                 and _DESCRIPTOR.fullmatch(word)
@@ -883,6 +987,7 @@ def _read_commands(
                 continue
             if not redirect:
                 command.words.append(word)
+                command.starts.append(start)
                 continue
             if redirect.startswith("<") and descriptor in ("", "0"):
                 command.stdin = None
@@ -893,12 +998,18 @@ def _read_commands(
             redirect, descriptor = "", ""
     if closer:
         raise ValueError("a `$(` that is not closed")
-    _add_push(command, reading)
+    _end_command(command, reading)
     return at
 
 
-def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
-    """Give the word at `at`, whether any of it is quoted, and where it ends."""
+def _read_word(
+    line: str, at: int, reading: _Reading, whole_backticks: bool
+) -> tuple[str, bool, int]:
+    """Give the word at `at`, whether any of it is quoted, and where it ends.
+
+    With `whole_backticks`, a pair of backticks is part of the word, spaces and
+    all, and nothing inside it is read.
+    """
     text, quoted = "", False
     while (at := _next(line, at, reading)) < len(line):
         char = line[at]
@@ -907,6 +1018,13 @@ def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
             text, at = text + line[at:end], end
         elif char in _ENDS_A_WORD:
             break
+        elif (
+            char == "`"
+            and whole_backticks
+            and (close := _closing_backtick(line, at + 1)) is not None
+        ):
+            reading.spend(close - at)
+            text, at = text + line[at : close + 1], close + 1
         elif char == "'":
             end = line.index("'", at + 1)
             reading.spend(end - at)
@@ -1009,13 +1127,14 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
 
     Return None when it does not end in `))`, so it is two subshells.
     """
-    before = len(reading.pushes)
+    before, where = len(reading.pushes), reading.where
     try:
         end = _read_enclosed(line, at, reading, ")")
     except ValueError:
         end = None
     if end is None or not line.startswith(")", end):
         del reading.pushes[before:]
+        reading.where = where
         return None
     return end + 1
 
@@ -1027,6 +1146,20 @@ class Push(NamedTuple):
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
 
 
+def read_pushes(command: str) -> tuple[ReadPush, ...]:
+    """Give every push of the second reading, a lone plain one included.
+
+    Give nothing for a line it cannot read or that takes too much reading.
+    Never raise.
+    """
+    reading = _Reading()
+    try:
+        _read_commands(command, 0, reading, "", False)
+    except Exception:  # a fault in this reading must not lose today's answer
+        return ()
+    return tuple(reading.pushes)
+
+
 def pushes(command: str) -> tuple[Push, ...]:
     """Give each push of a command line, by either of two readings.
 
@@ -1035,15 +1168,10 @@ def pushes(command: str) -> tuple[Push, ...]:
     when the line takes too much reading. Never raise.
     """
     today = push_folder(command)
-    reading = _Reading()
-    try:
-        _read_commands(command, 0, reading, "", False)
-        found = reading.pushes
-    except Exception:  # a fault in this reading must not lose today's answer
-        found = []
-    if len(found) == 1 and found[0].plain and found[0].folder != today:
-        found = []
-    given = [Push(push.folder, push.words) for push in found]
+    found = read_pushes(command)
+    if len(found) == 1 and found[0].plain and found[0].dash_c != today:
+        found = ()
+    given = [Push(push.dash_c, push.words) for push in found]
     if today is not None and all(push.folder != today for push in given):
         given.insert(0, Push(today, None))
     return tuple(sorted(given, key=lambda push: push.folder != today))
