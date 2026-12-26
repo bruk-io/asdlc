@@ -239,3 +239,9 @@ def guard(
     """List every path a branch should not change freely: the denials and the marks."""
     rulings = (rule(branch, path, on_main) for path in paths)
     return tuple(ruling for ruling in rulings if ruling.verdict is not Verdict.ALLOW)
+
+
+def undiffed(branch: str, ref: str, said: str) -> str:
+    """Say that what a branch changed could not be worked out, with git's words."""
+    reason = f"could not work out what '{branch}' changes against {ref}"
+    return f"{reason}: {said}" if said else f"{reason}: git printed nothing"
