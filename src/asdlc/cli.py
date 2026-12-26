@@ -54,7 +54,13 @@ from asdlc.domain.measures import (
     since,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
-from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
+from asdlc.domain.requirements import (
+    Requirement,
+    in_default_list,
+    lineage,
+    requirement_ids,
+    requirements,
+)
 from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
     Pull,
@@ -241,23 +247,45 @@ def _repository(options: Options) -> tuple[Path, str]:
     return found
 
 
-def _fetched(options: Options, must: bool) -> None:
+def _drop_gone(root: Path, deadline: float) -> bool:
+    """Remove each task's ref that the fetch does not cover and the remote lacks.
+
+    Such a ref was brought in by itself, so the pruning fetch leaves it when its
+    branch is deleted, and it would go on reading as a claim. False when the
+    remote gave no answer by `deadline`, and then none is removed.
+    """
+    alone = build.uncovered(git.remote_branches(root), git.fetch_refspecs(root))
+    found = git.remote_heads(root, alone, deadline - time.monotonic())
+    if found is None:
+        return False
+    for branch in alone:
+        if branch not in found:
+            git.drop_remote_ref(root, branch)
+    return True
+
+
+def _fetched(options: Options, must: bool) -> float:
     """Fetch from the remote before a `task` command reads what is on it.
 
     A repository with no remote is not fetched, and that is no failure. When the
     fetch fails the command says so. With `must` it stops there, and without it
     it carries on with what was last fetched.
+
+    Give the deadline, on `time.monotonic`, that the fetch and whatever else is
+    asked of the remote before the command reads it have to share.
     """
+    deadline = time.monotonic() + git.FETCH_LIMIT
     root = git.repository(options.root)
     if root is None or not git.has_remote(root):
-        return
-    if git.fetch(root):
+        return deadline
+    if git.fetch(root) and _drop_gone(root, deadline):
         _note(options, "fetched from the remote")
-        return
+        return deadline
     failed = "could not fetch from the remote"
     if must:
         raise _fail(failed, FAILED)
     click.echo(text.warning(f"{failed}, so this is as of the last fetch"), err=True)
+    return deadline
 
 
 def _remote_library(
@@ -329,7 +357,14 @@ def _requirements(options: Options) -> tuple[Requirement, ...]:
     documents, found = _library(options)
     _warn_of(found)
     finished = done(tasks(documents, merged=_merged(options)))
-    return requirements(documents, finished, _changed(options))
+    accepted = None
+    if _main(options) is not None:
+        # Of main's findings, which are not the checkout's, only the documents
+        # that cannot be read are named, where the reader says which ref it read.
+        on_main, broken, ref = _remote_library(options)
+        _name_unreadable(broken, ref)
+        accepted = requirement_ids(on_main)
+    return requirements(documents, finished, _changed(options), accepted)
 
 
 def _split(target: str) -> tuple[str, str | None]:
@@ -492,7 +527,9 @@ def _after_losing(
     """
     if flag not in ("=", "!"):
         return (), None
-    git.fetch(root)
+    deadline = time.monotonic() + git.FETCH_LIMIT
+    if git.fetch(root):
+        _drop_gone(root, deadline)
     return _pulls(root) or (), git.remote_branch(root, branch)
 
 
@@ -1919,11 +1956,7 @@ def requirement() -> None:
 def requirement_list(options: Options, everything: bool) -> None:
     """List the requirements in force: id, state, title."""
     _refuse_root(options)
-    rows = [
-        row
-        for row in _requirements(options)
-        if everything or row.standing is Standing.IN_FORCE
-    ]
+    rows = [row for row in _requirements(options) if everything or in_default_list(row)]
     _emit(
         output.listing(
             rows,
