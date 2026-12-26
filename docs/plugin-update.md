@@ -2,14 +2,12 @@
 
 For step 3 of `intent/merged-changes-reach-installs/plan.md`: what the spec's design assumes and had not been tried (its C6).
 
-**This record is not complete.** Trial 4 was run. Trials 1 to 3 have not been run, so they have no answer here. The plan gives the installs and updates to Bruk Habtu, or to someone he names.
-
-| Trial | The design assumes | Answer |
-|---|---|---|
-| 1. Relative path, no version | The folder is named for the repository's commit, so a change outside the plugin's folder makes a new one | Not run |
-| 2. `git-subdir`, no version | 12 characters of the commit and a hash of the subdirectory path | Not run |
-| 3. A copy installed under a version, once the entry names none | It updates | Not run |
-| 4. `uv pip install` from 12 hex digits of a commit | It installs | Yes, for two commits on `main` |
+| Trial | The design assumes | Answer | Agrees with the spec |
+|---|---|---|---|
+| 1. Relative path, no version | The folder is named for the repository's commit, so a change outside the plugin's folder makes a new one | 12 characters of the repository's commit. A change outside every plugin folder made a new folder | Yes |
+| 2. `git-subdir`, no version | 12 characters of the commit and a hash of the subdirectory path | That, joined by `-`, with a hash of 8 characters. A change outside every plugin folder made a new folder | Yes |
+| 3. A copy installed under a version, once no version is named | It updates | It updates, for both kinds of source | Yes |
+| 4. `uv pip install` from 12 hex digits of a commit | It installs | It installs, for two commits on `main` | Yes |
 
 ## Trial 4: installing from a 12-digit commit
 
@@ -32,11 +30,15 @@ cat "$work"/venv/lib/python*/site-packages/asdlc*.dist-info/direct_url.json
 
 Not tried: a commit that no branch or tag reaches.
 
-## Trials 1 to 3: how to run them
+## Trials 1 to 3: installing and updating plugins
 
-**These commands have never been run.** The `claude plugin` commands are from the [command reference](https://code.claude.com/docs/en/plugins/cli-reference.md). They run no model. They use a configuration folder of their own, so the installed plugins of whoever runs them are not touched, and a new private repository.
+Run on 2026-12-25 with Claude Code 2.1.358 on macOS, by an agent that Bruk Habtu delegated the task to. No model was run. The runs used a configuration folder of their own and a throwaway private repository, which was deleted afterwards.
 
-The repository holds four plugins: `rel` and `sub` name no version (trials 1 and 2), and `relv` and `subv` name one and then drop it (trial 3). `sub` and `subv` are `git-subdir` entries. Run it all in one shell, with `OWNER` set to a GitHub account.
+The repository held four plugins: `rel` and `sub` named no version (trials 1 and 2), and `relv` and `subv` named `1.0.0` in `plugin.json` and then dropped it (trial 3). No marketplace entry named a version at any point, as in this repository. `sub` and `subv` were `git-subdir` entries.
+
+### The commands
+
+The `claude plugin` commands are described in the [command reference](https://code.claude.com/docs/en/plugins/cli-reference.md). Run it all in one shell, with `OWNER` set to a GitHub account.
 
 ```sh
 repo="$OWNER/plugin-update-trial"
@@ -108,12 +110,28 @@ update "Name no version"
 show                                  # C: trial 3
 ```
 
-What to read:
+### The answers
 
-- **Trial 1.** At A, the length of `rel`'s folder name, and whether it is the repository's commit or the folder's. At B, whether `rel` has a new folder. The old one stays for a while, so two are listed.
-- **Trial 2.** The same for `sub`.
-- **Trial 3.** At B, `relv` and `subv` should still list `1.0.0` alone. At C, whether each has a new folder.
+The cache folders for each plugin at the three points where the script calls `show`. The old folders were still there after each update, so B and C list what was added.
 
-The trial repository and the folder in `CLAUDE_CONFIG_DIR` can be removed afterwards.
+| Plugin | A: as installed | B: after a change outside every plugin folder | C: after `relv` and `subv` name no version |
+|---|---|---|---|
+| `rel` | `6e2c464364fe` | adds `fc04f4cf743e` | adds `f65521f04aa1` |
+| `sub` | `6e2c464364fe-ddc6e2b2` | adds `fc04f4cf743e-ddc6e2b2` | adds `f65521f04aa1-ddc6e2b2` |
+| `relv` | `1.0.0` | nothing added | adds `f65521f04aa1` |
+| `subv` | `1.0.0` | nothing added | adds `f65521f04aa1-593faa4b` |
 
-When an answer is not the one the design assumes, the spec is changed on `spec/merged-changes-reach-installs` first, and this record is merged only once the spec on `main` agrees with it.
+The repository's commit was `6e2c464364fe` at A, `fc04f4cf743e` at B and `f65521f04aa1` at C. At A, the last commit that changed each plugin's folder was `0ba51f4b1ef2`.
+
+**Trial 1.** `rel`'s folder name is 12 characters long. It is the repository's commit (`6e2c464364fe`), not the last commit that changed the plugin's folder (`0ba51f4b1ef2`). At B, `claude plugin update` reported `rel` updated from `6e2c464364fe` to `fc04f4cf743e`, though only a file outside every plugin folder had changed.
+
+**Trial 2.** `sub`'s folder name is 12 characters of the repository's commit, `-`, and 8 characters that stayed the same from commit to commit. They are the start of the SHA-256 of the subdirectory path, as these show:
+
+```sh
+printf 'sub' | shasum -a 256 | cut -c1-8     # ddc6e2b2
+printf 'subv' | shasum -a 256 | cut -c1-8    # 593faa4b
+```
+
+At B, `sub` was updated from `6e2c464364fe-ddc6e2b2` to `fc04f4cf743e-ddc6e2b2`.
+
+**Trial 3.** At B, `claude plugin update` said `relv` and `subv` were already at the latest version (`1.0.0`), although the repository had a new commit. At C, once their `plugin.json` named no version, it updated `relv` from `1.0.0` to `f65521f04aa1` and `subv` from `1.0.0` to `f65521f04aa1-593faa4b`. Both `1.0.0` folders were still there.
