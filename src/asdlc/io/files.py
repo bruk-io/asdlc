@@ -61,6 +61,11 @@ def write_new(path: Path, text: str) -> bool:
     return True
 
 
+def has_file(path: Path) -> bool:
+    """Say whether a file is there, without reading it."""
+    return path.is_file()
+
+
 def read_text(path: Path) -> str | None:
     """Give a file's text; None when there is no such file."""
     return path.read_text() if path.is_file() else None

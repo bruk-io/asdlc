@@ -16,6 +16,7 @@ from asdlc.cli import cli
 from asdlc.domain.build import ROOM as COMMENT_ROOM
 from tests.conftest import (
     NARROW,
+    UNREADABLE,
     calls,
     clone_of,
     commit_files,
@@ -23,6 +24,7 @@ from tests.conftest import (
     held_pulls,
     narrow_clone,
     pull_row,
+    ran_without_traceback,
     second_clone,
     write_pulls,
 )
@@ -687,6 +689,19 @@ def test_an_unreadable_document_on_main_refuses_and_merges_and_pushes_nothing(
     assert (head(started), theirs(started)) == before
     assert comments(gh) == []
     assert held_pulls(gh)[0]["draft"] is True
+
+
+@pytest.mark.parametrize("make", UNREADABLE)
+def test_a_task_md_in_the_checkout_that_cannot_be_read_raises_nothing(remote, gh, make):
+    # Ignored, so it is no uncommitted change: the stop only asks what is there.
+    (remote / ".git" / "info" / "exclude").write_text("05-local/\n")
+    make(remote / "intent" / "claims" / "tasks" / "05-local" / "task.md")
+
+    done = run("task", "stop", "claims/05-local", "--root", remote)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 3, done.output
+    assert "no task 'claims/05-local' on the remote's main" in done.stderr
 
 
 def move_on(root) -> tuple[str, str]:
