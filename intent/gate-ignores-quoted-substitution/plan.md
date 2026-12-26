@@ -30,6 +30,8 @@ It gives the empty set for the whole line when it cannot be sure of the quoting:
 
 Two more forms can make a scan lose its place: the `)` of a `case` pattern inside a `$(...)`, and quoting inside backticks that stand outside single quotes. For each, the scan either follows the form as the shell does, or gives the empty set for the whole line. It never gives a `$(` that the shell runs.
 
+As built, it also gives the empty set for a line with a `${...}` that holds more than a name, a single quote inside arithmetic, `$[`, `<(` or `>(`, `=~`, a carriage return, a here-document body still to come when a word runs over a line break, or, inside a `$(...)`, a body line that starts with the delimiter and holds a `)`. Each is a place where the scan could lose its place or where the shell runs what is quoted.
+
 Before writing it, see whether task `01-second-push-reading` of `push-behind-shell-syntax-seen` is on `main`, because it reads single quotes too. When it is, use the scan it wrote and give it the name and the answer above, without changing what its tests expect (C2). When it is not, that task is the one to use this scan.
 
 Tests in `tests/domain/test_shell.py`: a `$(` in single quotes is given, one in a `$(...)` in double quotes included. None is given for one outside quotes, one in double quotes, one in double quotes with single quotes inside them, one after a `'` that a backslash, double quotes, a comment or a here-document body makes ordinary, and for each line the scan cannot be sure of. None is given either for these two lines, one of each of the two forms above, so the answer is the same whether the scan follows the form or gives the empty set:

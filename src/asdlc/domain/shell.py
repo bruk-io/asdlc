@@ -714,8 +714,9 @@ def programs(line: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-# What `pushes` reads a line by beside `push_folder`. It finds commands as
-# `parts` does, and keeps what is quoted, so that text is not taken for one.
+# What `pushes` reads a line by beside `push_folder`, and `single_quoted` by
+# itself. It finds commands as `parts` does, and keeps what is quoted, so that
+# text is not taken for one.
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _ARRAY = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 _ENDS_A_WORD = frozenset(" \t\r\n;&|()<>")
@@ -725,6 +726,11 @@ _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
 # included, before it gives the line up. Without a bound, each `$((` that turns
 # out to be no arithmetic doubles the time the one inside it takes.
 _MOST_READ = 200_000
+_SUBSTITUTION = re.compile(r"\$\(")
+# A here-document delimiter whose end of the body is certain.
+_DELIMITER_NAME = re.compile(r"(['\"]?)[A-Za-z_][A-Za-z0-9_]*\1")
+# The only `${...}` whose quoting is certain: one that holds a name alone.
+_PLAIN_PARAMETER = re.compile(r"\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?])\}")
 
 
 class _Found(NamedTuple):
@@ -760,6 +766,11 @@ class _TooMuch(Exception):
 class _Reading:
     """What the second reading of one line has found, and how much it may still do."""
 
+    # Where each `$(` in single quotes has its `$`, and whether the line holds
+    # something that keeps the quoting from being certain.
+    quoted: list[int] = field(default_factory=list)
+    unsure: bool = False
+
     pushes: list[_Found] = field(default_factory=list)
     left: int = field(default_factory=lambda: _MOST_READ)
 
@@ -768,6 +779,15 @@ class _Reading:
         self.left -= characters
         if self.left < 0:
             raise _TooMuch
+
+    def single(self, line: str, at: int, end: int) -> None:
+        """Keep where each `$(` is between a pair of single quotes."""
+        found = _SUBSTITUTION.finditer(line, at, end)
+        self.quoted.extend(match.start() for match in found)
+
+    def plain(self, char: str) -> None:
+        """Note a character read as itself. Quoting inside backticks is not followed."""
+        self.unsure = self.unsure or char == "`"
 
 
 def _next(line: str, at: int, reading: _Reading) -> int:
@@ -842,6 +862,7 @@ def _read_commands(
                 continue
         operator, end = _operator(line, at)
         if operator in ("<(", ">("):
+            reading.unsure = True  # what follows its `)` is still the same word
             at = _read_commands(line, end, reading, ")", True)
             command.words.append(operator)
         elif operator.startswith(("<", ">", "&>")):
@@ -855,12 +876,18 @@ def _read_commands(
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
                     reading.spend(end - start)
+                    if closer:  # some shells end a body at `EOF)` in a `$(...)`
+                        early = rf"^\t*{re.escape(heredoc.end)}[^\n]*\)"
+                        if re.compile(early, re.MULTILINE).search(line, start, end):
+                            reading.unsure = True
                     reader = heredoc.command
                     if reader.stdin is heredoc and _reads_its_input(reader.words):
                         rows = line[start:end].removesuffix("\n").split("\n")
                         if rows[-1].lstrip("\t") == heredoc.end:
                             rows.pop()
+                        kept = len(reading.quoted)
                         _read_commands("\n".join(rows), 0, reading, "", nested)
+                        del reading.quoted[kept:]  # nothing in a body is quoted
                 heredocs = []
             elif operator == "(":
                 depth += 1
@@ -873,7 +900,18 @@ def _read_commands(
             command = _Command(plain=not nested and operator in _PLAIN_AFTER)
             redirect, at = "", end
         else:
+            start = at
             word, quoted, at = _read_word(line, at, reading)
+            if redirect in ("<<", "<<-"):
+                if not _DELIMITER_NAME.fullmatch(line, start, at):
+                    reading.unsure = True
+            # A body still to come would start inside this word.
+            if heredocs and "\n" in line[start:at]:
+                reading.unsure = True
+            # The `)` of a `case` pattern would end the `$(...)` too soon, and
+            # after `=~` a `(` or a `#` is part of the pattern.
+            if (closer and word == "case" and not quoted) or word == "=~":
+                reading.unsure = True
             if (
                 not quoted
                 and _DESCRIPTOR.fullmatch(word)
@@ -910,6 +948,7 @@ def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
         elif char == "'":
             end = line.index("'", at + 1)
             reading.spend(end - at)
+            reading.single(line, at + 1, end)
             text, quoted, at = text + line[at + 1 : end], True, end + 1
         elif char == '"':
             inside, at = _read_double_quoted(line, at + 1, reading)
@@ -920,6 +959,7 @@ def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
             end = _read_expansion(line, at, reading, in_quotes=False)
             text, at = text + line[at:end], end
         else:
+            reading.plain(char)
             text, at = text + char, at + 1
     return text, quoted, at
 
@@ -938,6 +978,7 @@ def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int
             end = _read_expansion(line, at, reading, in_quotes=True)
             text, at = text + line[at:end], end
         else:
+            reading.plain(line[at])
             text, at = text + line[at], at + 1
     raise ValueError("a double quote that is not closed")
 
@@ -949,6 +990,7 @@ def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> i
     if char == "$":
         return opens + 1
     if char == "'" and not in_quotes:
+        reading.unsure = True
         end = opens + 1
         while end < len(line) and line[end] != "'":
             end += 2 if line[end] == "\\" else 1
@@ -956,7 +998,11 @@ def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> i
         if end >= len(line):
             raise ValueError("a `$'` that is not closed")
         return end + 1
+    if char == "[":  # the old arithmetic, where single quotes quote nothing
+        reading.unsure = True
     if char == "{":
+        if not _PLAIN_PARAMETER.match(line, opens):
+            reading.unsure = True
         return _read_enclosed(line, opens + 1, reading, "}", in_quotes=in_quotes)
     if char == "(":
         if line.startswith("(", opens + 1):
@@ -987,6 +1033,7 @@ def _read_enclosed(
         elif char == "'" and not in_quotes:
             end = line.index("'", at + 1)
             reading.spend(end - at)
+            reading.single(line, at + 1, end)
             at = end + 1
         elif char == '"':
             at = _read_double_quoted(line, at + 1, reading)[1]
@@ -998,6 +1045,7 @@ def _read_enclosed(
             reading.spend(stop - at)
             at = stop
         else:
+            reading.plain(char)
             if closer == ")":
                 depth += {"(": 1, ")": -1}.get(char, 0)
             at += 1
@@ -1009,15 +1057,34 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
 
     Return None when it does not end in `))`, so it is two subshells.
     """
-    before = len(reading.pushes)
+    before, kept = len(reading.pushes), len(reading.quoted)
     try:
         end = _read_enclosed(line, at, reading, ")")
     except ValueError:
         end = None
     if end is None or not line.startswith(")", end):
         del reading.pushes[before:]
+        del reading.quoted[kept:]
         return None
+    # The shell runs a `$(...)` in single quotes there.
+    reading.unsure = reading.unsure or "'" in line[at:end]
     return end + 1
+
+
+def single_quoted(command: str) -> frozenset[int]:
+    """Give where each `$(` in single quotes has its `$`, as the shell reads it.
+
+    Give nothing for the whole line when its quoting cannot be read with
+    certainty, so that no `$(` the shell runs is ever given. Never raise.
+    """
+    if "\r" in command:  # it ends no word for a shell, and does for the reading
+        return frozenset()
+    reading = _Reading()
+    try:
+        _read_commands(command, 0, reading, "", False)
+    except Exception:  # a line that cannot be read, or a fault in the reading
+        return frozenset()
+    return frozenset() if reading.unsure else frozenset(reading.quoted)
 
 
 class Push(NamedTuple):
