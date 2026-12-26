@@ -469,3 +469,27 @@ def test_a_line_too_deep_to_read_keeps_todays_answer():
     line = "git push; " + "$(" * 5000 + ")" * 5000
 
     assert push_folders(line) == ("",)
+
+
+# Each of these has a push that only the second reading finds, after text that
+# takes too long to read. Without a bound it is read through and "b" is given,
+# so these fail on what is given, and no clock is read.
+@pytest.mark.parametrize(
+    "slow",
+    [
+        "$((" * 18 + ") )" * 18,  # each level read twice
+        '"' + "$((" * 18 + ") )" * 18 + '"',
+        "(" * 1000,  # each `((` read to the end of the line
+    ],
+)
+def test_a_line_that_takes_too_long_to_read_keeps_todays_answer(slow):
+    line = f"git -C a push; echo {slow}; (git -C b push)"
+
+    assert push_folders(line) == ("a",)
+
+
+def test_a_long_line_is_still_read():
+    message = "word " * 10_000
+    line = f'git commit -m "{message}" && (git -C b push)'
+
+    assert push_folders(line) == ("b",)

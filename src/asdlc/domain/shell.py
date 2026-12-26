@@ -162,18 +162,19 @@ def _substituted(word: str) -> list[str]:
 
 def _unwrapped(words: list[str]) -> list[str]:
     """Drop what comes before the program a command runs."""
-    while words:
-        if _ASSIGNMENT.match(words[0]) or words[0] in _BEFORE | _BEFORE_TOO:
-            words = words[1:]
-        elif words[0] in _WRAPPERS:
-            values, skip = _WRAPPERS[words[0]]
-            at = 1
+    at, before = 0, _BEFORE | _BEFORE_TOO
+    while at < len(words):
+        if _ASSIGNMENT.match(words[at]) or words[at] in before:
+            at += 1
+        elif words[at] in _WRAPPERS:
+            values, skip = _WRAPPERS[words[at]]
+            at += 1
             while at < len(words) and words[at].startswith("-"):
                 at += 2 if words[at] in values else 1
-            words = words[at + skip :]
+            at += skip
         else:
             break
-    return words
+    return words[at:]
 
 
 def _joined(folder: str, more: str) -> str:
@@ -475,6 +476,10 @@ _ARRAY = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 _ENDS_A_WORD = frozenset(" \t\r\n;&|()<>")
 # The operators after which a push can still be plain.
 _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
+# How many characters the second reading may read, the ones it reads again
+# included, before it gives the line up. Without a bound, each `$((` that turns
+# out to be no arithmetic doubles the time the one inside it takes.
+_MOST_READ = 200_000
 
 
 class _Push(NamedTuple):
@@ -498,6 +503,34 @@ class _Heredoc(NamedTuple):
     tabs: bool  # written with `<<-`
 
 
+class _TooMuch(Exception):
+    """A line that takes too much reading.
+
+    It is no `ValueError`, so that trying a `((` as arithmetic does not catch it.
+    """
+
+
+@dataclass
+class _Reading:
+    """What the second reading of one line has found, and how much it may still do."""
+
+    pushes: list[_Push] = field(default_factory=list)
+    left: int = field(default_factory=lambda: _MOST_READ)
+
+    def spend(self, characters: int) -> None:
+        """Count characters as read. Raise `_TooMuch` when there are too many."""
+        self.left -= characters
+        if self.left < 0:
+            raise _TooMuch
+
+
+def _next(line: str, at: int, reading: _Reading) -> int:
+    """Give where the line goes on at `at`, counting a step of the reading."""
+    after = _continued(line, at)
+    reading.spend(1 + after - at)
+    return after
+
+
 def _reads_its_input(words: list[str]) -> bool:
     """Say whether a command is a shell that reads its script from its input."""
     words = _unwrapped(words)
@@ -519,7 +552,7 @@ def _reads_its_input(words: list[str]) -> bool:
     return at >= len(words)
 
 
-def _add_push(command: _Command, found: list[_Push]) -> None:
+def _add_push(command: _Command, reading: _Reading) -> None:
     """Add the push a command is, when it is one."""
     words = _unwrapped(command.words)
     if not words or words[0] != "git":
@@ -532,52 +565,56 @@ def _add_push(command: _Command, found: list[_Push]) -> None:
         at += 2 if words[at] in ("-C", *_GIT_OPTIONS_WITH_A_VALUE) else 1
     if at < len(words) and words[at] == "push":
         plain = command.plain and all(_ASSIGNMENT.match(word) for word in before)
-        found.append(_Push(folder, plain))
+        reading.pushes.append(_Push(folder, plain))
 
 
 def _read_commands(
-    line: str, at: int, found: list[_Push], closer: str, nested: bool
+    line: str, at: int, reading: _Reading, closer: str, nested: bool
 ) -> int:
     """Add the pushes of the commands from `at`, and give where they end.
 
     `closer` is ")" inside a `$(...)` and "" for a whole script. Raise ValueError
-    for what cannot be read.
+    for what cannot be read, and `_TooMuch` for what takes too long to.
     """
     command = _Command(plain=not nested)
     heredocs: list[_Heredoc] = []
     redirect, descriptor, depth = "", "", 0
-    while (at := _continued(line, at)) < len(line):
+    while (at := _next(line, at, reading)) < len(line):
         if line[at] in " \t\r":
             at += 1
             continue
         if line[at] == "#":
             stop = line.find("\n", at)
-            at = len(line) if stop < 0 else stop
+            stop = len(line) if stop < 0 else stop
+            reading.spend(stop - at)
+            at = stop
             continue
         if line.startswith("((", at):
-            after = _past_arithmetic(line, at + 2, found)
+            after = _past_arithmetic(line, at + 2, reading)
             if after is not None:
                 at = after
                 continue
         operator, end = _operator(line, at)
         if operator in ("<(", ">("):
-            at = _read_commands(line, end, found, ")", True)
+            at = _read_commands(line, end, reading, ")", True)
             command.words.append(operator)
         elif operator.startswith(("<", ">", "&>")):
-            if all(_ASSIGNMENT.match(word) for word in command.words):
-                command.plain = False
+            if command.plain:
+                reading.spend(len(command.words))
+                command.plain = not all(map(_ASSIGNMENT.match, command.words))
             redirect, at = operator, end
         elif operator:
-            _add_push(command, found)
+            _add_push(command, reading)
             if operator == "\n":
                 for heredoc in heredocs:
                     start, end = end, _body(line, end, *heredoc[1:])
+                    reading.spend(end - start)
                     reader = heredoc.command
                     if reader.stdin is heredoc and _reads_its_input(reader.words):
                         rows = line[start:end].removesuffix("\n").split("\n")
                         if rows[-1].lstrip("\t") == heredoc.end:
                             rows.pop()
-                        _read_commands("\n".join(rows), 0, found, "", nested)
+                        _read_commands("\n".join(rows), 0, reading, "", nested)
                 heredocs = []
             elif operator == "(":
                 depth += 1
@@ -590,7 +627,7 @@ def _read_commands(
             command = _Command(plain=not nested and operator in _PLAIN_AFTER)
             redirect, at = "", end
         else:
-            word, quoted, at = _read_word(line, at, found)
+            word, quoted, at = _read_word(line, at, reading)
             if (
                 not quoted
                 and _DESCRIPTOR.fullmatch(word)
@@ -610,40 +647,41 @@ def _read_commands(
             redirect, descriptor = "", ""
     if closer:
         raise ValueError("a `$(` that is not closed")
-    _add_push(command, found)
+    _add_push(command, reading)
     return at
 
 
-def _read_word(line: str, at: int, found: list[_Push]) -> tuple[str, bool, int]:
+def _read_word(line: str, at: int, reading: _Reading) -> tuple[str, bool, int]:
     """Give the word at `at`, whether any of it is quoted, and where it ends."""
     text, quoted = "", False
-    while (at := _continued(line, at)) < len(line):
+    while (at := _next(line, at, reading)) < len(line):
         char = line[at]
         if char == "(" and not quoted and _ARRAY.fullmatch(text):
-            end = _read_enclosed(line, at + 1, found, ")", comments=True)
+            end = _read_enclosed(line, at + 1, reading, ")", comments=True)
             text, at = text + line[at:end], end
         elif char in _ENDS_A_WORD:
             break
         elif char == "'":
             end = line.index("'", at + 1)
+            reading.spend(end - at)
             text, quoted, at = text + line[at + 1 : end], True, end + 1
         elif char == '"':
-            inside, at = _read_double_quoted(line, at + 1, found)
+            inside, at = _read_double_quoted(line, at + 1, reading)
             text, quoted = text + inside, True
         elif char == "\\":
             text, quoted, at = text + line[at + 1 : at + 2], True, at + 2
         elif char == "$":
-            end = _read_expansion(line, at, found, in_quotes=False)
+            end = _read_expansion(line, at, reading, in_quotes=False)
             text, at = text + line[at:end], end
         else:
             text, at = text + char, at + 1
     return text, quoted, at
 
 
-def _read_double_quoted(line: str, at: int, found: list[_Push]) -> tuple[str, int]:
+def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int]:
     """Give what double quotes hold from `at`, and where the line goes on."""
     text = ""
-    while (at := _continued(line, at)) < len(line):
+    while (at := _next(line, at, reading)) < len(line):
         if line[at] == '"':
             return text, at + 1
         if line[at] == "\\":
@@ -651,14 +689,14 @@ def _read_double_quoted(line: str, at: int, found: list[_Push]) -> tuple[str, in
             text += pair[1:] if pair[1:] in ("$", "`", '"', "\\") else pair
             at += 2
         elif line[at] == "$":
-            end = _read_expansion(line, at, found, in_quotes=True)
+            end = _read_expansion(line, at, reading, in_quotes=True)
             text, at = text + line[at:end], end
         else:
             text, at = text + line[at], at + 1
     raise ValueError("a double quote that is not closed")
 
 
-def _read_expansion(line: str, at: int, found: list[_Push], in_quotes: bool) -> int:
+def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> int:
     """Give where what the `$` at `at` starts ends, reading what it runs."""
     opens = _continued(line, at + 1)
     char = line[opens : opens + 1]
@@ -668,24 +706,25 @@ def _read_expansion(line: str, at: int, found: list[_Push], in_quotes: bool) -> 
         end = opens + 1
         while end < len(line) and line[end] != "'":
             end += 2 if line[end] == "\\" else 1
+        reading.spend(end - opens)
         if end >= len(line):
             raise ValueError("a `$'` that is not closed")
         return end + 1
     if char == "{":
-        return _read_enclosed(line, opens + 1, found, "}", in_quotes=in_quotes)
+        return _read_enclosed(line, opens + 1, reading, "}", in_quotes=in_quotes)
     if char == "(":
         if line.startswith("(", opens + 1):
-            after = _past_arithmetic(line, opens + 2, found)
+            after = _past_arithmetic(line, opens + 2, reading)
             if after is not None:
                 return after
-        return _read_commands(line, opens + 1, found, ")", True)
+        return _read_commands(line, opens + 1, reading, ")", True)
     return at + 1
 
 
 def _read_enclosed(
     line: str,
     at: int,
-    found: list[_Push],
+    reading: _Reading,
     closer: str,
     *,
     in_quotes: bool = False,
@@ -693,21 +732,25 @@ def _read_enclosed(
 ) -> int:
     """Give where what `closer` ends goes on, when it holds words and no commands."""
     depth = 0
-    while (at := _continued(line, at)) < len(line):
+    while (at := _next(line, at, reading)) < len(line):
         char = line[at]
         if char == closer and not depth:
             return at + 1
         if char == "\\":
             at += 2
         elif char == "'" and not in_quotes:
-            at = line.index("'", at + 1) + 1
+            end = line.index("'", at + 1)
+            reading.spend(end - at)
+            at = end + 1
         elif char == '"':
-            at = _read_double_quoted(line, at + 1, found)[1]
+            at = _read_double_quoted(line, at + 1, reading)[1]
         elif char == "$":
-            at = _read_expansion(line, at, found, in_quotes)
+            at = _read_expansion(line, at, reading, in_quotes)
         elif char == "#" and comments and line[at - 1] in " \t\n(":
             stop = line.find("\n", at)
-            at = len(line) if stop < 0 else stop
+            stop = len(line) if stop < 0 else stop
+            reading.spend(stop - at)
+            at = stop
         else:
             if closer == ")":
                 depth += {"(": 1, ")": -1}.get(char, 0)
@@ -715,19 +758,19 @@ def _read_enclosed(
     raise ValueError(f"no closing {closer}")
 
 
-def _past_arithmetic(line: str, at: int, found: list[_Push]) -> int | None:
+def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
     """Give where the line goes on after the `((...))` whose inside starts at `at`.
 
     Return None when it does not end in `))`, so it is two subshells.
     """
-    inside: list[_Push] = []
+    before = len(reading.pushes)
     try:
-        end = _read_enclosed(line, at, inside, ")")
+        end = _read_enclosed(line, at, reading, ")")
     except ValueError:
+        end = None
+    if end is None or not line.startswith(")", end):
+        del reading.pushes[before:]
         return None
-    if not line.startswith(")", end):
-        return None
-    found.extend(inside)
     return end + 1
 
 
@@ -735,12 +778,14 @@ def push_folders(command: str) -> tuple[str, ...]:
     """Give each folder a command line pushes from, by either of two readings.
 
     A folder is as `push_folder` gives it, and what it gives comes first. The
-    second reading adds nothing when all it finds is one plain push. Never raise.
+    second reading adds nothing when all it finds is one plain push, or when the
+    line takes too much reading. Never raise.
     """
     today = push_folder(command)
-    found: list[_Push] = []
+    reading = _Reading()
     try:
-        _read_commands(command, 0, found, "", False)
+        _read_commands(command, 0, reading, "", False)
+        found = reading.pushes
     except Exception:  # a fault in this reading must not lose today's answer
         found = []
     if len(found) == 1 and found[0].plain:
