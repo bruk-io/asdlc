@@ -2263,7 +2263,10 @@ def _guard_hook() -> None:
 
 def _pre_push_hook() -> None:
     lines = read_push_lines(sys.stdin)
-    root = git.repository(Path.cwd())  # git runs the hook in the repository
+    # git runs the hook in the repository. In a bare one, or inside `.git`, there
+    # is no work tree, and everything read here is in git's own folder.
+    cwd = Path.cwd()
+    root = git.repository(cwd) or git.git_folder(cwd)
     ref = git.base(root) if root else None
     if root is None or ref is None:
         return  # no repository or no main, so nothing has been accepted yet

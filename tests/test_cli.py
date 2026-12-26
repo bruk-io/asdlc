@@ -865,6 +865,37 @@ def test_a_real_push_is_judged_on_what_it_sends(
     assert branches_of(remote) == ["refs/heads/main"]
 
 
+@pytest.mark.parametrize("start", ["cd .git", "-C .git", "bare with worktrees"])
+def test_a_real_push_from_outside_a_work_tree_is_judged(
+    repository, tmp_path_factory, start
+):
+    remote = tmp_path_factory.mktemp("remote")
+    guarded_by_git(repository, remote)
+    spec_and_code(repository)
+    folder = repository / ".git"
+    if start == "bare with worktrees":
+        beside = tmp_path_factory.mktemp("beside").resolve()
+        folder = beside / "bare.git"
+        git(repository, "clone", "-q", "--bare", str(repository), str(folder))
+        git(folder, "remote", "set-url", "origin", str(remote))
+        git(folder, "worktree", "add", "-q", str(beside / "tree"), "spec/claims")
+        run("hook", "new", "pre-push", "--root", beside / "tree")
+    args = ["git", "push", "origin", "spec/claims"]
+    if start != "cd .git":
+        args[1:1] = ["-C", str(folder)]
+    pushed = subprocess.run(
+        args,
+        cwd=folder if start == "cd .git" else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert pushed.returncode != 0
+    assert "the branch 'spec/claims' changes files" in pushed.stderr
+    assert "- app.py: " in pushed.stderr
+    assert branches_of(remote) == ["refs/heads/main"]
+
+
 def test_a_real_push_names_every_branch_denied_and_every_one_unread(
     repository, tmp_path_factory
 ):

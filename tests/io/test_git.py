@@ -37,6 +37,13 @@ def test_a_clone_cut_to_one_commit_is_shallow_and_a_full_one_is_not(
 def test_a_folder_outside_any_repository(tmp_path):
     assert git.repository(tmp_path) is None
     assert git.base(tmp_path) is None
+    assert git.git_folder(tmp_path) is None
+
+
+def test_git_has_its_own_folder_where_there_is_no_work_tree(repository):
+    assert git.repository(repository / ".git") is None
+    assert git.git_folder(repository / ".git") == repository / ".git"
+    assert git.git_folder(repository / "intent") == repository / ".git"
 
 
 def test_document_texts_are_paths_from_the_root_with_their_text(repository):
