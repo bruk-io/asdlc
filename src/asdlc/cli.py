@@ -79,7 +79,7 @@ from asdlc.domain.requirements import (
     requirement_ids,
     requirements,
 )
-from asdlc.domain.shell import Folder, Push, parts, pushes
+from asdlc.domain.shell import Folder, Push, parts, push_folders
 from asdlc.domain.tasks import (
     Pull,
     State,
@@ -2286,14 +2286,29 @@ def _guard_hook() -> None:
     call = read_shell_command(sys.stdin)
     if call is None:
         return
+    found_pushes = push_folders(call.text)
+    # `written` is "" for `push_folder`'s answer alone, which is not refused here.
+    lost = [
+        push
+        for push in found_pushes
+        if push.unknown
+        or (push.written and not (call.cwd / os.path.expanduser(push.folder)).is_dir())
+    ]
+    if lost:
+        # A switch before such a push is named too: both have to be put right.
+        why = dict.fromkeys(filter(None, (_unsaid(call.cwd, push) for push in lost)))
+        click.echo(hook_text.folder_denial(lost[0].written, tuple(why)))
+        return
     # A hook writes one answer at most, so every refusal of the line is gathered
     # first. The keys keep their order, and two readings of a push give one.
     denied: dict[tuple[str, tuple[Ruling, ...]], None] = {}
     unread: dict[tuple[str, str], None] = {}
     causes: dict[Cause, None] = {}
     # A line that pushes nothing gives no push, so there is nothing to guard.
-    for push in pushes(call.text):
-        root = git.repository(call.cwd / push.folder)
+    for push in found_pushes:
+        if not push.judged:
+            continue
+        root = git.repository(call.cwd / os.path.expanduser(push.folder))
         ref = git.base(root) if root else None
         if root is None or ref is None:
             continue  # no repository or no main, so nothing has been accepted yet
