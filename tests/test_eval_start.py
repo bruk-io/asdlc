@@ -747,12 +747,16 @@ def test_what_cannot_be_written_does_not_take_the_place_of_the_interrupt(
 
 
 @pytest.mark.parametrize(
-    ("name", "call", "lines"),
-    [("new_folder", 2, 0), ("remove_folder", 1, 1)],
-    ids=["as the folders are made", "as they are removed"],
+    ("name", "call", "lines", "flags"),
+    [
+        ("new_folder", 2, 0, []),
+        ("new_folder", 3, 0, ["--keep"]),
+        ("remove_folder", 1, 1, []),
+    ],
+    ids=["as the folders are made", "as the last is made", "as they are removed"],
 )
 def test_a_signal_between_two_folders_leaves_none_of_them(
-    replay, repository, monkeypatch, name, call, lines
+    replay, repository, monkeypatch, name, call, lines, flags
 ):
     made, start_eval, _ = replay
     made("echo x > done.txt")
@@ -776,10 +780,11 @@ def test_a_signal_between_two_folders_leaves_none_of_them(
     monkeypatch.setattr(evals, name, with_a_signal)
     before = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        done = start_eval()
+        done = start_eval(*flags)
     finally:
         signal.signal(signal.SIGINT, before)
 
-    assert done.exit_code != 0
+    # Aborted as the signal has it, and not by an error of the cleanup.
+    assert isinstance(done.exception, SystemExit)
     assert folders and [folder for folder in folders if folder.exists()] == []
     assert len(held_lines(repository)) == lines

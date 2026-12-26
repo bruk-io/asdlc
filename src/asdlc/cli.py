@@ -972,7 +972,7 @@ def _replay(
     removed, or with `keep` left and named, also when it is interrupted.
     """
     env = evals.environment(os.environ)
-    up, written = False, False
+    up, written, named = False, False, False
     printed: list[str] = []
 
     def started() -> None:
@@ -1003,8 +1003,8 @@ def _replay(
         return folders[-1]
 
     def left() -> bool:
-        # Fewer than three folders hold no copy yet, so none of them is kept.
-        return keep and len(folders) == 3
+        # Until the three are named none holds a copy, so none of them is kept.
+        return keep and named
 
     def remove() -> None:
         with copies.held():
@@ -1021,6 +1021,7 @@ def _replay(
         try:
             try:
                 clean, untouched, ran = (folder() for _ in range(3))
+                named = True
                 if not copies.make_copy(root, case.start, clean):
                     return refused(
                         f"{case.start[:7]} could not be had from this repository"
