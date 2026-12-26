@@ -5,6 +5,11 @@
 # that uses asdlc, one with intent/ on its main. Every other command is let
 # through, so that a broken install can still be repaired from the session.
 #
+# For the hook 'write', a call to a GitHub tool that commits to a branch, the
+# branch and the repository are the ones the call names. Only a write to main,
+# or to no branch, is refused, and only when that repository is not found to
+# have no intent/ on its main.
+#
 # What is searched for a merge or a push is the Bash command, or the name of
 # another tool. It is the whole input when they cannot be read out of it.
 
@@ -106,6 +111,169 @@ END {
     print command
 }'
 }
+
+# Print the owner, repo and branch among the direct members of tool_input, then
+# the call's cwd, one to a line. A line is empty when the value is not known: it
+# is missing, not a string, given twice or written with a backslash. Nothing is
+# known of the three when tool_input or one of its keys cannot be told for sure.
+# It reads strings as called() does, so that no text inside one is taken for a
+# key, and it copies out only keys and the values asked for.
+written() {
+    printf '%s' "$input" | LC_ALL=C awk '
+# Return how many backslashes a piece of the input ends with.
+function escapes(piece,    part, n, count) {
+    n = split(piece, part, "\\")
+    while (n > 1 && part[n] == "") {
+        n--
+        count++
+    }
+    return count + 0
+}
+
+# No JSON holds this byte unescaped, so the input is one record.
+BEGIN { RS = "\001" }
+{ text = $0 }
+
+END {
+    if (NR != 1) exit 1
+    gsub(/[\t\r\n]/, " ", text)
+    pieces = split(text, piece, "\"")
+    i = 1
+    at = 1
+    for (;;) {
+        # Between two strings: a key is known by the colon after it.
+        outside = piece[i]
+        key = found && outside ~ /^ *:/ ? last : ""
+        string = outside ~ /^ *: *$/
+        opens_input = 0
+        # A key written with an escape may be any of the names looked for.
+        if (key ~ /\\/) unsure = 1
+        if (depth == 1 && key == "tool_input") {
+            if (inputs++) unsure = 1
+            opens_input = outside ~ /^ *: *\{/
+        }
+        if (depth == 1 && key == "cwd" && string) wanted = "cwd"
+        if (depth == 2 && in_input &&
+            (key == "owner" || key == "repo" || key == "branch")) {
+            times[key]++
+            if (string) wanted = key
+        }
+
+        marks = outside
+        gsub(/[^][{}]/, "", marks)
+        for (k = 1; k <= length(marks); k++) {
+            mark = substr(marks, k, 1)
+            if (mark == "{" || mark == "[") {
+                opened[++depth] = mark
+                if (k == 1 && opens_input) in_input = 1
+            } else {
+                if (opened[depth] != (mark == "}" ? "{" : "[")) exit 1
+                delete opened[depth--]
+                if (depth < 2) in_input = 0
+            }
+        }
+
+        at += length(outside) + 1
+        if (i == pieces) break
+
+        # A string: it ends at the first quote with no escape before it.
+        start = at
+        for (i++; ; i++) {
+            if (i == pieces) exit 1
+            at += length(piece[i]) + 1
+            if (escapes(piece[i]) % 2 == 0) break
+        }
+        i++
+        found = wanted != "" || (depth <= 2 && piece[i] ~ /^ *:/)
+        if (found) last = substr(text, start, at - 1 - start)
+        if (wanted != "") value[wanted] = last
+        wanted = ""
+    }
+
+    if (depth) exit 1
+    split("owner repo branch", name, " ")
+    for (n = 1; n <= 3; n++) {
+        v = value[name[n]]
+        if (unsure || times[name[n]] != 1 || v ~ /\\/) v = ""
+        print v
+    }
+    v = value["cwd"]
+    gsub(/\\\//, "/", v)
+    print (v ~ /\\/ ? "" : v)
+}'
+}
+
+# Succeed when this can be the name of an owner or a repository.
+named() {
+    case $1 in
+    '' | . | .. | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]*)
+        return 1
+        ;;
+    esac
+}
+
+# Print whether the main of $owner/$repo holds intent/: yes, no or unknown. The
+# requests and their answers are those of holds_intent in asdlc's io/github.py.
+holds_intent() {
+    named "$owner" && named "$repo" && cd -- "${cwd:-.}" 2>/dev/null &&
+        errors=$(mktemp) || {
+        echo unknown
+        return
+    }
+    gh=$(git config --get asdlc.gh 2>/dev/null)
+    gh=${gh:-gh}
+    route=repos/$owner/$repo
+    if listed=$("$gh" api "$route/contents/intent?ref=main" 2>"$errors"); then
+        case $(printf '%s' "$listed" | tr -d ' \t\r\n') in
+        '[]') echo unknown ;;
+        '['*']') echo yes ;;
+        '{'*'}') echo no ;;
+        *) echo unknown ;;
+        esac
+    else
+        case $(cat "$errors") in
+        *'HTTP 404' | *'HTTP 404)')
+            if "$gh" api "$route/branches/main" >/dev/null 2>&1; then
+                echo no
+            else
+                echo unknown
+            fi
+            ;;
+        *) echo unknown ;;
+        esac
+    fi
+    rm -f "$errors"
+}
+
+# Judge a write that asdlc could not: exit 0 to let it through, 2 to refuse it.
+judge_write() {
+    {
+        IFS= read -r owner
+        IFS= read -r repo
+        IFS= read -r branch
+        IFS= read -r cwd
+    } <<EOF
+$(written)
+EOF
+    case $branch in
+    '' | main | refs/heads/main) ;;
+    *)
+        printf '{"systemMessage": "%s, so this call was not checked"}\n' "$why"
+        exit 0
+        ;;
+    esac
+    ask="Ask the person what to do: they can make the change themselves, or start a new session with uv installed and the network up"
+    case $(holds_intent) in
+    no) exit 0 ;;
+    yes) echo "$why, so this write to main was refused. $ask" >&2 ;;
+    *) echo "$why, and the repository could not be looked up to see whether it uses asdlc, so this write to main was refused. $ask" >&2 ;;
+    esac
+    exit 2
+}
+
+if [ "$1" = write ]; then
+    judge_write
+fi
 
 searched=$input
 case $1 in
