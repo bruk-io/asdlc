@@ -9,6 +9,7 @@ usage; 3 the target matched nothing; 4 there is no repository or no main to
 compare with; 130 interrupted.
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -967,7 +968,8 @@ def _replay(
     third is never touched, and says what the second started as.
 
     The outcome is given to `append` before the copies are removed. So is the one
-    of a run interrupted after its program started and before that.
+    of a run interrupted after its program started and before that. The copies are
+    removed, or with `keep` left and named, also when it is interrupted.
     """
     env = evals.environment(os.environ)
     up, written = False, False
@@ -992,92 +994,121 @@ def _replay(
     def refused(why: str) -> evals.Outcome:
         return recorded(evals.Outcome(case.name, "refused", 0.0, why))
 
+    folders: list[Path] = []
+
+    def folder() -> Path:
+        # Held: a folder that was made is one that is removed.
+        with copies.held():
+            folders.append(copies.new_folder())
+        return folders[-1]
+
+    def left() -> bool:
+        # Fewer than three folders hold no copy yet, so none of them is kept.
+        return keep and len(folders) == 3
+
+    def remove() -> None:
+        with copies.held():
+            for made in folders:
+                copies.remove_folder(made)
+
     graded = {}
     for path in case.grading:
         content = copies.file_bytes(root, case.graded_at, path)
         if content is None:
             return refused(f"{path} is not at {case.graded_at[:7]} in this repository")
         graded[path] = content
-    clean, untouched, ran = (copies.new_folder() for _ in range(3))
     try:
         try:
-            if not copies.make_copy(root, case.start, clean):
-                return refused(
-                    f"{case.start[:7]} could not be had from this repository"
+            try:
+                clean, untouched, ran = (folder() for _ in range(3))
+                if not copies.make_copy(root, case.start, clean):
+                    return refused(
+                        f"{case.start[:7]} could not be had from this repository"
+                    )
+                for name in ("settings.json", "settings.local.json"):
+                    problem = evals.settings_problem(
+                        files.read_text(clean / ".claude" / name)
+                    )
+                    if problem:
+                        return refused(problem)
+                copies.copy_folder(clean, untouched)
+                _whole(untouched, clean)
+                if not copies.write_files(untouched, graded):
+                    return refused("a grading file would be written outside the copy")
+                checked = [_run_check(line, untouched, env) for line in case.checks]
+                if why := evals.untouched_refusal(checked):
+                    return refused(why)
+                copies.copy_folder(clean, ran)
+                _whole(ran, clean)
+                before = copies.manifest(ran)
+                argv = evals.command(copies.program(root), case, plugin, limit, model)
+                status, lines, stopped = copies.run(
+                    argv, ran, env, _RUN_SECONDS, heard, started
                 )
-            for name in ("settings.json", "settings.local.json"):
-                problem = evals.settings_problem(
-                    files.read_text(clean / ".claude" / name)
-                )
-                if problem:
-                    return refused(problem)
-            copies.copy_folder(clean, untouched)
-            _whole(untouched, clean)
-            if not copies.write_files(untouched, graded):
-                return refused("a grading file would be written outside the copy")
-            checked = [_run_check(line, untouched, env) for line in case.checks]
-            if why := evals.untouched_refusal(checked):
-                return refused(why)
-            copies.copy_folder(clean, ran)
-            _whole(ran, clean)
-            before = copies.manifest(ran)
-            argv = evals.command(copies.program(root), case, plugin, limit, model)
-            status, lines, stopped = copies.run(
-                argv, ran, env, _RUN_SECONDS, heard, started
-            )
-            # A run that was stopped may not have handed over every line.
-            printed[:] = lines
-            if keep:
-                copies.write_lines(Path(f"{ran}.jsonl"), lines)
-            if status is None:
-                return refused(stopped)
-            how = evals.ended(lines)
-            cost = limit if how.cost is None else how.cost
+                # A run that was stopped may not have handed over every line.
+                printed[:] = lines
+                if keep:
+                    copies.write_lines(Path(f"{ran}.jsonl"), lines)
+                if status is None:
+                    return refused(stopped)
+                how = evals.ended(lines)
+                cost = limit if how.cost is None else how.cost
 
-            def failed(why: str) -> evals.Outcome:
-                return recorded(
-                    evals.Outcome(case.name, "failed", cost, why, how.model)
-                )
+                def failed(why: str) -> evals.Outcome:
+                    return recorded(
+                        evals.Outcome(case.name, "failed", cost, why, how.model)
+                    )
 
-            if stopped:
-                return failed(stopped)
-            if not how.started:
-                return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
-            after = copies.manifest(ran)
-            ignored = copies.ignored(clean, [p for p in after if p not in before])
-            # What git would ignore is not judged, so it must not be there to steer a
-            # check either.
-            copies.remove_files(ran, sorted(ignored))
-            changed = [
-                p for p in {*before, *after} - ignored if before.get(p) != after.get(p)
-            ]
-            if out := evals.outside(changed, case.may_change):
-                return failed(
-                    f"it changed {', '.join(out)}, which the case does not allow"
+                if stopped:
+                    return failed(stopped)
+                if not how.started:
+                    return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
+                after = copies.manifest(ran)
+                ignored = copies.ignored(clean, [p for p in after if p not in before])
+                # What git would ignore is not judged, so it must not be there to
+                # steer a check either.
+                copies.remove_files(ran, sorted(ignored))
+                changed = [
+                    p
+                    for p in {*before, *after} - ignored
+                    if before.get(p) != after.get(p)
+                ]
+                if out := evals.outside(changed, case.may_change):
+                    return failed(
+                        f"it changed {', '.join(out)}, which the case does not allow"
+                    )
+                copies.restore_git(ran, clean)
+                _whole(ran, clean)
+                if not copies.write_files(ran, graded):
+                    return failed("a grading file would be written outside the copy")
+                if why := _failing(ran, case, env):
+                    return failed(f"{why}; {how.error}" if how.error else why)
+                return recorded(evals.Outcome(case.name, "passed", cost, "", how.model))
+            except KeyboardInterrupt:
+                # Only the first signal raises, so nothing stops this.
+                if up and not written:
+                    how = evals.ended(printed)
+                    recorded(evals.interrupted(case.name, how.cost, limit, how.model))
+                if up and keep:
+                    with contextlib.suppress(OSError):
+                        copies.write_lines(Path(f"{ran}.jsonl"), printed)
+                raise
+        finally:
+            if left():
+                kept = (
+                    f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
+                    f"the clean copy {clean} and the untouched one {untouched}"
                 )
-            copies.restore_git(ran, clean)
-            _whole(ran, clean)
-            if not copies.write_files(ran, graded):
-                return failed("a grading file would be written outside the copy")
-            if why := _failing(ran, case, env):
-                return failed(f"{why}; {how.error}" if how.error else why)
-            return recorded(evals.Outcome(case.name, "passed", cost, "", how.model))
-        except KeyboardInterrupt:
-            # Only the first signal raises, so nothing stops this.
-            if up and not written:
-                how = evals.ended(printed)
-                recorded(evals.interrupted(case.name, how.cost, limit, how.model))
-            raise
-    finally:
-        if keep:
-            kept = (
-                f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
-                f"the clean copy {clean} and the untouched one {untouched}"
-            )
-            click.echo(text.warning(kept), err=True)
-        else:
-            for folder in (clean, untouched, ran):
-                copies.remove_folder(folder)
+                # A failed write must not take the place of an interrupt.
+                with contextlib.suppress(OSError):
+                    click.echo(text.warning(kept), err=True)
+            else:
+                remove()
+    except KeyboardInterrupt:
+        # The signal can land before `remove` holds it.
+        if not left():
+            remove()
+        raise
 
 
 def _plugin(root: Path, given: Path | None) -> str:
