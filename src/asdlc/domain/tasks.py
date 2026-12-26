@@ -2,8 +2,9 @@
 
 Nothing here is stored. A task is claimed because its branch exists, in review
 because that branch has an open pull request that is not a draft, and done
-because it was merged. An intent is closed because it has a `closed.md`, and so
-is each of its tasks that was not merged.
+because it was merged, though a merge of its plan alone does not count. An
+intent is closed because it has a `closed.md`, and so is each of its tasks that
+was not merged.
 """
 
 import re
@@ -76,14 +77,60 @@ _MERGES = (
 )
 
 
-def merged_branches(subjects: Iterable[str]) -> frozenset[str]:
-    """Read the branches merged into main from its merge commits' subjects."""
+def _merged_branch(subject: str) -> str | None:
+    """Give the branch a merge commit's subject says it merged; None for none."""
+    for pattern in _MERGES:
+        if match := pattern.match(subject):
+            return match.group(1)
+    return None
+
+
+def _only_the_plan(branch: str, files: Sequence[str]) -> bool:
+    """Say whether a merge of a task's branch brought that task's own plan alone.
+
+    The path is matched by its end, on a whole folder name, because the
+    documents can be below the top of the repository.
+    """
+    match branch.split("/"):
+        case ["task", slug, name] if len(files) == 1:
+            plan = f"intent/{slug}/tasks/{name}/plan.md"
+            return f"/{files[0]}".endswith(f"/{plan}")
+    return False
+
+
+def merged_branches(
+    merges: Iterable[tuple[str, Sequence[str]]],
+) -> frozenset[str]:
+    """Read the branches merged into main from its merge commits.
+
+    `merges` pairs the subject of each merge commit with the files it brought in
+    or removed. A merge of a task's branch that brought the task's own plan and
+    nothing else does not count.
+    """
     found = set()
-    for subject in subjects:
-        for pattern in _MERGES:
-            if match := pattern.match(subject):
-                found.add(match[1])
+    for subject, files in merges:
+        branch = _merged_branch(subject)
+        if branch is not None and not _only_the_plan(branch, files):
+            found.add(branch)
     return frozenset(found)
+
+
+def read_past(
+    merges: Iterable[tuple[str, Sequence[str]]], spent: frozenset[str]
+) -> frozenset[str]:
+    """Give the branches that are read as not there, though they can still be.
+
+    Such a branch had a merge that brought its task's plan alone, has no merge
+    that counts, and is among `spent`: the branches with no ref, here or on the
+    remote, that holds a commit main lacks.
+    """
+    merges = tuple(merges)
+    planned = frozenset(
+        branch
+        for subject, files in merges
+        if (branch := _merged_branch(subject)) and _only_the_plan(branch, files)
+    )
+    return (planned & spent) - merged_branches(merges)
 
 
 def branch_of(task_id: str) -> str:
@@ -182,21 +229,25 @@ def stated(
     documents: Sequence[Document],
     branches: frozenset[str],
     pulls: Sequence[Pull],
-    merges: Iterable[str],
+    merges: Iterable[tuple[str, Sequence[str]]],
+    spent: frozenset[str],
 ) -> tuple[Task, ...]:
     """List every task with its state, from what git and GitHub were read to say.
 
     `branches` are the branches that exist, `pulls` the open pull requests and
-    `merges` the subjects of main's merge commits.
+    `merges` pairs the subject of each of main's merge commits with its files.
+    `spent` are the branches with no ref that holds a commit main lacks: one of
+    those that only a plan was merged from is not counted as existing.
 
     A draft's branch is counted as a branch that exists and not as one with an
     open pull request, so its task reads as claimed. It is counted outright,
     because a clone that has not fetched may not have the branch yet.
     """
     drafts = frozenset(pull.branch for pull in pulls if pull.draft)
+    merges = tuple(merges)
     return tasks(
         documents,
-        branches=branches | drafts,
+        branches=(branches - read_past(merges, spent)) | drafts,
         open_pulls=frozenset(pull.branch for pull in pulls if not pull.draft),
         merged=merged_branches(merges),
         links={pull.branch: pull.link for pull in pulls},
@@ -221,7 +272,7 @@ def changed_intents(
     for subject, files in merges:
         if all(file.startswith(folder) for file in files):
             continue
-        for branch in merged_branches([subject]):
+        for branch in merged_branches([(subject, files)]):
             match branch.split("/"):
                 case ["change", slug]:
                     found.add(slug)

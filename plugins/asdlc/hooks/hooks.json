@@ -22,16 +22,6 @@
             "timeout": 300
           }
         ]
-      },
-      {
-        "matcher": "resume",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "asdlc=\"$(\"${CLAUDE_PLUGIN_ROOT}/scripts/command\")\"; [ -x \"$asdlc\" ] || { echo 'asdlc: the command was not installed when this session started, so a grant was not removed. Start a new session with uv installed and the network up' >&2; exit 1; }; exec \"$asdlc\" hook run revoke",
-            "timeout": 60
-          }
-        ]
       }
     ],
     "PreToolUse": [
