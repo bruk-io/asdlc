@@ -17,6 +17,7 @@ from asdlc.domain.shell import (
     pushes,
     read_push,
     read_pushes,
+    single_quoted,
     split_push,
 )
 
@@ -766,6 +767,147 @@ def named(remote="", refspecs=(), delete=False, tags=False, every_branch=False):
 )
 def test_what_the_words_of_a_push_name(words, found):
     assert read_push(words.split()) == found
+
+
+# `^` stands before each `$(` that `single_quoted` is to give.
+@pytest.mark.parametrize(
+    "marked",
+    [
+        "echo '^$(a)'",
+        "echo '^$(a) and ^$(b)' x'^$(c)'",
+        "gh pr create --body 'Do not run ^$(gh pr merge 5) yourself'",
+        "git commit -m 'never ^$(git push origin main)'",
+        "git commit -m'^$(a)' --message='^$(b)'",
+        "echo \"$(echo '^$(a)')\"",
+        "echo $(echo '^$(a)')",
+        "echo \"$(git commit -m '^$(a)')\"",
+        "echo ${HOME} \"${x}\" '^$(a)'",
+        "echo \\` '^$(a) `b`'",
+    ],
+)
+def test_a_substitution_in_single_quotes_is_given(marked):
+    command = marked.replace("^$(", "$(")
+    pieces = marked.split("^")
+    expected = {sum(map(len, pieces[:n])) for n in range(1, len(pieces))}
+    assert expected
+    assert single_quoted(command) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Run by the shell, or no substitution in single quotes.
+        "echo $(a)",
+        'echo "$(a)"',
+        "echo \"'$(a)'\"",
+        "echo \\'$(a)\\'",
+        'echo "\'" $(a) "\'"',
+        "echo x # '\n$(a) # '",
+        "cat <<EOF\n'\nEOF\n$(a) '",
+        "cat <<EOF\n'$(a)'\nEOF",
+        "cat <<'EOF'\n'$(a)'\n",
+        "bash <<EOF\necho '$(a)'\nEOF",
+        # Quoting that is not certain.
+        "echo '$(a)' 'open",
+        "echo '$(a)' \"open",
+        "echo '$(a)' $(open",
+        "echo $'x' '$(a)'",
+        "echo $'it\\'s' '$(a)'",
+        "cat <<\\EOF\nEOF\necho '$(a)'",
+        "cat <<END-1\nEND-1\necho '$(a)'",
+        "cat <<E'O'F\nEOF\necho '$(a)'",
+        "cat <<2>x\n2\necho '$(a)'",
+        'echo "$(case a in a) echo "\'$(gh pr merge 5)\'";; esac)"',
+        'echo "`echo "\'$(gh pr merge 5)\'"`"',
+        "echo `date` '$(a)'",
+        'echo "${x:-"\'$(gh pr merge 5)\'"}"',
+        "echo ${x#'}'} '$(a)'",
+        "echo $(( '$(a)' ))",
+        "(( x = '$(a)' ))",
+        "echo $[ '$(a)' ]",
+        "echo <(b)#' \n'$(a)'",
+        "[[ x =~ (#\") ]]\n'$(a)'",
+        "echo x\r#\"\n'$(a)'",
+        "cat <<EOF \"$(\n)\"\n'$(a)'\nEOF",
+        "x=$(cat <<EOF\nEOF)\necho \"\nEOF\n)\n'$(a)'\"",
+        # Quoted, and run all the same.
+        "echo >&'$(a)'",
+        "echo >&2'$(a)'",
+        "echo 1>&'$(a)'",
+        "echo >& '$(a)'",
+        "a['$(a)']=1",
+        "a['$(a)']+=1",
+        "a=(['$(a)']=1)",
+        "a+=(x ['$(a)']=1)",
+        "declare a['$(a)']=1",
+        "echo $a['$(a)']",
+        "echo $#a['$(a)']",
+        "echo *(e:'$(a)':)",
+        "x=(*(e:'$(a)':))",
+        # zsh takes the `#` for part of a glob group, and the `"` after it quotes.
+        "echo a(#\")\ngit commit -m '$(m 1)' #\"",
+        "echo (a|#\")\ngit commit -m '$(m 1)' #\"",
+        "echo (a| #\")\ngit commit -m '$(m 1)' #\"",
+        "echo (a|\n#\")\ngit commit -m '$(m 1)' #\"",
+        "echo <->#\"\ngit commit -m '$(m 1)' #\"",
+        "echo a(b)#\"\ngit commit -m '$(m 1)' #\"",
+        # A subscript left open holds what follows, blanks and all.
+        'a[1 << b ]=1\necho "\nb\ngit commit -m \'$(m 1)\'" #"',
+        'x[i << n ]=1\ngit log --grep "\nn\ngit commit -m \'$(m 1)\'" #"',
+        'a[(1) << b ]=1\necho "\nb\ngit commit -m \'$(m 1)\'" #"',
+        # Forms that are not read, though the `$(` here is quoted.
+        "x=('$(a)')",
+        "echo $((1+2)) '$(a)'",
+        "((n = 1 << 2)); echo '$(a)'",
+        "cat <<EOF\nit's $(b)\nEOF\necho '$(a)'",
+        "cat <<-'EOF'\n\t\"\n\tEOF\necho '$(a)'",
+        "cat <<\"EOF\"\n'\nEOF\necho '$(a)'",
+        "cat <<<word '$(a)'",
+        "echo a # don't\necho '$(a)'",
+        "git commit -m \"$(cat <<'EOF'\nit's\nEOF\n)\" && echo '$(a)'",
+        # A line continuation before what zsh reads by the character before it.
+        "echo a(b)\\\n#\"\ngit commit -m '$(m 1)' #\"",
+        "echo (a)\\\n#\"\ngit commit -m '$(m 1)' #\"",
+        "echo <->\\\n#\"\ngit commit -m '$(m 1)' #\"",
+        "echo *\\\n(e:'$(m 1)':)",
+        "echo f\\\n(e:'$(m 1)':)",
+        "echo \"f\"\\\n(e:'$(m 1)':)",
+        "echo (f)\\\n(e:'$(m 1)':)",
+        # bash 3.2 goes on at the next line after a syntax error in an array.
+        "x=(a;# '\n$(m 1) # ')",
+        "x=(;# '\n$(m 1) # ')",
+        "x=(a|# '\n$(m 1) # ')",
+        "x=(a&# '\n$(m 1) # ')",
+        "x=(a<# '\n$(m 1) # ')",
+        # zsh takes a `#` after an array for a comment.
+        "x=(a)# '\n$(m 1) # '",
+        # zsh takes this `((` for two subshells.
+        "noglob ((cat <<EOF\nx))\n'$(m 1)'",
+        # The `)` of a `case` pattern closes no `$(`.
+        'echo "$(case a in a) echo "\'$(m 1)\'";; esac)"',
+        'echo "`echo "\'$(m 1)\'"`"',
+    ],
+)
+def test_no_substitution_is_given(command):
+    assert single_quoted(command) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "'$(a)' " * 100_000,
+        '"$(' * 100_000,
+        "a" * 1_000_000 + " '",
+        "echo '" + "$(" * 500_000,
+        '"' + "\\a" * 500_000,
+    ],
+)
+def test_single_quotes_are_found_in_linear_time(line):
+    start = time.process_time()
+
+    single_quoted(line)
+
+    assert time.process_time() - start < 10
 
 
 def where(line):

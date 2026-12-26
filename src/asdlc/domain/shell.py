@@ -773,6 +773,7 @@ _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
 # included, before it gives the line up. Without a bound, each `$((` that turns
 # out to be no arithmetic doubles the time the one inside it takes.
 _MOST_READ = 200_000
+_SUBSTITUTION = re.compile(r"\$\(")
 # What can come before a `cd` that still moves the shell that reads the line.
 _KEEPS_THE_SHELL = frozenset(
     {"!", "{", "builtin", "command", "do", "elif", "else", "if"}
@@ -1413,6 +1414,62 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
         reading.where = where
         return None
     return end + 1
+
+
+# The simple forms `single_quoted` reads, outside quotes and `$(...)` included.
+# Nothing else is in them: no comment, redirect, here-document, array, subshell,
+# arithmetic, subscript, brace, backtick, `$'...'` or line continuation.
+_NAME = r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"
+_SIMPLE = re.compile(
+    rf"""(?P<single>'[^']*')
+    |(?P<double>")
+    |(?P<open>\$\()
+    |(?P<close>\))
+    |(?P<case>(?<![A-Za-z0-9_])case(?![A-Za-z0-9_]))
+    |[ \t\n;|]+|&&|\\[^\n]|{_NAME}|[A-Za-z0-9_./:=,@%+~*?-]""",
+    re.VERBOSE,
+)
+_SIMPLE_IN_DOUBLE = re.compile(
+    rf"""(?P<double>")|(?P<open>\$\()|\\.|{_NAME}|[^"\\$`]+""", re.DOTALL
+)
+# A shell may drop these, or read them its own way.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def single_quoted(command: str) -> frozenset[int]:
+    """Give where each `$(` in single quotes has its `$`, as the shell reads it.
+
+    Only a line made of simple forms is read: words, quotes, `$name`, `$(...)`
+    and `;`, `&&`, `||`, `|` or a new line between commands. Give nothing for
+    any other line, so that no `$(` the shell runs is ever given. It does not
+    use the reading of `pushes`, which guesses at the forms left out here.
+    """
+    if _CONTROL.search(command):
+        return frozenset()
+    given: list[int] = []
+    open_: list[str] = []  # the `"` and `$(` not yet closed, the last one last
+    at = 0
+    while at < len(command):
+        quoted = bool(open_) and open_[-1] == '"'
+        token = (_SIMPLE_IN_DOUBLE if quoted else _SIMPLE).match(command, at)
+        if token is None:
+            return frozenset()
+        match token.lastgroup:
+            case "single":
+                found = _SUBSTITUTION.finditer(command, at, token.end())
+                given.extend(match.start() for match in found)
+            case "double" if quoted:
+                open_.pop()
+            case "double":
+                open_.append('"')
+            case "open":
+                open_.append("$(")
+            case "close" if open_:
+                open_.pop()
+            case "close" | "case":  # a `case` pattern's `)` closes no `$(`
+                return frozenset()
+        at = token.end()
+    return frozenset() if open_ else frozenset(given)
 
 
 class Push(NamedTuple):
