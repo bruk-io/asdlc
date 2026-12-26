@@ -413,9 +413,12 @@ def _switching(root: Path, *args: str) -> Ran:
 
     The message can name a file in bytes that are not UTF-8, so they are
     replaced. Git exits 0 when it could not create a file, so the caller reads
-    the message, and `LC_ALL=C` keeps its words from being translated.
+    the message, and `LC_ALL=C` keeps its words from being translated. Git
+    words that failure otherwise when it writes files in parallel, so
+    `checkout.workers` is 1 whatever the configuration holds.
     """
-    command = ["git", "-C", str(root), "switch", "--quiet", *args]
+    command = ["git", "-C", str(root), "-c", "checkout.workers=1"]
+    command += ["switch", "--quiet", *args]
     env = {**os.environ, "LC_ALL": "C"}
     done = subprocess.run(command, capture_output=True, env=env)
     return Ran(done.returncode == 0, "", done.stderr.decode(errors="replace"))

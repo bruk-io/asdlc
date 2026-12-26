@@ -1285,6 +1285,25 @@ def test_a_name_git_cannot_create_refuses_and_leaves_everything_as_it_was(
     assert (on(remote), before[2]) == ("main", "")
 
 
+@pytest.mark.parametrize("flags", [(), ("--resume",)], ids=["start", "resume"])
+def test_a_clone_set_to_write_files_in_parallel_is_refused_too(
+    remote, gh, unwritable, flags: tuple[str, ...]
+):
+    # Git says `failed to open file` of a file a parallel worker could not create.
+    git(remote, "config", "checkout.workers", "2")
+    git(remote, "config", "checkout.thresholdForParallelism", "1")
+    if flags:
+        started(remote, gh)
+    unwritable(BRANCH if flags else "main")
+    before = everything(remote, gh)
+
+    done = start(remote, ENDPOINT, *flags)
+
+    failed(done, "unable to create file api/caf\ufffd.py", "git could not create")
+    assert everything(remote, gh) == before
+    assert (on(remote), before[2]) == ("main", "")
+
+
 def test_what_a_post_checkout_hook_leaves_uncommitted_refuses_nothing(remote, gh):
     hook = remote / ".git" / "hooks" / "post-checkout"
     hook.parent.mkdir(exist_ok=True)
