@@ -333,26 +333,43 @@ def _listed_runs(answer: str) -> tuple[object, ...] | None:
     return None if len(runs) < said else tuple(runs.values())
 
 
-def _check_runs(root: Path, sha: str) -> tuple[tuple[str, str, int], ...] | None:
+# A check run, as it is handed back: name, conclusion, start, check suite's id.
+type CheckRow = tuple[str, str, int, int]
+
+
+def _suite(run: object) -> int | None:
+    """Give the id of a run's check suite; None when it has no integer one."""
+    suite = run.get("check_suite") if isinstance(run, dict) else None
+    number = suite.get("id") if isinstance(suite, dict) else None
+    return number if isinstance(number, int) else None
+
+
+def _check_runs(root: Path, sha: str) -> tuple[CheckRow, ...] | None:
     route = f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?filter=all"
     answer = _answer(root, "api", "--paginate", f"{route}&per_page=100")
     runs = None if answer is None else _listed_runs(answer)
     if runs is None:
         return None
-    return tuple(
-        (
-            _field(run, "name"),
-            _field(run, "conclusion"),
-            _time(_field(run, "started_at")) or 0,
+    found = []
+    for run in runs:
+        suite = _suite(run)
+        if suite is None:
+            return None
+        found.append(
+            (
+                _field(run, "name"),
+                _field(run, "conclusion"),
+                _time(_field(run, "started_at")) or 0,
+                suite,
+            )
         )
-        for run in runs
-    )
+    return tuple(found)
 
 
 def check_runs(
     root: Path, shas: Iterable[str]
-) -> dict[str, tuple[tuple[str, str, int], ...] | None]:
-    """Give the check runs of each commit, each `(name, conclusion, started)`.
+) -> dict[str, tuple[CheckRow, ...] | None]:
+    """Give the check runs of each commit, as `(name, conclusion, started, suite)`.
 
     A commit whose runs could not be read has None.
     """

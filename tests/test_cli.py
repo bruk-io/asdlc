@@ -1655,6 +1655,7 @@ def _github_with_check_runs(remote: Path, total: int, given: int) -> None:
             "name": f"check-{n}",
             "conclusion": "failure" if n == 100 else "success",
             "started_at": "2026-01-01T00:00:00Z",
+            "check_suite": {"id": 9},
         }
         for n in range(given)
     ]
