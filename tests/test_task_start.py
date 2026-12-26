@@ -464,6 +464,73 @@ def test_a_start_that_another_overtakes_as_it_pushes_is_refused_by_the_remote(
     lost_to(winner, remote, gh, done, log, "the remote refused this one's push")
 
 
+PLAN_TEXT = (
+    "---\nkind: plan\n---\n# Plan\n## Files that change\n- api/status.py (new)\n"
+)
+
+
+def plan_merged(remote, *, on_remote: bool, here: bool) -> str:
+    """Merge a task's plan alone into the remote's main, and give that main.
+
+    `on_remote` keeps the task's branch there, and `here` leaves a local branch
+    of its name in the clone, at the commit that was merged.
+    """
+    branch = f"task/{PANEL}"
+    other = second_clone(remote)
+    git(other, "switch", "-q", "-c", branch)
+    plan = "intent/claims/tasks/02-panel/plan.md"
+    commit_files(other, {plan: PLAN_TEXT}, "the plan")
+    git(other, "push", "-q", "origin", branch)
+    git(other, "switch", "-q", "main")
+    git(other, "merge", "-q", "--no-ff", "-m", MERGED, branch)
+    git(other, "push", "-q", "origin", "main")
+    if here:
+        git(remote, "fetch", "-q", "origin")
+        git(remote, "branch", "--no-track", branch, f"origin/{branch}")
+    if not on_remote:
+        git(other, "push", "-q", "origin", f":{branch}")
+    return commit(other)
+
+
+@pytest.mark.parametrize("here", [False, True], ids=["no local", "local"])
+@pytest.mark.parametrize("on_remote", [False, True], ids=["deleted", "kept"])
+def test_a_task_whose_plan_alone_was_merged_is_started_again(
+    remote, gh, on_remote: bool, here: bool
+):
+    main = plan_merged(remote, on_remote=on_remote, here=here)
+    branch = f"task/{PANEL}"
+
+    done = start(remote, PANEL)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{branch}\t{LINK}\n"
+    assert on(remote) == branch
+    assert commit(remote, "HEAD~1") == main
+    assert git(remote, "log", "-1", "--format=%s") == f"Start task {PANEL}\n"
+    assert (remote / "intent/claims/tasks/02-panel/plan.md").is_file()
+    assert commit(origin(remote), branch) == commit(remote)
+    assert held_pulls(gh) == [pull_row(branch, 1, draft=True)]
+
+
+def test_a_start_of_a_kept_branch_that_another_overtakes_is_refused(remote, gh):
+    branch = f"task/{ENDPOINT}"
+    git(remote, "push", "-q", "origin", f"main:{branch}")
+    other = second_clone(remote)
+    git(other, "switch", "-q", "-c", "planned", "origin/main")
+    plan = "intent/claims/tasks/01-endpoint/plan.md"
+    commit_files(other, {plan: PLAN_TEXT}, "the plan")
+    git(other, "switch", "-q", "main")
+    merged = f"Merge pull request #4 from owner/{branch}"
+    git(other, "merge", "-q", "--no-ff", "-m", merged, "planned")
+    git(other, "push", "-q", "origin", "main")
+    winner = clone_of(origin(remote), remote.parent / "winner")
+    log = racing(remote, winner, "pre-push")
+
+    done = start(remote)
+
+    lost_to(winner, remote, gh, done, log, "the remote refused this one's push")
+
+
 def test_a_branch_a_start_left_is_used_again_with_the_start_commit_it_has(remote, gh):
     git(remote, "switch", "-q", "--no-track", "-c", BRANCH, "origin/main")
     git(remote, "commit", "-q", "--allow-empty", "-m", SUBJECT)

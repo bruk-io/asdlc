@@ -8,6 +8,7 @@ from asdlc.domain.guard import (
     guard,
     judged,
     prerequisite,
+    reports_missing,
     rule,
     uses_asdlc,
     waiting,
@@ -406,3 +407,18 @@ def test_each_branch_a_push_sends_is_judged_and_the_rest_passed_over():
         PushedRef("work", "work", "refs/heads/plan/a"),
     )
     assert judged(refs) == (Judged("spec/a", "spec/a"), Judged("plan/a", "work"))
+
+
+@pytest.mark.parametrize(
+    ("named", "used", "reported"),
+    [
+        (True, True, True),
+        (True, False, True),
+        (False, True, True),
+        (False, False, False),
+    ],
+)
+def test_a_missing_branch_is_reported_when_named_or_when_asdlc_is_used(
+    named, used, reported
+):
+    assert reports_missing(named, used) is reported
