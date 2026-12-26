@@ -3,62 +3,65 @@ kind: plan
 ---
 # Plan: A push after a cd is judged in the checkout it pushes from
 
+This plan follows the spec's design as revised in pull request 544.
+
 ## Files that change
 
 - src/asdlc/domain/shell.py
 - src/asdlc/presentation/hook.py
 - src/asdlc/cli.py
 - tests/domain/test_shell.py
-- tests/domain/test_merge.py
 - tests/presentation/test_hook.py
 - tests/test_cli.py
 
 ## Order of work
 
-### Step 1: Read where each command of a line runs
+Both steps start from the code `push-behind-shell-syntax-seen` leaves, so that work is on `main` before this one is built. In `src/asdlc/domain/shell.py`, `push_folder` reads as before, and `push_folders(command: str) -> tuple[str, ...]` gives its answer together with the folders of a second reading. The second reading finds commands as `parts` does, gives every push with its own `git -C` and whether it is plain, and does not follow `cd`. When it finds one push and that push is plain, `push_folders` gives only what `push_folder` gives. `_guard_hook` judges each folder, and the guard's handler has no `if` filter.
 
-Groundwork for step 2, and the riskiest step, because the merge gate reads the same function (`parts` in `src/asdlc/domain/shell.py`, called by `_merge_hook` in `src/asdlc/cli.py`).
+### Step 1: Say where each push of the second reading runs
 
-- `_commands` splits an unquoted `$(...)` at its parentheses, so `git -C $(pwd) push` is read as `git -C $`, `pwd` and `push`, and none of them is a push. It splits a backquoted command at its spaces, so `` git -C `git rev-parse --show-toplevel` push `` is not read as a push either. Have it keep each of the two, spaces, operators and quotes included, as part of the word it is written in, so that the words after it stay in the same command and `written` holds the folder as the line wrote it. So the merge gate still sees a backquoted command, `_commands`, which still sees the quoting, collects it too, but only when its backquotes are unquoted or in double quotes, and not escaped with a backslash: in single quotes they are text, and `_substituted`, which reads words with the quotes gone, cannot tell. The commands inside `$(...)` and backquotes are read in the word a redirect takes too, as in `> $(gh pr merge 5)`, which `_commands` now drops. One that is not closed is split as now.
-- `_commands` now drops `&&`, `||`, `;`, `|`, `&` and new lines alike. Have it give, in their place, as it gives parentheses, the pipe, the background `&`, and what else ends a list: `;` and a new line. A new line that follows `&&`, `||` or `|` with no command between ends nothing, whether `shlex` returns it in one token with the operator, as `&&\n`, or on its own. An operator in one token with a parenthesis, as `)&` or `);`, is given too. So `parts` knows where each `&&` and `||` list starts.
-- A `cd` in any command of a pipeline moves nothing after the pipeline. A background `&` puts the folder back to what it was before the whole `&&` and `||` list it ends, so `cd x && ls & git push` pushes from where the line started, and `cd x; ls & git push` from `x`. A list inside parentheses or a substitution is its own, and the list around it carries on after. `||`, `&>` and `2>&1` are neither a pipe nor a background `&`.
-- A `cd` with no folder goes to `~`.
-- `Part` gains two fields, both with a default. The tests that compare whole `Part`s for lines with a `cd` then give them too: `written`, the folder as the last `cd`, `pushd`, `popd` or `git -C` wrote it, and `unknown`, true when the folder cannot be worked out.
-- The folder is unknown when it is written with `$` or a backquote, when it is `cd -`, and after `pushd` or `popd`. A relative folder after an unknown one is unknown too. A `cd` or `git -C` to a path that starts with `/` or `~` is known again. The same holds for the folder of `git -C`.
-- A subshell, a `$(...)` and a backquoted command start with the folder, `written` and `unknown` of where they are, and its end puts all three back.
-- `folder` stays the string it is now where it can, including for a variable, so `_where` in `cli.py` judges a merge as it does today.
+Groundwork for step 2, and the riskiest step. Only the second reading in `src/asdlc/domain/shell.py` changes. `push_folders` returns what it did, apart from a push the third point below makes readable, and `parts` and `push_folder` answer as before.
 
-Tests go in `tests/domain/test_shell.py`, among them `git -C $(pwd) push`, `` git -C `git rev-parse --show-toplevel` push ``, `cd $(pwd)/x && git push` with `written` as `$(pwd)/x`, `cd a && ls & git push` and `cd a; ls & git push`, and in `tests/domain/test_merge.py` for a `gh pr merge` or a push to main after a pipeline, a background job and a `cd` with no folder, and for ``gh pr create --body 'Do not run `gh pr merge` yourself'`` and ``git commit -m 'never `git push origin main` by hand'``, which need no grant.
+For each push the second reading gives, besides its own `git -C` and whether it is plain: `folder`, where it runs; `written`, the folder as the last `cd`, `pushd`, `popd` or `git -C` wrote it (`popd` itself, which names none); `unknown`, true when the folder cannot be worked out; `moved`, true when a `cd`, `pushd` or `popd` changed where it runs; and `at`, where its `push` word starts in the line as given, or nothing when that cannot be told.
 
-### Step 2: Judge every push of a line, or refuse it
-- delivers: R1, R2, R3, R4, R5, R6
+- The folder is what the `cd`s before the push and then its own `git -C` add up to. A relative folder is taken from the one before it. A `cd` with no folder goes to `~`.
+- It is unknown when it is written with `$` or a backquote, when it is `cd -`, and after `pushd` or `popd`. A relative folder after an unknown one is unknown too. A `cd` or `git -C` to a path that starts with `/` or `~` is known again.
+- An unquoted `$(...)` or backquoted command after `cd` or `git -C`, spaces and operators included, stays one word, so `` git -C `git rev-parse --show-toplevel` push `` is a push with an unknown folder. The commands inside `$(...)` are still read, and what is inside backquotes is not read for pushes.
+- A `cd` inside parentheses, a `$(...)`, a here-document given to a shell or the body of a function ends with it.
+- A `cd` in any command of a pipeline moves nothing after the pipeline. A background `&` puts the folder back to what it was before the whole `&&` and `||` list it ends, so `cd x && ls & git push` runs where the line started and `cd x; ls & git push` in `x`. A `{ }` group, an `if` or a loop is one command of the pipeline or list it is in, whatever `;` and new lines it holds. A new line that follows `&&`, `||` or `|` ends nothing. `||`, `&>` and `2>&1` are neither a pipe nor a background `&`.
 
-First, try whether the guard starts at all on `(cd <clone> && git push)`: run that line in a Claude Code session that has the plugin, on a branch the guard denies (C4). The filters in `plugins/asdlc/hooks/hooks.json` are `Bash(git push*)` and `Bash(git -C * push*)`, and the documentation does not say they look inside parentheses. Write what happened in the pull request. If the guard does not start, stop: the spec's design says the filters stay, so R2 needs the spec revised first.
+Tests in `tests/domain/test_shell.py`: `cd` followed by `&&`, `;` and a new line; a relative folder, `~`, `cd` alone and `git -C` after `cd`; each case of the two last points, among them `{ cd x; ls; } | cat; git push`, `{ cd x; ls; } & git push` and `f() { cd x; }; git push`, which all run where the line started; `at` for a push after `cd`, on a later line and in a here-document; and each unknown folder, with a later absolute `cd` that is known.
 
-- In `src/asdlc/domain/shell.py`, add `push_folders(command: str)`, which gives a tuple with one record for each push: its `folder`, `written` and `unknown`. It is empty for a line with no push. A line with no `cd`, `pushd`, `popd` or `git -C` as a command, inside `$(...)` and parentheses too, is answered by `push_folder`, which does not change (R6). Every other line is read with `parts`, and every part that is `git`, its options, then `push` is one record (R1, R3).
-- In `src/asdlc/presentation/hook.py`, add a function that gives the deny JSON of R5, as `push_denial` does: the folder could not be worked out, it names the folder as written, and it asks for the push as a command of its own, `git -C <absolute path> push`.
-- In `src/asdlc/cli.py`, `_guard_hook` calls `push_folders` in place of `push_folder`. A push is refused with that message when it is `unknown`, or when `call.cwd / Path(folder).expanduser()` is not a folder (R4). Each of the others is judged as one is now: `git.repository`, `git.base`, `git.current_branch`, `guard`. A folder in no repository, or in one with no main, is let through. The hook writes one JSON object at most, so it stops at the first push it refuses (R3).
+### Step 2: Judge each push where it runs, or refuse it
+- delivers: R1, R2, R3, R4, R5
 
-Tests: `tests/domain/test_shell.py` for `push_folders`, `tests/presentation/test_hook.py` for the words, and `tests/test_cli.py` with `guard_hook` for a `cd` into a second checkout, a line of two pushes where only the second is denied, and a `cd` to a folder that is not there.
+- In `src/asdlc/domain/shell.py`, `push_folders` returns one record for each thing the hook must look at: `folder`, `written`, `unknown`, and `judged`, false when the folder is only to be checked for R4.
+  - A push of the second reading is judged, in its `folder`.
+  - A plain push that is the only one found and was not moved is not judged from the second reading, as before. It is still given, with `judged` false, when it has its own `git -C`.
+  - `push_folder`'s answer is judged, as before, unless the second reading has read every push it could stand for: every part that `push_folder`'s splitting reads as a push with that `-C`, not only the first, holds the `at` of a judged push of the second reading. Counting the pushes of the two readings is not enough (the spec's C7). `push_folder` still answers as before.
+- In `src/asdlc/presentation/hook.py`, add a function that gives the deny JSON of R5, as `push_denial` does: the folder could not be worked out, it names `written`, and it asks for the push as a command of its own, `git -C <absolute path> push`.
+- In `src/asdlc/cli.py`, `_guard_hook` first refuses the line with that message when a record is `unknown`, or `call.cwd / Path(folder).expanduser()` is not a folder, for every record the second reading gave (R4). `push_folder`'s answer alone is never refused for that. It then judges each `judged` record in `call.cwd / Path(folder).expanduser()`, so that `cd ~/clone && git push` is judged in the clone, and otherwise as it judges a folder before this step, with whatever that code then does for each one, such as asking whether the repository uses asdlc.
+
+Tests: `tests/domain/test_shell.py` for what `push_folders` returns, among it `cd x && git push` and `cd x && git commit -m "$(date)" && git push`, which give `x` alone; `(cd x && git push); cat <<'EOF' | bash` with `git push` on its own line in the body, which gives both `x` and the line's own folder; and `git commit -m "a` new line `git push"; cd x && git push`, which gives both `x` and the line's own folder; `tests/presentation/test_hook.py` for the words; and `tests/test_cli.py` with `guard_hook` for a `cd` into a second checkout, a line of two pushes where only the second is denied, a `cd` to a folder that is not there, a `cd` to a folder under `~` and `git -C "$DIR" push`.
 
 ## Risks
 
-- `parts` is what the merge gate reads, so a mistake in step 1 can let a merge through without a grant, or refuse one that is allowed. The tests in `tests/domain/test_merge.py` have to pass unchanged, apart from those added.
-- R4 refuses a push from a repository that does not use asdlc when its folder cannot be worked out (C1), and refuses lines that run today, such as a clone, a `cd` into it and a push (C2). Both are built as the requirement says.
+- A mistake in either step can let a push go unjudged where it is judged today, because `push_folder`'s answer is now dropped on some lines. Step 2 limits this by matching each push by its place, so a wrong `at` can drop the answer for a push the second reading did not read.
+- A `cd` is taken to have run, so `cd x || git push` and `false && cd x; git push` are judged in `x` and no longer in the session's folder (C4).
+- R4 refuses lines that run today, such as a clone, a `cd` into it and a push (C2), and `git -C "$DIR" push` on its own (C5). It refuses them from a repository that does not use asdlc too (C1).
 - The guard still judges the branch checked out when the hook runs, not what the line pushes (C3).
 - `env -C`, `git --git-dir`, `bash -c`, aliases, functions and scripts stay unread (C4).
-- Lines that change folder are read with `parts`, which sees pushes that `push_folder` does not, so some pushes from the session's own folder are judged that are not today (C5). Two readings of a command stay in the code.
-- With a failed install, a push after a `cd` from outside an asdlc repository still goes through (C6). `plugins/asdlc/scripts/run-gate` is not changed.
-- The reading drops quotes, so a folder whose name really holds `$` or a backquote reads as unknown and is refused.
+- With a failed install, a push after a `cd` from outside an asdlc repository still goes through (C6).
+- Other accepted work changes `_guard_hook` too: `guard-leaves-other-repositories-alone` and `guard-refuses-when-diff-fails`. Whichever is built second keeps the other's behaviour for every push judged.
+- Task 01 of `push-behind-shell-syntax-seen` was not built when this was written. The names of its second reading are taken from its plan.
 
-The areas of concern are the owner's to decide. No step waits on one, since each requirement is written; a different answer to C1, C2 or C5 means revising the spec and step 2.
+No step waits on an area of concern.
 
 ## Proof
 
-- R1: `tests/domain/test_shell.py`, `push_folders` on `cd` followed by `&&`, `;` and a new line, a relative folder, `~`, a `cd` with no folder, and `git -C` after `cd`; `tests/test_cli.py`, a `cd` into a second checkout is denied for what that checkout holds.
-- R2: `tests/domain/test_shell.py`, a `cd` in parentheses, in a pipeline and in a background job does not move a later push, and a push inside the parentheses is read where the `cd` led. The trial at the start of step 2 shows whether the hook starts for it.
-- R3: `tests/test_cli.py`, a line with two pushes of which only the second is denied is refused.
-- R4: `tests/domain/test_shell.py`, a variable, `$(...)` and backquotes, quoted and not, `cd -`, `pushd`, `popd` and the same in `git -C` are unknown, and a later absolute `cd` is not; `tests/test_cli.py`, a `cd` to a folder that is not there is denied.
-- R5: `tests/presentation/test_hook.py`, the reason holds the folder as written and `git -C <absolute path> push`; `tests/domain/test_shell.py`, `push_folders` on `cd $(pwd)/x && git push` gives `$(pwd)/x` as `written`.
-- R6: `tests/domain/test_shell.py`, on lines with no `cd`, `pushd`, `popd` or `git -C`, `push_folders` agrees with `push_folder`, `env git push` and `(git push)` included; the tests of `push_folder` and of the guard hook pass unchanged.
+- R1: `tests/domain/test_shell.py`, the `cd` cases of step 1 and `cd x && git push` giving `x` alone; `tests/test_cli.py`, a `cd` into a second checkout is denied for what that checkout holds. The push that `push_folder` finds and the shell runs: the cases that `push-behind-shell-syntax-seen` added for plain pushes, the five forms and here-documents expect the same folders.
+- R2: `tests/domain/test_shell.py`, a `cd` in parentheses, a pipeline, a background job and a here-document given to a shell does not move a later push, and a push inside the parentheses runs where the `cd` led.
+- R3: `tests/test_cli.py`, a line that changes folder with two pushes, of which only the second is denied, is refused.
+- R4: `tests/domain/test_shell.py`, the unknown folders of step 1; `tests/test_cli.py`, a `cd` to a folder that is not there and `git -C "$DIR" push` are denied.
+- R5: `tests/presentation/test_hook.py`, the reason holds the folder as written and `git -C <absolute path> push`.
 - All of them: `just check` exits 0.
