@@ -423,8 +423,12 @@ def _of_refspec(
     """Give what one refspec sends.
 
     It is `written` on the line, or else a value of `remote.<name>.push`, which
-    maps no branch a second time.
+    maps no branch a second time. A leading `+` forces the push and is no part
+    of a name. One written with a `+` and no `:` goes to the same name, as git
+    maps only a refspec that is a local branch's name, `+` and all.
     """
+    forced = refspec.startswith("+")
+    refspec = refspec.removeprefix("+")
     if refspec.startswith("^"):  # it only leaves refs out
         return ()
     if refspec == ":":
@@ -448,12 +452,12 @@ def _of_refspec(
         # Kept, so that its diff fails or git's own reading of it is judged.
         to = source if source.startswith("refs/") else _HEADS + source
         return (PushedRef(source, "", to),)
-    if written:
+    if written and not forced:
         mapped = _mapped(branch, remote, facts)
         if mapped is not None:
             to = _qualified(mapped, source, remote, facts)
             return (PushedRef(source, branch, to),)
-        if facts.push_default == "upstream":
+        if facts.push_default in ("upstream", "tracking"):
             return (_to_upstream(source, branch, remote, facts),)
     return (_to_itself(source, branch),)
 

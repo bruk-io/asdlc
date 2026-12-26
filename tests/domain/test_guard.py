@@ -589,6 +589,10 @@ def test_a_written_destination_is_qualified_as_git_does(refspec, destination):
         ),
         ({"push_default": "upstream"}, "refs/heads/work"),
         ({"branch_merge": {"work": "refs/heads/up"}}, "refs/heads/work"),
+        (
+            {"push_default": "tracking", "branch_merge": {"work": "refs/heads/up"}},
+            "refs/heads/up",
+        ),
     ],
     ids=[
         "the same name",
@@ -598,11 +602,61 @@ def test_a_written_destination_is_qualified_as_git_does(refspec, destination):
         "the upstream",
         "no upstream",
         "simple",
+        "the upstream, as tracking",
     ],
 )
 def test_a_branch_written_by_its_name_goes_where_git_maps_it(facts, destination):
     expected = [("work", "work", destination)]
     assert _sent("origin work", _facts(**facts)) == expected
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"remote_push": {"origin": ("refs/heads/work:refs/heads/mapped",)}},
+        {"push_default": "upstream", "branch_merge": {"work": "refs/heads/up"}},
+        {"push_default": "tracking", "branch_merge": {"work": "refs/heads/up"}},
+    ],
+    ids=["mapped by the remote", "the upstream", "the upstream, as tracking"],
+)
+def test_a_branch_written_with_a_plus_goes_to_the_same_name(facts):
+    assert _sent("origin +work", _facts(**facts)) == _same("work")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("+refs/heads/*:refs/heads/*", ["main", "spec/a", "work"]),
+        ("+:", ["main", "work"]),
+        ("+work", ["work"]),
+        ("+refs/heads/work", ["refs/heads/work"]),
+        ("+HEAD", ["HEAD"]),
+        ("+@", ["@"]),
+        ("+v1", []),
+    ],
+)
+def test_a_plus_on_a_configured_refspec_is_no_part_of_a_name(value, expected):
+    facts = _facts(remote_push={"origin": (value,)})
+    refs = sent(read_push([]), facts)
+    assert [ref.source.removeprefix("refs/heads/") for ref in refs] == [
+        source.removeprefix("refs/heads/") for source in expected
+    ]
+    assert all(ref.branch in facts.branches for ref in refs)
+    assert [ref.destination for ref in refs] == [
+        f"refs/heads/{ref.branch}" for ref in refs
+    ]
+
+
+@pytest.mark.parametrize(
+    ("value", "judged_as"),
+    [
+        ("+work:spec/b", Judged("spec/b", "work")),
+        ("+spec/a:main", Judged("spec/a", "spec/a")),
+    ],
+)
+def test_a_configured_source_with_a_plus_names_its_branch(value, judged_as):
+    facts = _facts(remote_push={"origin": (value,)})
+    assert judged(sent(read_push([]), facts)) == (judged_as,)
 
 
 @pytest.mark.parametrize(
