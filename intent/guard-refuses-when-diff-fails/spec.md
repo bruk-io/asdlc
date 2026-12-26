@@ -71,4 +71,10 @@ The intent has none.
 ### C1: A branch with no history in common with main can no longer be pushed through the hooks
 - owner: asdlc-loop
 
-A branch started with `git switch --orphan`, such as one that publishes a site, has no merge base with `main`, so the diff fails for it however much history the clone holds. Today the guard passes it. Under R1 and R3 it is refused, which is what the intent asks as written. The proposal is to accept that: such a push is one the guard cannot judge, and a person can still make it outside the session with `git push --no-verify`. The other choice is to let such a branch through by name or by its lack of history, which needs a change to the intent.
+A branch started with `git switch --orphan`, such as one that publishes a site, has no merge base with `main`, so the diff fails for it however much history the clone holds. Today the guard passes it. Under R1 and R3 it is refused, which is what the intent asks as written.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept that. Such a branch is refused.
+
+Reason: it is a push the guard cannot judge, and a person can still make it outside the session with `git push --no-verify`.
+
+Not taken: letting such a branch through by name or by its lack of history, which would pass work nobody judged.
