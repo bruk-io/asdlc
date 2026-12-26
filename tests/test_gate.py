@@ -131,6 +131,20 @@ def test_every_hook_before_a_tool_goes_through_the_gate_and_blocks_on_failure():
         assert hook["onFailure"] == "block"
 
 
+def test_the_guard_has_one_handler_before_bash_and_it_has_no_filter():
+    registered = json.loads((GATE.parents[1] / "hooks" / "hooks.json").read_text())
+    guards = [
+        (entry["matcher"], hook)
+        for entry in registered["hooks"]["PreToolUse"]
+        for hook in entry["hooks"]
+        if hook["command"].endswith('/run-gate" guard')
+    ]
+
+    [(matcher, hook)] = guards
+    assert matcher == "Bash"
+    assert "if" not in hook
+
+
 def test_the_hooks_module_stands_above_no_hook_that_judges_a_tool():
     """A hooks module runs above the plugin's command hooks, so one that hooked a
     tool call could answer in place of the guard or the merge gate."""
