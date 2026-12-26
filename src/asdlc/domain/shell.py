@@ -1087,7 +1087,7 @@ class PushWords(NamedTuple):
     """What the words of a push name."""
 
     remote: str  # "" when none is named
-    refspecs: tuple[str, ...]  # without `+`, and with `tag <name>` written out
+    refspecs: tuple[str, ...]  # as written, `+` kept, `tag <name>` written out
     delete: bool
     tags: bool
     every_branch: bool  # `--all`, `--branches` or `--mirror`
@@ -1100,14 +1100,14 @@ def _short_delete(option: str) -> bool:
 
 
 def _refspecs(words: Sequence[str]) -> tuple[str, ...]:
-    """Give each refspec without its `+`, reading `tag <name>` as git does."""
+    """Give each refspec as written, reading `tag <name>` as git does."""
     found = []
     left = iter(words)
     for word in left:
         if word == "tag" and (name := next(left, "")):
             found.append(f"refs/tags/{name}:refs/tags/{name}")
         else:
-            found.append(word.removeprefix("+"))
+            found.append(word)
     return tuple(found)
 
 
