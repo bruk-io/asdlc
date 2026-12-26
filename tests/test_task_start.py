@@ -22,11 +22,13 @@ from asdlc.domain.build import Commit, Found
 from asdlc.domain.tasks import Pull
 from tests.conftest import (
     ACCEPTED,
+    NARROW,
     calls,
     clone_of,
     commit_files,
     git,
     held_pulls,
+    narrow_clone,
     pull_row,
     second_clone,
     task_text,
@@ -1043,3 +1045,82 @@ def test_an_unreadable_document_on_main_refuses_and_changes_nothing(remote, gh, 
     )
     assert everything(remote, gh) == before
     assert opened(gh) == []
+
+
+def move_on(remote) -> tuple[str, str]:
+    """Move main and the task's branch on from another clone; give both commits."""
+    other = clone_of(origin(remote), remote.parent / "mover")
+    commit_files(other, {"main.py": "moved = 1\n"}, "main moves on")
+    git(other, "push", "-q", "origin", "main")
+    git(other, "switch", "-q", BRANCH)
+    commit_files(other, {"theirs.py": "theirs = 1\n"}, "theirs")
+    git(other, "push", "-q", "origin", BRANCH)
+    return commit(other, "main"), commit(other, BRANCH)
+
+
+@pytest.mark.parametrize("kind", NARROW)
+def test_a_narrow_clone_resumes_the_task_it_started(remote, gh, kind):
+    narrow = narrow_clone(remote, kind)
+    refspecs = git(narrow, "config", "--get-all", "remote.origin.fetch")
+    assert start(narrow).exit_code == 0
+
+    done = resume(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert done.stdout == f"{BRANCH}\t{LINK}\n"
+    assert on(narrow) == BRANCH
+    assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
+    assert git(narrow, "config", "--get-all", "remote.origin.fetch") == refspecs
+
+
+@pytest.mark.parametrize("kind", NARROW)
+def test_a_resume_in_a_narrow_clone_merges_what_the_remotes_branch_gained(
+    remote, gh, kind
+):
+    narrow = narrow_clone(remote, kind)
+    assert start(narrow).exit_code == 0
+    commit_files(narrow, {"mine.py": "mine = 1\n"}, "mine")
+    mine = commit(narrow)
+    _, theirs = move_on(remote)
+
+    done = resume(narrow)
+
+    assert done.exit_code == 0, done.output
+    assert on(narrow) == BRANCH
+    assert {commit(narrow, "HEAD^1"), commit(narrow, "HEAD^2")} == {mine, theirs}
+    assert git(narrow, "status", "--porcelain") == ""
+    assert held_pulls(gh) == [pull_row(BRANCH, 1, draft=True)]
+
+
+@pytest.mark.parametrize("kind", NARROW)
+def test_a_narrow_clone_is_refused_a_resume_once_the_branch_is_deleted(
+    remote, gh, kind
+):
+    narrow = narrow_clone(remote, kind)
+    assert start(narrow).exit_code == 0
+    assert resume(narrow).exit_code == 0
+    git(origin(remote), "branch", "-q", "-D", BRANCH)
+
+    failed(resume(narrow), "is not started")
+
+
+@pytest.mark.parametrize(
+    "flags", [(), ("--depth", "1", "--no-single-branch")], ids=["full", "shallow"]
+)
+def test_a_clone_of_every_branch_learns_and_forgets_each_after_a_task_command(
+    remote, gh, flags
+):
+    address = origin(remote).as_uri()
+    clone = (
+        clone_of(origin(remote), remote.parent / "every", *flags, address=address)
+        if flags
+        else remote
+    )
+    git(origin(remote), "branch", "other", "main")
+
+    assert run("task", "list", "--root", clone).exit_code == 0
+    assert git(clone, "rev-parse", "origin/other")
+
+    git(origin(remote), "branch", "-q", "-D", "other")
+    assert run("task", "list", "--root", clone).exit_code == 0
+    assert git(clone, "branch", "-r", "--list", "origin/other") == ""
