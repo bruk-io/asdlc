@@ -139,7 +139,7 @@ Try them on the worked example: `uv run asdlc requirement list --all --root exam
 
 It starts nothing in a checkout with uncommitted changes, when git cannot say what is uncommitted, with no remote, with a `gh` that cannot reach the pull requests, or with no checks on `main`. When it fails part way, it puts the checkout back and takes its branch off the remote, or says that the branch is left there. When two clones start one task at once, one push wins and the other start is undone.
 
-`asdlc task start --resume <slug>/<task>` picks up a started task, from this clone or another. It moves the checkout to the branch as the remote has it, opens a draft pull request when there is none, and makes a ready one a draft again. Local work is kept and the remote's branch merged into it; on a conflict it prints the files, exits 1 and leaves the merge for you to commit before running it again.
+`asdlc task start --resume <slug>/<task>` picks up a started task, from this clone or another. It moves the checkout to the branch as the remote has it, opens a draft pull request when there is none, and makes a ready one a draft again. Local work is kept and the remote's branch merged into it; on a conflict it prints the files, exits 1 and leaves the merge for you to commit before running it again. A resume whose merge cannot create a file is refused, and can leave files uncommitted.
 
 The checks are the command lines in `.asdlc/checks` on the remote's `main`, one to a line, with `#` for a comment. They are what a task has to pass before its pull request is marked ready. In this repository the file holds one line, `just check`. `asdlc task stop` runs them, and no task is started without them.
 
@@ -196,7 +196,7 @@ The module hooks no tool call, so it cannot answer in place of the guard or the 
 
 In a repository with `intent/` on its `main`, Claude cannot merge a pull request or push to `main` until a person allows it. To allow it, type `/asdlc:allow-merge` in the session. The grant lasts until the session ends, and covers the session's main agent only: never a subagent, and never another session. Claude cannot type it: the command is one the model cannot run.
 
-What is refused without it: `gh pr merge`, a `gh api` call to a merge route or a GraphQL merge, a GitHub MCP tool that merges, a `git push` that would move `main`, a GitHub MCP call to `push_files`, `create_or_update_file` or `delete_file` whose branch is `main`, or that names no branch, and a command that would record a grant itself. When the hook cannot run, a command that mentions a merge or a push is refused too, and so is such a call to one of those three tools, with a grant or without one.
+What is refused without it: `gh pr merge`, a `gh api` call to a merge route or a GraphQL merge, a GitHub MCP tool that merges, a `git push` that would move `main`, a GitHub MCP call to `push_files`, `create_or_update_file` or `delete_file` whose branch is `main`, or that names no branch, and a command that would record a grant itself. When the hook cannot run, a command that mentions a merge or a push is refused too, and so is such a call to one of those three tools, with a grant or without one. A `git push` is also refused, with a grant or without one, until the plugin folder's own `asdlc` command is installed: an earlier one is not asked. See [Install](#install).
 
 The three tools are judged by the repository the call names, not the one the session is in: one found to have no `intent/` on its `main` is left alone, and one that cannot be looked up is refused. A call to another branch is not refused. `update_pull_request_branch` is not refused.
 
@@ -209,6 +209,8 @@ This stops accidents, and is no sandbox. It judges the command it is shown, so a
 ```
 
 When a session starts, the plugin installs the `asdlc` command with uv and puts it first on the session's `PATH`. The command comes from the commit the installed copy of the plugin was made from. uv fetches that, Python 3.15 and click the first time a session starts from the copy. More Claude Code hooks call that command: lint after Claude writes a document, the guard before Claude runs `git push`, and the ones under [Who may merge](#who-may-merge). If the install fails and an earlier one is there, the session uses that and says so, and a fix to a hook may not apply until an install succeeds. With none, the session says why, and so does each hook when it cannot run.
+
+In a repository that uses asdlc, Claude's `git push` is refused until the plugin folder's own command is installed, whatever an earlier one would answer. That is so after a failed install, and after `/reload-plugins` changes the plugin's folder. Start a new session with uv installed and the network up, or push by hand in a terminal.
 
 ### Getting changes
 

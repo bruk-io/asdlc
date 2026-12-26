@@ -139,6 +139,11 @@ def test_a_checkout_installs_again_and_writes_nothing_into_itself(tmp_path):
     )
     assert ran.stdout.strip() == version("asdlc"), ran.stderr
 
+    # What a real build leaves is not taken for a change, so with no uv to
+    # reinstall it the command is still current.
+    message(install(plugin, tmp_path, SYSTEM, "s3"))
+    assert is_current(plugin, tmp_path)
+
 
 STAND_IN = """#!/bin/sh
 # Records how uv was called, and leaves what the real one would: a python for
@@ -418,6 +423,164 @@ def test_an_earlier_command_that_cannot_be_copied_is_named_and_left_to_the_hooks
     assert f"The hooks use the command at {source / 'bin' / 'asdlc'}" in done.stderr
     assert "A grant was not removed" in done.stderr
     assert not (folder_of(plugin, home) / "venv").exists()
+
+
+def is_current(plugin: Path, home: Path) -> bool:
+    """Ask `command current` of the plugin folder, which prints nothing."""
+    done = subprocess.run(
+        [str(plugin / "scripts" / "command"), "current"],
+        env=os.environ
+        | {
+            "CLAUDE_PLUGIN_ROOT": str(plugin),
+            "CLAUDE_PLUGIN_DATA": str(home / "data"),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (done.stdout, done.stderr) == ("", "")
+    return done.returncode == 0
+
+
+def test_a_folder_with_its_marked_command_is_current(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+
+    assert is_current(plugin, home)
+
+
+@pytest.mark.parametrize("lost", ["the marker", "the python"])
+def test_a_folder_without_its_marker_or_python_is_not_current(installed, lost):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    own = folder_of(plugin, home)
+    if lost == "the marker":
+        (own / "installed").unlink()
+    else:
+        lose_python(own / "venv")
+
+    assert not is_current(plugin, home)
+
+
+def test_another_folders_command_does_not_make_a_folder_current(installed):
+    plugin, home, path = installed
+    earlier(home, path, SECOND, 1_000)
+
+    assert not is_current(plugin, home)
+
+
+def checkout(home: Path, stand_in: str) -> tuple[Path, Path]:
+    """Install a checkout, and give its plugin folder and its place in the data."""
+    plugin = checkout_of(home / "checkout")
+    done = install(plugin, home, stand_in)
+    assert done.returncode == 0, done.stderr
+    return plugin, folder_of(plugin, home)
+
+
+def change(home: Path, name: str) -> None:
+    with (home / "checkout" / name).open("a") as file:
+        file.write("\n# changed\n")
+
+
+@pytest.mark.parametrize(
+    "name", ["src/asdlc/cli.py", "src/asdlc/new.py", "pyproject.toml", "README.md"]
+)
+def test_a_failed_reinstall_of_changed_source_leaves_no_marker(
+    tmp_path, stand_in, name
+):
+    plugin, own = checkout(tmp_path, stand_in)
+    command = (own / "venv" / "bin" / "asdlc").read_text()
+    newer = earlier(tmp_path, stand_in, SECOND, int(time.time()) + 1_000)
+    change(tmp_path, name)
+    break_uv(tmp_path)
+
+    done = install(plugin, tmp_path, stand_in, "s2")
+
+    assert f"uses the one in {own / 'venv'}" in message(done)
+    assert not (own / "installed").exists()
+    assert not is_current(plugin, tmp_path)
+    assert (own / "venv" / "bin" / "asdlc").read_text() == command
+    assert (tmp_path / "tmp" / "asdlc-s2" / "venv" / "bin" / "asdlc").read_text() == (
+        command
+    )
+    assert source_of(newer / "venv") == SECOND
+
+
+def test_a_failed_reinstall_of_unchanged_source_keeps_the_marker(tmp_path, stand_in):
+    plugin, own = checkout(tmp_path, stand_in)
+    cache = tmp_path / "checkout" / "src" / "asdlc" / "__pycache__"
+    cache.mkdir()
+    (cache / "cli.pyc").write_text("compiled")
+    break_uv(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert is_current(plugin, tmp_path)
+
+
+def test_what_a_build_writes_does_not_count_as_a_change(tmp_path, stand_in):
+    # The stand-in has shifted its arguments by now, and keeps the source in `last`.
+    builds = """
+if [ -d "$last/src" ]; then
+    mkdir -p "$last/src/asdlc.egg-info"
+    echo built >"$last/src/asdlc.egg-info/PKG-INFO"
+fi
+"""
+    program(tmp_path / "stand-in" / "uv", STAND_IN + builds)
+    plugin, own = checkout(tmp_path, stand_in)
+    assert (tmp_path / "data" / "asdlc" / "source" / "src" / "asdlc.egg-info").is_dir()
+    break_uv(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+    assert is_current(plugin, tmp_path)
+
+    # The checkout's own, which appears and then changes.
+    egg = tmp_path / "checkout" / "src" / "asdlc.egg-info"
+    egg.mkdir()
+    for session, text in (("s3", "one"), ("s4", "two")):
+        (egg / "PKG-INFO").write_text(text)
+        message(install(plugin, tmp_path, stand_in, session))
+        assert is_current(plugin, tmp_path)
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_held_lock_removes_only_a_stale_marker(tmp_path, stand_in, changed):
+    plugin, own = checkout(tmp_path, stand_in)
+    if changed:
+        change(tmp_path, "src/asdlc/cli.py")
+    hold_the_lock(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert waits(tmp_path) == 240
+    assert (own / "installed").exists() != changed
+
+
+def test_a_marker_with_no_sum_is_removed_from_a_checkout(tmp_path, stand_in):
+    plugin, own = checkout(tmp_path, stand_in)
+    (own / "installed").write_text("")
+    break_uv(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert not (own / "installed").exists()
+
+
+def test_a_restore_removes_no_marker_for_changed_source(tmp_path, stand_in):
+    plugin, own = checkout(tmp_path, stand_in)
+    before = (own / "installed").read_text()
+    change(tmp_path, "src/asdlc/cli.py")
+
+    done = install(plugin, tmp_path, stand_in, "s2", "restore")
+
+    assert done.returncode == 0, done.stderr
+    assert (own / "installed").read_text() == before
+
+
+def test_an_installed_plugins_marker_is_empty(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+
+    assert (folder_of(plugin, home) / "installed").read_bytes() == b""
 
 
 def revoked(home: Path) -> str:
@@ -1008,3 +1171,55 @@ def test_the_install_runs_on_startup_resume_and_fork_and_not_on_clear_or_compact
     }
 
     assert runs == {"startup|resume|fork": 'install"', "clear": 'install" restore'}
+
+
+@pytest.mark.parametrize(
+    "name", [".DS_Store", "asdlc/.cli.py.swp", "asdlc/cli.py~", "asdlc/#cli.py#"]
+)
+def test_what_a_browser_or_an_editor_leaves_does_not_count_as_a_change(
+    tmp_path, stand_in, name
+):
+    plugin, own = checkout(tmp_path, stand_in)
+    (tmp_path / "checkout" / "src" / name).write_text("left behind")
+    break_uv(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert is_current(plugin, tmp_path)
+
+
+def test_a_checkouts_marker_is_never_there_without_its_sum(tmp_path, stand_in):
+    """A `cksum` that looks for the marker while the sum is being worked out."""
+    plugin = checkout_of(tmp_path / "checkout")
+    own = folder_of(plugin, tmp_path)
+    seen = tmp_path / "seen"
+    program(
+        tmp_path / "stand-in" / "cksum",
+        f'#!/bin/sh\n[ ! -f "{own}/installed" ] || [ -s "{own}/installed" ] ||\n'
+        f'    echo empty >>"{seen}"\nexec /usr/bin/cksum "$@"\n',
+    )
+
+    install(plugin, tmp_path, stand_in)
+
+    assert (own / "installed").read_text()
+    assert not seen.exists()
+
+
+def test_a_marker_written_while_a_start_waited_is_removed_when_stale(
+    tmp_path, stand_in
+):
+    """The start that holds the lock marks an older source, then lets the lock go."""
+    plugin, own = checkout(tmp_path, stand_in)
+    old = (own / "installed").read_text()
+    (own / "installed").unlink()
+    change(tmp_path, "src/asdlc/cli.py")
+    lock = hold_the_lock(tmp_path)
+    program(
+        tmp_path / "stand-in" / "sleep",
+        f'#!/bin/sh\nprintf \'{old.strip()}\\n\' >"{own}/installed"\nrm -rf "{lock}"\n',
+    )
+    break_uv(tmp_path)
+
+    message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert not (own / "installed").exists()

@@ -121,7 +121,8 @@ def test_a_repository_that_does_not_use_asdlc_is_left_alone(tmp_path):
 
 def test_what_asdlc_answers_is_passed_on(repository, tmp_path_factory):
     data = tmp_path_factory.mktemp("data")
-    install(data, 'cat >/dev/null; echo "$@"')
+    install(data, 'cat >/dev/null; echo "$@"', own_folder(data))
+    (own_folder(data) / "installed").touch()
 
     done = run_gate("git push", repository, data)
 
@@ -476,7 +477,7 @@ def test_the_gate_calls_the_command_that_is_chosen(repository, tmp_path, hook):
     install_marked(tmp_path, "other", 1_000, 'cat >/dev/null; echo "$@"')
     install(tmp_path, "exit 1")
 
-    done = run_gate("git push", repository, tmp_path, hook)
+    done = run_gate("gh pr merge 5", repository, tmp_path, hook)
 
     assert (done.returncode, done.stdout) == (0, f"hook run {hook}\n")
 
@@ -761,3 +762,155 @@ def test_the_registered_hook_and_the_installed_command_judge_a_write(
         assert "would move main" in answer["permissionDecisionReason"]
     else:
         assert done.stdout == ""
+
+
+NOT_CURRENT = "not the current one of this plugin folder"
+
+
+@pytest.fixture(params=["by", "venv"])
+def earlier_only(request, tmp_path_factory) -> Path:
+    """A plugin data folder with only an earlier command, one that allows all."""
+    data = tmp_path_factory.mktemp("data")
+    script = 'cat >/dev/null; echo "$@"'
+    if request.param == "by":
+        install_marked(data, "other", 1_000, script)
+    else:
+        install(data, script)
+    return data
+
+
+def assert_refused(done: subprocess.CompletedProcess[str]) -> None:
+    assert (done.returncode, done.stdout) == (2, "")
+    assert NOT_CURRENT in done.stderr
+    assert "start a new session with uv installed and the network up" in done.stderr
+    assert "push by hand in a terminal" in done.stderr
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push",
+        "git push -u origin HEAD",
+        "git --no-pager -c push.default=current push",
+        'git -c user.name="A B" push',
+        "cd .\ngit push",
+        "git \\\npush",
+        "git -C . \\\n    push",
+        'echo "git push"',
+        "bash -c 'git push'",
+        "true;/usr/bin/git push;true",
+        "git -C $(git rev-parse --show-toplevel) push",
+        "x" * 100_000 + " git push",
+    ],
+)
+def test_an_earlier_command_does_not_judge_a_push(
+    repository, earlier_only, hook, command
+):
+    assert_refused(run_gate(command, repository, earlier_only, hook))
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_a_push_from_a_subfolder_is_not_judged_by_an_earlier_command(
+    repository, earlier_only, hook
+):
+    assert_refused(run_gate("git push", below(repository), earlier_only, hook))
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -C {repository} push",
+        'git -C "{repository}" push',
+        "git -C '{repository}' push",
+        "git -C {parent} -C {name} push",
+        "git --git-dir x -C {repository} push",
+        "git -C ~/{name} push",
+        "git -C {repository} fetch && git push",
+    ],
+)
+def test_a_push_to_a_folder_named_from_outside_is_refused(
+    repository, tmp_path, earlier_only, hook, command
+):
+    # A folder with a space in its name, which the quoted forms have to keep whole.
+    spaced = "{" in command and ('"' in command or "'" in command)
+    name = "a folder" if spaced else "folder"
+    folder = shutil.copytree(repository, tmp_path / "home" / name)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    line = command.format(repository=folder, parent=folder.parent, name=name)
+    env = environment(earlier_only) | {"HOME": str(folder.parent)}
+
+    done = subprocess.run(
+        [str(GATE), hook],
+        input=json.dumps(bash_call(line, outside)),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert_refused(done)
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_a_relative_folder_is_read_from_the_calls_own(
+    repository, tmp_path, earlier_only, hook
+):
+    shutil.copytree(repository, tmp_path / "a folder")
+
+    done = run_gate('git -C "a folder" push', tmp_path, earlier_only, hook)
+
+    assert_refused(done)
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_a_push_that_cannot_be_read_out_is_refused(repository, earlier_only, hook):
+    given = cut_off(bash_call("git push", repository))
+
+    assert_refused(run_gate_on(given, earlier_only, hook))
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_a_marked_folder_of_its_own_is_given_the_push(repository, tmp_path, hook):
+    install(tmp_path, 'cat >/dev/null; echo "$@"', own_folder(tmp_path))
+    (own_folder(tmp_path) / "installed").touch()
+
+    done = run_gate("git push", repository, tmp_path, hook)
+
+    assert (done.returncode, done.stdout) == (0, f"hook run {hook}\n")
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge 5",
+        "git stash push",
+        "ls",
+        "git push-all",
+        "digit push",
+        "git -c alias.x=y log --grep push",
+    ],
+)
+def test_what_pushes_nothing_is_passed_to_the_earlier_command(
+    repository, earlier_only, hook, command
+):
+    call = bash_call(
+        command,
+        repository,
+        tool_input={"description": "git push", "command": command},
+    )
+
+    done = run_gate_on(json.dumps(call), earlier_only, hook)
+
+    assert (done.returncode, done.stdout) == (0, f"hook run {hook}\n")
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_a_push_without_asdlc_is_passed_to_the_earlier_command(
+    tmp_path, earlier_only, hook
+):
+    done = run_gate(f"git -C {tmp_path} push", tmp_path, earlier_only, hook)
+
+    assert (done.returncode, done.stdout) == (0, f"hook run {hook}\n")

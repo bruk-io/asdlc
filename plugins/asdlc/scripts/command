@@ -13,6 +13,9 @@
 # `command folder` prints the plugin folder's own place under asdlc/by/. Only this
 # script works out that name. It holds a sum of the folder's full path, because two
 # plugin folders of the same name can share a data folder.
+#
+# `command current` prints nothing. It succeeds only when the folder's own place
+# holds both the `installed` marker and a command that can be run.
 
 data="${CLAUDE_PLUGIN_DATA:-}/asdlc"
 root="${CLAUDE_PLUGIN_ROOT:-}"
@@ -23,6 +26,15 @@ if [ -n "$root" ]; then
     own="$data/by/${root##*/}-${sum%% *}"
 fi
 
+runnable() {
+    [ -x "$1/bin/asdlc" ] && [ -x "$1/bin/python" ]
+}
+
+if [ "${1:-}" = current ]; then
+    [ -n "$own" ] && [ -f "$own/installed" ] && runnable "$own/venv"
+    exit
+fi
+
 if [ "${1:-}" = folder ]; then
     [ -n "$own" ] || {
         echo "asdlc: CLAUDE_PLUGIN_ROOT is not set" >&2
@@ -31,10 +43,6 @@ if [ "${1:-}" = folder ]; then
     printf '%s\n' "$own"
     exit 0
 fi
-
-runnable() {
-    [ -x "$1/bin/asdlc" ] && [ -x "$1/bin/python" ]
-}
 
 if [ -n "$own" ] && runnable "$own/venv"; then
     printf '%s\n' "$own/venv/bin/asdlc"

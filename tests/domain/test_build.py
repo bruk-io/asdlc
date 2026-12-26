@@ -34,6 +34,8 @@ from asdlc.domain.build import (
     start_subject,
     stop,
     uncovered,
+    uncreated,
+    uncreated_merge,
     unmerged,
     unopened,
     untaken,
@@ -1243,3 +1245,42 @@ def test_a_start_of_a_branch_the_remote_has_not_expects_to_make_it(changes):
     decided = decide(**changes)
     assert isinstance(decided, Start)
     assert decided.expected == ""
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("error: unable to create file api/a.py: Permission denied\n", True),
+        ("error: unable to create symlink api/a: Permission denied\n", True),
+        ("fatal: cannot create directory at 'api/a': Permission denied\n", False),
+        ("", False),
+    ],
+    ids=["file", "symlink", "directory", "nothing said"],
+)
+def test_git_could_not_create_a_file_or_a_link_when_it_says_so(said, expected):
+    assert uncreated(said) is expected
+
+
+@pytest.mark.parametrize(
+    ("paths", "said", "ending"),
+    [
+        ((), None, "draft, and nothing is left uncommitted"),
+        (
+            ("api/keep", "other.py"),
+            None,
+            "draft, and these are left uncommitted:\n  api/keep\n  other.py",
+        ),
+        (
+            (),
+            "fatal: bad index",
+            "draft. git could not say what is left uncommitted: fatal: bad index",
+        ),
+    ],
+    ids=["no path", "several", "unreadable"],
+)
+def test_the_reason_for_a_merge_that_could_not_create_a_file(paths, said, ending):
+    reason = uncreated_merge(BRANCH, paths, said)
+
+    assert reason.startswith("git could not create a file as it merged")
+    assert BRANCH in reason
+    assert reason.endswith(ending)

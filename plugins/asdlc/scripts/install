@@ -42,6 +42,13 @@
 # folder's own environment or the last one installed is used, and the session is
 # told.
 #
+# The folder's `installed` marker, written after an install, says that its command
+# is current. A checkout's source can change under it, so its marker holds a sum of
+# what was installed. A start removes a marker whose sum is not the source's, before
+# it reinstalls, and looks again once it has the lock. An installed plugin's folder
+# does not change, and its marker is empty. Without the marker, `run-gate` refuses
+# a push.
+#
 # `install restore` runs after /clear, which empties what the session's hooks put
 # on PATH. It copies what is installed already for the new session, and fetches
 # and installs nothing.
@@ -202,6 +209,24 @@ runnable() {
     [ -x "$1/bin/asdlc" ] && [ -x "$1/bin/python" ]
 }
 
+# One sum over what the build reads in the folder $1. Running a checkout writes
+# __pycache__ into src/, and building it writes an *.egg-info, so neither counts.
+# Nor do the files a file browser or an editor leaves beside the ones it has open.
+sum_of() {
+    (
+        cd "$1" || exit 1
+        find -H pyproject.toml README.md src \
+            -type d \( -name __pycache__ -o -name '*.egg-info' \) -prune \
+            -o -type f ! -name .DS_Store ! -name '.*.sw?' ! -name '*~' \
+            ! -name '#*#' -print |
+            LC_ALL=C sort |
+            while IFS= read -r file; do
+                cksum "$file"
+            done |
+            cksum
+    )
+}
+
 exists() {
     [ -e "$1" ] || [ -L "$1" ]
 }
@@ -248,9 +273,21 @@ mkdir -p "$data/by" || fail "Could not make $data/by"
 # A folder that sessions still start from is not removed below.
 [ ! -d "$own" ] || touch "$own"
 
+# A checkout's marker goes when the source is no longer what was installed.
+drop_stale_marker() {
+    if [ -n "$checkout" ] && [ "$mode" != restore ] && [ -f "$own/installed" ] &&
+        [ "$(cat "$own/installed")" != "$(sum_of "$checkout")" ]; then
+        rm -f "$own/installed"
+    fi
+}
+
+# Before the lock, so that a start which gives up on it leaves no stale marker.
+drop_stale_marker
+
 # One install at a time: two sessions starting together must not write one
 # environment. A lock whose owner has gone is taken over. After two minutes the
-# session stops waiting, writes nothing in the data folder, and uses what is there.
+# session stops waiting, writes nothing more in the data folder, and uses what is
+# there.
 held=""
 waited=0
 until mkdir "$lock" 2>/dev/null; do
@@ -270,6 +307,9 @@ if [ -z "$held" ]; then
     echo "$$" >"$lock/pid"
     trap 'rm -rf "$lock"' EXIT
 fi
+# Again: the start that held the lock may have marked what it installed from a
+# source that has changed since.
+drop_stale_marker
 
 # Move the complete environment $1 into the folder's place.
 place() {
@@ -337,10 +377,21 @@ install_own() {
         problem="Could not move $new to $venv"
         return 1
     }
-    touch "$own/installed" || {
+    mark_installed || {
         problem="Could not write $own/installed"
         return 1
     }
+}
+
+# Write the folder's marker: for a checkout, the sum of the copy that was built.
+mark_installed() {
+    if [ -n "$checkout" ]; then
+        # Moved into place, so that no start reads a marker without its sum.
+        sum_of "$data/source" >"$own/installed.new" &&
+            mv "$own/installed.new" "$own/installed"
+    else
+        touch "$own/installed"
+    fi
 }
 
 earlier() {
@@ -368,7 +419,8 @@ else
     if [ -n "$checkout" ] || [ ! -f "$own/installed" ]; then
         if ! install_own; then
             rm -rf "$venv.new"
-            if [ -f "$own/installed" ]; then
+            # A checkout keeps its own command, marked or not.
+            if [ -f "$own/installed" ] || { [ -n "$checkout" ] && runnable "$venv"; }; then
                 earlier "$venv" "$problem"
             else
                 # Not marked, so the next start tries again and takes this path again.
