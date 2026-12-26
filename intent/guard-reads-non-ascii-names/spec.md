@@ -58,4 +58,8 @@ The intent `guard-refuses-when-diff-fails` also bears on `changed_since`. Neithe
 
 A document under `intent/` whose name holds a double quote, a backslash or a control character is missed today for the same reason as a non-ASCII one. The intent asks only about names that are not ASCII, and its constraint says changes the guard allows today to files with ASCII names are still allowed, so this spec leaves them as they are. Judging them too would contradict that constraint.
 
-Proposal: keep the spec as written. If the owner wants these names judged, the constraint in the intent is revised first; the design then drops the quoted form and R6 is reworded to except these names.
+**Decided 2026-12-25 by an agent in the owner's place:** keep the spec as written, and leave these names for an intent of their own.
+
+Reason: the intent's constraint keeps what is allowed today for ASCII names, and no name asdlc makes holds these characters.
+
+Not taken: revising the constraint, dropping the quoted form and wording R6 to except these names.
