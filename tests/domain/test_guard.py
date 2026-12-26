@@ -1,9 +1,12 @@
 import pytest
 
 from asdlc.domain.guard import (
+    Judged,
+    PushedRef,
     Verdict,
     closed,
     guard,
+    judged,
     plan_branch,
     prerequisite,
     reports_missing,
@@ -384,6 +387,57 @@ def test_a_failed_diff_that_printed_nothing_is_still_told():
         "could not work out what 'spec/claims' changes against main: "
         "git printed nothing"
     )
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        PushedRef("", "", ""),
+        PushedRef("v1", "", "refs/tags/v1"),
+        PushedRef("refs/notes/commits", "", "refs/notes/commits"),
+        PushedRef("HEAD", "spec/a", "refs/notes/x"),
+    ],
+    ids=["a deletion", "a tag", "a note", "a branch sent to a note"],
+)
+def test_a_ref_that_moves_no_branch_is_not_judged(ref):
+    assert judged((ref,)) == ()
+
+
+@pytest.mark.parametrize(
+    ("source", "branch", "destination", "name"),
+    [
+        ("work", "work", "refs/heads/spec/a", "spec/a"),
+        ("spec/a", "spec/a", "refs/heads/main", "spec/a"),
+        ("HEAD", "spec/a", "refs/heads/main", "spec/a"),
+        ("@", "spec/a", "refs/heads/main", "spec/a"),
+        ("HEAD", "", "refs/heads/main", "main"),
+        ("1a2b3c4", "", "refs/heads/main", "main"),
+        ("main", "main", "refs/heads/main", "main"),
+    ],
+    ids=[
+        "to another name",
+        "a branch to main",
+        "HEAD to main on a branch",
+        "@ to main on a branch",
+        "HEAD to main on a detached HEAD",
+        "a commit to main",
+        "main to main",
+    ],
+)
+def test_a_ref_is_judged_under_a_name_on_its_own_diff(
+    source, branch, destination, name
+):
+    ref = PushedRef(source, branch, destination)
+    assert judged((ref,)) == (Judged(name, source),)
+
+
+def test_each_branch_a_push_sends_is_judged_and_the_rest_passed_over():
+    refs = (
+        PushedRef("spec/a", "spec/a", "refs/heads/spec/a"),
+        PushedRef("v1", "", "refs/tags/v1"),
+        PushedRef("work", "work", "refs/heads/plan/a"),
+    )
+    assert judged(refs) == (Judged("spec/a", "spec/a"), Judged("plan/a", "work"))
 
 
 @pytest.mark.parametrize(

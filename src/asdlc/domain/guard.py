@@ -44,6 +44,28 @@ class Ruling:
     reason: str
 
 
+@dataclass(frozen=True)
+class PushedRef:
+    """One ref a push sends.
+
+    `source` is what is sent, as written. `branch` is the local branch it names,
+    the checked-out one for `HEAD` and `@`, or "" when it names none. `destination`
+    is the full ref it goes to, or "" for a deletion.
+    """
+
+    source: str
+    branch: str
+    destination: str
+
+
+@dataclass(frozen=True)
+class Judged:
+    """One ref to judge: the name to judge under, and what to take the diff of."""
+
+    name: str
+    diff: str
+
+
 _ASDLC_PATH = re.compile(
     r"\.asdlc/.+"
     r"|intent/[^/]+/(?:intent|spec|plan|closed)\.md"
@@ -261,6 +283,24 @@ def guard(
     """List every path a branch should not change freely: the denials and the marks."""
     rulings = (rule(branch, path, on_main) for path in paths)
     return tuple(ruling for ruling in rulings if ruling.verdict is not Verdict.ALLOW)
+
+
+def judged(refs: tuple[PushedRef, ...]) -> tuple[Judged, ...]:
+    """List what to judge of the refs a push sends, each for `guard`.
+
+    Only a ref that goes under `refs/heads` is judged, under its name there. One
+    that goes to `main` is judged under the name of the local branch sent, and as
+    `main` when it names none.
+    """
+    found: list[Judged] = []
+    for ref in refs:
+        if not ref.destination.startswith("refs/heads/"):
+            continue
+        name = ref.destination.removeprefix("refs/heads/")
+        if name == "main":
+            name = ref.branch or name
+        found.append(Judged(name, ref.source))
+    return tuple(found)
 
 
 def undiffed(branch: str, ref: str, said: str) -> str:
