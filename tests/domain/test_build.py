@@ -315,7 +315,9 @@ TEXTS = (
     ),
 )
 DOCUMENTS, FINDINGS = library(TEXTS)
-MERGED = "Merge pull request #4 from owner/task/claims/01-endpoint"
+SUBJECT_OF_MERGE = "Merge pull request #4 from owner/task/claims/01-endpoint"
+MERGED = (SUBJECT_OF_MERGE, ("api/status.py",))
+PLANNED = (SUBJECT_OF_MERGE, ("intent/claims/tasks/01-endpoint/plan.md",))
 
 # A start with nothing in its way: a remote with a main and checks, pull
 # requests that can be listed, a clean checkout on main, and no branch yet.
@@ -330,6 +332,8 @@ CLEAR = Found(
     texts=TEXTS,
     branches=frozenset({"main"}),
     merges=(),
+    spent=frozenset(),
+    tip=None,
     cut=True,
     on="main",
     held={},
@@ -687,6 +691,33 @@ def test_asked_about_a_resume_a_task_that_is_done_is_refused():
     assert refusal(ENDPOINT.id, (there,), resume=True) == (
         "it is done: its branch was merged"
     )
+
+
+# Only the task's plan was merged, and its branch was kept on the remote.
+KEPT = {
+    "merges": (PLANNED,),
+    "branches": frozenset({"main", BRANCH}),
+    "spent": frozenset({"main", BRANCH}),
+    "tip": "abc123",
+    "pulls": (),
+}
+PLAN_ALONE = (
+    f"it is not started: only its plan was merged from '{BRANCH}', and the branch "
+    "holds nothing that main lacks. Start it: asdlc task start claims/01-endpoint"
+)
+
+
+def test_a_resume_of_a_branch_that_only_a_plan_was_merged_from_is_refused():
+    assert pick_up(**KEPT) == Refused(f"cannot resume claims/01-endpoint: {PLAN_ALONE}")
+
+
+def test_a_stop_of_a_branch_that_only_a_plan_was_merged_from_names_a_start():
+    decided = stop("claims/01-endpoint", replace(CLEAR, **KEPT), DOCUMENTS)
+    assert decided == Refused(f"cannot stop claims/01-endpoint: {PLAN_ALONE}")
+
+
+def test_a_task_whose_plan_alone_was_merged_is_started_though_its_branch_is_kept():
+    assert isinstance(decide(**KEPT), Start)
 
 
 def test_a_merge_in_progress_on_the_tasks_branch_is_answered_with_its_conflicts():

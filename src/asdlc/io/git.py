@@ -365,10 +365,22 @@ def branches(root: Path) -> frozenset[str]:
     return frozenset(name.removeprefix("origin/") for name in names if name)
 
 
-def merge_subjects(root: Path, ref: str) -> tuple[str, ...]:
-    """Give the subject of every merge commit on a ref's first-parent line."""
-    listed = _git(root, "log", "--first-parent", "--merges", "--format=%s", ref) or ""
-    return tuple(line for line in listed.split("\n") if line)
+def branches_within(root: Path, ref: str) -> frozenset[str]:
+    """List the branches whose every ref holds no commit that `ref` lacks.
+
+    A branch's refs are its local one and the remote's, and the names are those
+    `branches` gives. Empty when git gives no answer.
+    """
+    listed = _git(
+        root,
+        *("for-each-ref", "--format=%(refname:short)", "--no-merged", ref),
+        *("refs/heads", "refs/remotes"),
+    )
+    if listed is None:
+        return frozenset()
+    names = (line.strip() for line in listed.split("\n"))
+    ahead = frozenset(name.removeprefix("origin/") for name in names if name)
+    return branches(root) - ahead
 
 
 def user_name(root: Path) -> str:
@@ -719,6 +731,7 @@ def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
         root,
         *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
         *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        "--no-show-signature",
         *("--format=%x1e%H", ref),
     )
     found = {}
@@ -737,6 +750,7 @@ def merges(root: Path, ref: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
         root,
         *("-c", "core.quotePath=false", "log", "--first-parent", "--merges"),
         *("--diff-merges=first-parent", "--no-renames", "--name-only"),
+        "--no-show-signature",
         *("--format=%x1e%s", ref),
     )
     found = []
