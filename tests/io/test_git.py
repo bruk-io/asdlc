@@ -174,6 +174,22 @@ def test_each_merge_on_the_line_comes_with_its_subject_and_files(repository):
     )
 
 
+def test_a_merge_gives_a_name_that_is_not_utf_8_with_the_byte_replaced(repository):
+    base = run_git(repository, "rev-parse", "HEAD").strip()
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    # The surrogate reaches git as the byte 0xff, which macOS makes no file for,
+    # so the merge commit is written from the index.
+    entry = f"100644,{blob},api/bad\udcff.py"
+    run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    tree = run_git(repository, "write-tree").strip()
+    side = run_git(repository, "commit-tree", "-p", base, "-m", "side", tree).strip()
+    parents = ("-p", base, "-p", side)
+    made = run_git(repository, "commit-tree", *parents, "-m", "merge side", tree)
+    run_git(repository, "update-ref", "refs/heads/main", made.strip())
+
+    assert git.merges(repository, "main") == (("merge side", ("api/bad\ufffd.py",)),)
+
+
 def show_a_signature_on_head(repository, checker):
     """Give the last commit a signature header, and git a program to check it with.
 

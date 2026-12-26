@@ -238,6 +238,29 @@ def test_a_name_that_is_not_utf_8_is_judged_by_the_guard(started, gh):
     assert (theirs(started), head(started), comments(gh)) == (before, mine, [])
 
 
+def test_a_merge_on_main_with_a_name_that_is_not_utf_8_does_not_stop_it(started, gh):
+    other = second_clone(started)
+    base = head(other)
+    # The surrogate reaches git as the byte 0xff, which macOS makes no file for.
+    # A later commit takes the file away, so merging main in writes no such file.
+    blob = git(other, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    entry = f"100644,{blob},api/bad\udcff.py"
+    git(other, "update-index", "--add", "--cacheinfo", entry)
+    tree = git(other, "write-tree").strip()
+    side = git(other, "commit-tree", "-p", base, "-m", "side", tree).strip()
+    parents = ("-p", base, "-p", side)
+    made = git(other, "commit-tree", *parents, "-m", "merge side", tree).strip()
+    removed = git(other, "commit-tree", "-p", made, "-m", "remove", f"{base}^{{tree}}")
+    git(other, "push", "-q", "origin", f"{removed.strip()}:main")
+    build(started, status="ok = True\n")
+
+    done = stop(started)
+
+    ran_without_traceback(done)
+    assert done.exit_code == 0, done.output
+    assert theirs(started) == head(started)
+
+
 def test_a_closed_intent_is_not_pushed(started, gh):
     other = second_clone(started)
     commit_files(other, {"intent/claims/closed.md": "closed\n"}, "close")

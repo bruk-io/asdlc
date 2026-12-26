@@ -22,9 +22,12 @@ class Ran:
     err: str
 
 
-def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
+def _git(
+    root: Path, *args: str, env: dict[str, str] | None = None, errors: str = "strict"
+) -> str | None:
+    command = ["git", "-C", str(root), *args]
     done = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, env=env
+        command, capture_output=True, text=True, errors=errors, env=env
     )
     return done.stdout if done.returncode == 0 else None
 
@@ -806,6 +809,8 @@ def merges(root: Path, ref: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
         *("--diff-merges=first-parent", "--no-renames", "--name-only"),
         "--no-show-signature",
         *("--format=%x1e%s", ref),
+        # A name is the bytes git holds, which need not be UTF-8.
+        errors="replace",
     )
     found = []
     for record in (listed or "").split("\x1e")[1:]:
