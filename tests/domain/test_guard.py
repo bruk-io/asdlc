@@ -7,9 +7,11 @@ from asdlc.domain.guard import (
     closed,
     guard,
     judged,
+    plan_branch,
     prerequisite,
     reports_missing,
     rule,
+    undiffed,
     uses_asdlc,
     waiting,
 )
@@ -356,6 +358,35 @@ def test_a_repository_that_holds_and_held_nothing_does_not_use_asdlc():
 
 def test_a_history_that_could_not_be_read_uses_asdlc():
     assert uses_asdlc(frozenset(), None) is True
+
+
+def test_an_intents_plan_stays_on_its_change_branch():
+    assert plan_branch("claims", None, "change/claims") == "change/claims"
+
+
+@pytest.mark.parametrize("current", ["main", "change/small", ""])
+def test_an_intents_plan_starts_its_own_branch_anywhere_else(current):
+    assert plan_branch("claims", None, current) == "plan/claims"
+
+
+def test_a_tasks_plan_is_on_the_tasks_branch_from_a_change_branch_too():
+    branch = plan_branch("claims", "01-endpoint", "change/claims")
+    assert branch == "task/claims/01-endpoint"
+
+
+def test_a_failed_diff_names_the_branch_the_ref_and_what_git_printed():
+    reason = undiffed("spec/claims", "origin/main", "fatal: no merge base")
+    assert reason == (
+        "could not work out what 'spec/claims' changes against origin/main: "
+        "fatal: no merge base"
+    )
+
+
+def test_a_failed_diff_that_printed_nothing_is_still_told():
+    assert undiffed("spec/claims", "main", "") == (
+        "could not work out what 'spec/claims' changes against main: "
+        "git printed nothing"
+    )
 
 
 @pytest.mark.parametrize(

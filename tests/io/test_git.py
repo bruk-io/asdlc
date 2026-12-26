@@ -19,7 +19,8 @@ def test_what_git_knows_about_a_branch(repository):
     assert git.base(repository) == "main"
     assert git.current_branch(repository) == "spec/claims"
     assert git.documents_on(repository, "main") == {"intent/claims/intent.md"}
-    assert git.changed_since(repository, "main") == ("app.py", "intent/claims/spec.md")
+    changed = ("app.py", "intent/claims/spec.md")
+    assert git.changed_since(repository, "main") == (changed, None)
 
 
 def test_a_clone_cut_to_one_commit_is_shallow_and_a_full_one_is_not(
@@ -65,8 +66,16 @@ def test_changes_are_read_from_a_named_branch_not_only_the_current_one(repositor
     run_git(repository, "add", "-A")
     run_git(repository, "commit", "-q", "-m", "code")
     run_git(repository, "switch", "-q", "main")
-    assert git.changed_since(repository, "main") == ()
-    assert git.changed_since(repository, "main", "spec/claims") == ("app.py",)
+    assert git.changed_since(repository, "main") == ((), None)
+    assert git.changed_since(repository, "main", "spec/claims") == (("app.py",), None)
+
+
+def test_a_diff_with_no_merge_base_gives_no_files_and_what_git_printed(repository):
+    run_git(repository, "switch", "-q", "--orphan", "site")
+    commit_files(repository, {"index.html": "hello\n"}, "site")
+    files_changed, said = git.changed_since(repository, "main", "site")
+    assert files_changed == ()
+    assert "no merge base" in said
 
 
 def test_files_that_only_main_changed_are_not_the_branchs_changes(repository):
@@ -74,7 +83,7 @@ def test_files_that_only_main_changed_are_not_the_branchs_changes(repository):
     commit_files(repository, {"app.py": "x = 1\n"}, "code")
     run_git(repository, "switch", "-q", "main")
     commit_files(repository, {"newer.py": "y = 2\n"}, "main moves on")
-    assert git.changed_since(repository, "main", "spec/claims") == ("app.py",)
+    assert git.changed_since(repository, "main", "spec/claims") == (("app.py",), None)
 
 
 def test_a_moved_document_is_listed_where_it_left_as_well_as_where_it_went(
@@ -84,10 +93,8 @@ def test_a_moved_document_is_listed_where_it_left_as_well_as_where_it_went(
     (repository / "archive").mkdir()
     run_git(repository, "mv", "intent", "archive/intent")
     run_git(repository, "commit", "-q", "-m", "archive")
-    assert git.changed_since(repository, "main") == (
-        "archive/intent/claims/intent.md",
-        "intent/claims/intent.md",
-    )
+    moved = ("archive/intent/claims/intent.md", "intent/claims/intent.md")
+    assert git.changed_since(repository, "main") == (moved, None)
 
 
 def test_a_program_is_written_where_git_runs_hooks_from(repository):
@@ -246,7 +253,7 @@ def test_an_empty_commit_changes_no_file_and_leaves_what_is_staged(repository):
 
     assert git.ahead(repository, "main") == 1
     assert run_git(repository, "log", "-1", "--format=%s").strip() == "Start intent new"
-    assert git.changed_since(repository, "main") == ()
+    assert git.changed_since(repository, "main") == ((), None)
     assert run_git(repository, "diff", "--cached", "--name-only").strip() == "staged.py"
 
 
@@ -1131,3 +1138,42 @@ def test_the_paths_held_are_read_when_head_is_unborn(repository):
 
 def test_a_history_git_cannot_read_gives_no_paths_held(tmp_path):
     assert git.paths_held(tmp_path) is None
+
+
+def both_readers(repository):
+    """Give what each reader of names lists under `intent/` for the branch `docs`."""
+    listed, said = git.changed_since(repository, "main", "docs")
+    assert said is None
+    changed = frozenset(listed)
+    return changed, git.documents_on(repository, "docs") - git.documents_on(
+        repository, "main"
+    )
+
+
+def test_names_that_are_not_ascii_or_hold_a_space_are_given_as_they_are(repository):
+    names = {f"intent/claims/{name}" for name in ("noté.md", "a note.md", 'noté"x.md')}
+    run_git(repository, "switch", "-q", "-c", "docs")
+    commit_files(repository, {name: "x" for name in names}, "documents")
+
+    assert both_readers(repository) == (names, names)
+
+
+def test_a_name_that_is_not_utf_8_keeps_its_folder(repository):
+    run_git(repository, "switch", "-q", "-c", "docs")
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    # The surrogate reaches git as the byte 0xff, which macOS makes no file for.
+    entry = f"100644,{blob},intent/claims/bad\udcff.md"
+    run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    run_git(repository, "commit", "-q", "-m", "a name that is not UTF-8")
+
+    names = {"intent/claims/bad\ufffd.md"}
+    assert both_readers(repository) == (names, names)
+
+
+def test_ascii_names_that_git_quotes_stay_quoted(repository):
+    odd = ('a"b.md', "a\\b.md", "a\nb.md", "a\x7fb.md")
+    run_git(repository, "switch", "-q", "-c", "docs")
+    commit_files(repository, {f"intent/claims/{name}": "x" for name in odd}, "odd")
+
+    names = {f'"intent/claims/{name}"' for name in odd}
+    assert both_readers(repository) == (names, names)

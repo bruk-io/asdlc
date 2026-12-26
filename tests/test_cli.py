@@ -23,6 +23,7 @@ from tests.conftest import (
     dangling,
     folder,
     git,
+    narrow_clone,
     not_utf8,
     pull_row,
     ran_without_traceback,
@@ -432,6 +433,32 @@ def test_no_repository_is_status_4(tmp_path):
     assert "not a git repository with a main branch" in done.stderr
 
 
+def cut_from_main(remote) -> Path:
+    """Give a `--depth 1` clone on a branch that has no merge base with main."""
+    clone = narrow_clone(remote, "depth-1")
+    git(clone, "switch", "-q", "-c", "spec/claims")
+    commit_files(clone, {"app.py": "1\n"}, "code")
+    seeder = remote.parent / "seeder"
+    commit_files(seeder, {"newer.txt": "newer\n"}, "main moves on")
+    git(seeder, "push", "-q", "origin", "main")
+    git(clone, "fetch", "-q", "--depth", "1", "origin")
+    return clone
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",), ("-q",)])
+def test_branch_check_refuses_when_the_diff_fails(remote, flags):
+    done = run("branch", "check", *flags, "--root", cut_from_main(remote))
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "what 'spec/claims' changes against origin/main" in done.stderr
+    assert "no merge base" in done.stderr
+
+
+def test_branch_check_passes_a_branch_that_changes_nothing(repository):
+    git(repository, "switch", "-q", "-c", "spec/claims")
+    done = run("branch", "check", "--root", repository)
+    assert (done.exit_code, done.stdout, done.stderr) == (0, "", "")
+
+
 def test_branch_new_starts_a_branch_and_prints_its_name(repository):
     done = run("branch", "new", "spec/claims", "--root", repository)
     assert (done.exit_code, done.stdout.strip()) == (0, "spec/claims")
@@ -488,6 +515,48 @@ def test_the_guard_hook_is_silent_for_an_allowed_push_and_for_other_commands(
     spec_and_code(repository)
     assert guard_hook(repository, "git status") == {}
     assert guard_hook(repository, "git commit -m 'git push later'") == {}
+
+
+NOTE = "intent/claims/noté.md"
+
+
+def note_and_code_on_a_task(repository):
+    task = "intent/claims/tasks/01-endpoint/task.md"
+    commit_files(repository, {task: task_text(1, "R1", 2, "the endpoint")}, "task")
+    git(repository, "switch", "-q", "-c", "task/claims/01-endpoint")
+    commit_files(repository, {NOTE: "a note\n", "app.py": "ok = True\n"}, "build")
+    return repository
+
+
+def test_branch_check_judges_a_document_whose_name_is_not_ascii(repository):
+    done = run("branch", "check", "--root", note_and_code_on_a_task(repository))
+
+    assert done.exit_code == 1, done.output
+    verdict, path, _ = done.stdout.strip().split("\t")
+    assert (verdict, path) == ("deny", NOTE)
+
+
+def test_the_guard_hook_judges_a_document_whose_name_is_not_ascii(repository):
+    note_and_code_on_a_task(repository)
+
+    pushed = guard_hook(repository, "git push origin task/claims/01-endpoint")
+
+    denied = pushed["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+    assert f"- {NOTE}: " in denied["permissionDecisionReason"]
+
+
+def test_archiving_a_document_whose_name_is_not_ascii_is_marked(repository):
+    commit_files(repository, {NOTE: "a note\n"}, "note")
+    git(repository, "switch", "-q", "-c", "archive/claims")
+    git(repository, "rm", "-q", NOTE)
+    git(repository, "commit", "-q", "-m", "archive")
+
+    done = run("branch", "check", "--root", repository)
+
+    assert done.exit_code == 0, done.output
+    verdict, path, _ = done.stdout.strip().split("\t")
+    assert (verdict, path) == ("mark", NOTE)
 
 
 @pytest.mark.parametrize(
@@ -945,6 +1014,55 @@ def refs_and_changes(repository) -> tuple[str, str, str]:
         git(repository, "branch", "--show-current"),
         git(repository, "status", "--porcelain", "--untracked-files=all"),
     )
+
+
+CLAIMS_SPEC = {"intent/claims/spec.md": "---\nkind: spec\n---\n"}
+
+
+def on_change_branch(repository):
+    """Check out a new `change/claims`."""
+    git(repository, "switch", "-q", "-c", "change/claims")
+    return known_to_git(repository)
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["no branch", "branch there"])
+def test_plan_new_on_the_change_branch_writes_there_and_makes_no_branch(
+    repository, there
+):
+    commit_files(repository, CLAIMS_SPEC, "accepted")
+    if there:
+        git(repository, "branch", "plan/claims")
+    on_change_branch(repository)
+    refs = git(repository, "for-each-ref")
+
+    done = run("plan", "new", "claims", "--root", repository)
+
+    written = "intent/claims/plan.md"
+    assert (done.exit_code, done.stdout.strip()) == (0, written), done.output
+    assert (repository / written).is_file()
+    assert git(repository, "branch", "--show-current").strip() == "change/claims"
+    assert git(repository, "for-each-ref") == refs
+
+
+@pytest.mark.parametrize(
+    ("closed", "why"),
+    [(False, "intent/claims/spec.md"), (True, "is closed")],
+    ids=["no spec", "closed"],
+)
+def test_plan_new_on_the_change_branch_refuses_what_may_not_start(
+    repository, closed, why
+):
+    if closed:
+        commit_files(repository, CLAIMS_SPEC, "accepted")
+        close_claims(repository)
+    on_change_branch(repository)
+    before = refs_and_changes(repository)
+
+    done = run("plan", "new", "claims", "--root", repository)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert why in done.stderr
+    assert refs_and_changes(repository) == before
 
 
 @pytest.mark.parametrize(

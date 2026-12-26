@@ -166,6 +166,18 @@ def _closed_to(branch: str, on_main: frozenset[str]) -> str | None:
     return None
 
 
+def plan_branch(slug: str, task: str | None, current: str) -> str:
+    """Give the branch a plan is written on, with `current` checked out.
+
+    A small intent's plan is the first commit of its change branch, so there it
+    stays. A task's plan is written on the task's own branch from anywhere.
+    """
+    if task is not None:
+        return f"task/{slug}/{task}"
+    change = f"change/{slug}"
+    return change if current == change else f"plan/{slug}"
+
+
 def waiting(branch: str, on_main: frozenset[str]) -> str | None:
     """Say why a branch cannot start; None when it can."""
     ended = _closed_to(branch, on_main)
@@ -289,3 +301,9 @@ def judged(refs: tuple[PushedRef, ...]) -> tuple[Judged, ...]:
             name = ref.branch or name
         found.append(Judged(name, ref.source))
     return tuple(found)
+
+
+def undiffed(branch: str, ref: str, said: str) -> str:
+    """Say that what a branch changed could not be worked out, with git's words."""
+    reason = f"could not work out what '{branch}' changes against {ref}"
+    return f"{reason}: {said}" if said else f"{reason}: git printed nothing"
