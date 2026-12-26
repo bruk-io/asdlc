@@ -118,6 +118,24 @@ def uncreated(said: str) -> bool:
     return any(f"unable to create {kind}" in said for kind in ("file", "symlink"))
 
 
+def uncreated_merge(branch: str, paths: Sequence[str], said: str | None) -> str:
+    """Say what is left by a resume whose merge could not create a file.
+
+    `paths` are those git reports uncommitted afterwards. `said` is None when git
+    reported them, and otherwise what it printed when it could not.
+    """
+    reason = (
+        "git could not create a file as it merged the remote's "
+        f"'{branch}' into the local branch. The pull request is left a draft"
+    )
+    if said is not None:
+        return f"{reason}. git could not say what is left uncommitted: {said}"
+    if not paths:
+        return f"{reason}, and nothing is left uncommitted"
+    listed = "".join(f"\n  {path}" for path in paths)
+    return f"{reason}, and these are left uncommitted:{listed}"
+
+
 @dataclass(frozen=True)
 class Fault:
     """A commit on a task's branch that breaks a rule `task stop` holds it to."""

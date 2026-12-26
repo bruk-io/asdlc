@@ -937,15 +937,19 @@ def changes_between(root: Path, before: str, after: str) -> tuple[tuple[str, str
     return tuple(changes)
 
 
-def merge(root: Path, ref: str) -> bool:
-    """Merge a ref into the checkout's branch; False when it did not merge cleanly.
+def merge(root: Path, ref: str) -> Ran:
+    """Merge a ref into the checkout's branch; not ok when it did not merge cleanly.
 
-    A merge that conflicts is left as git left it.
+    A merge that conflicts is left as git left it. What git says on stderr is
+    given as a switch gives it: the bytes that are not UTF-8 replaced, and in
+    git's own words, since `LC_ALL=C` and `checkout.workers` are set as there.
+    What it prints on stdout is never decoded.
     """
-    # What git prints can name a file in bytes that are not UTF-8, so it is
-    # captured and never decoded.
-    command = ["git", "-C", str(root), "merge", "--quiet", "--no-edit", ref]
-    return subprocess.run(command, capture_output=True).returncode == 0
+    command = ["git", "-C", str(root), "-c", "checkout.workers=1"]
+    command += ["merge", "--quiet", "--no-edit", ref]
+    env = {**os.environ, "LC_ALL": "C"}
+    done = subprocess.run(command, capture_output=True, env=env)
+    return Ran(done.returncode == 0, "", done.stderr.decode(errors="replace"))
 
 
 def conflicts(root: Path) -> tuple[str, ...]:
