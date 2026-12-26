@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from asdlc.domain.guard import Ruling, Verdict
+from asdlc.domain.guard import Cause, Ruling, Verdict
 from asdlc.domain.merge import Act, Refusal, Why
 from asdlc.presentation.hook import merge_denial, push_denial
 
@@ -38,6 +38,23 @@ def _reason(denied=(), unread=()):
     assert out["hookEventName"] == "PreToolUse"
     assert out["permissionDecision"] == "deny"
     return out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    ("cause", "why"),
+    [
+        (Cause("$BRANCH", False), "'$BRANCH' holds a variable or a command"),
+        (Cause("git switch x", True), "'git switch x' comes before the push"),
+    ],
+)
+def test_a_push_denial_says_why_a_push_does_not_say_and_what_to_run(cause, why):
+    out = json.loads(push_denial((), (), (cause,)))["hookSpecificOutput"]
+
+    reason = out["permissionDecisionReason"]
+    assert out["permissionDecision"] == "deny"
+    assert "the line does not say what the push sends" in reason
+    assert why in reason
+    assert "a command of its own with each branch written out" in reason
 
 
 def test_a_push_denial_names_each_denied_branch_with_its_files():

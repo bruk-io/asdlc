@@ -774,6 +774,11 @@ _PLAIN_AFTER = frozenset({"&&", "||", ";", "|", "\n"})
 # out to be no arithmetic doubles the time the one inside it takes.
 _MOST_READ = 200_000
 _SUBSTITUTION = re.compile(r"\$\(")
+# What can follow a `$` that the shell expands, in `sh`, bash or zsh. A `$'...'`
+# and a `$"..."` are only ways of quoting.
+_AFTER_A_DOLLAR = re.compile(r"[A-Za-z0-9_{(\[@*#?$!=~^+-]")
+# Between double quotes: an escaped character, or what the shell expands.
+_IN_DOUBLE_QUOTES = re.compile(rf"\\.|(\$(?={_AFTER_A_DOLLAR.pattern})|`)", re.DOTALL)
 # What can come before a `cd` that still moves the shell that reads the line.
 _KEEPS_THE_SHELL = frozenset(
     {"!", "{", "builtin", "command", "do", "elif", "else", "if"}
@@ -820,6 +825,13 @@ class CommittedPush(NamedTuple):
     commits: tuple[Folder, ...]  # where each of them runs, in order
 
 
+class Switch(NamedTuple):
+    """A `git switch` or `git checkout` of a line, and where it runs."""
+
+    command: str  # as the line has it
+    folder: Folder
+
+
 class ReadPush(NamedTuple):
     """One push as the second reading finds it, and where it runs."""
 
@@ -832,6 +844,11 @@ class ReadPush(NamedTuple):
     moved: bool  # a `cd`, `pushd` or `popd` changed where it runs
     at: int  # where its `push` word starts in the line as given
     fed: bool = False  # `xargs` runs it, and adds words that are not on the line
+    # The first word after `push` that holds a variable or a command substitution
+    # the shell would expand, or "". A pair of backticks is given whole.
+    expansion: str = ""
+    # The first switch of each folder that comes before it on the line.
+    switches: tuple[Switch, ...] = ()
 
 
 class _Where(NamedTuple):
@@ -853,6 +870,8 @@ class _Command:
     stdin: object = None  # the here-document it is given to read, if any
     where: _Where = _Where()  # where it runs, once it has been read
     starting: bool = True  # a reserved word can come next
+    # What each word that the shell expands holds, by its place in `words`.
+    expansions: dict[int, str] = field(default_factory=dict)
 
 
 class _Heredoc(NamedTuple):
@@ -882,6 +901,7 @@ class _Reading:
     where: _Where = _Where()
     offset: int = 0  # where the script being read starts in the line as given
     commits: list[Folder] = field(default_factory=list)
+    switches: tuple[Switch, ...] = ()
     committed: list[CommittedPush] = field(default_factory=list)
     left: int = field(default_factory=lambda: _MOST_READ)
 
@@ -1093,6 +1113,8 @@ def _add_push(command: _Command, reading: _Reading) -> None:
         and _can_commit(words[at], words[at + 1 :])
     ):
         reading.commits.append(folder)
+    if at < len(words) and words[at] in ("switch", "checkout"):
+        _add_switch(words, at, folder, reading)
     if at < len(words) and words[at] == "push":
         if reading.commits:
             reading.spend(len(reading.commits))
@@ -1106,8 +1128,26 @@ def _add_push(command: _Command, reading: _Reading) -> None:
             *where,
             at=command.starts[skipped + at],
             fed="xargs" in before,
+            expansion=next(
+                (
+                    named
+                    for place, named in sorted(command.expansions.items())
+                    if place > skipped + at
+                ),
+                "",
+            ),
+            switches=reading.switches,
         )
         reading.pushes.append(push)
+
+
+def _add_switch(words: list[str], at: int, folder: Folder, reading: _Reading) -> None:
+    """Note a switch, unless one of the same folder has been noted."""
+    # A repository named by these is not followed, so where it is cannot be told.
+    if any(w.startswith(("--git-dir", "--work-tree")) for w in words[1:at]):
+        folder = Folder(folder.path, False)
+    if all(switch.folder != folder for switch in reading.switches):
+        reading.switches += (Switch(" ".join(words), folder),)
 
 
 def _end_command(command: _Command, reading: _Reading) -> None:
@@ -1235,7 +1275,7 @@ def _read_commands(
                 and not reading.everything
                 and _takes_a_folder(command.words, reading)
             )
-            word, quoted, at = _read_word(line, at, reading, whole)
+            word, quoted, at, expanded = _read_word(line, at, reading, whole)
             if (
                 not quoted
                 and _DESCRIPTOR.fullmatch(word)
@@ -1245,6 +1285,8 @@ def _read_commands(
                 continue
             if not redirect:
                 scopes.take(command, word, quoted)
+                if expanded:
+                    command.expansions[len(command.words)] = expanded
                 command.words.append(word)
                 command.starts.append(start)
                 continue
@@ -1264,15 +1306,22 @@ def _read_commands(
 
 def _read_word(
     line: str, at: int, reading: _Reading, whole_backticks: bool
-) -> tuple[str, bool, int]:
+) -> tuple[str, bool, int, str]:
     """Give the word at `at`, whether any of it is quoted, and where it ends.
+
+    Give too what of it the shell expands: the first pair of backticks, or the
+    whole word when a `$` comes first, or "" when it expands nothing.
 
     With `whole_backticks`, a pair of backticks is part of the word, spaces and
     all, and nothing inside it is read.
     """
     text, quoted = "", False
+    dollar, backticks = False, ""
     while (at := _next(line, at, reading)) < len(line):
         char = line[at]
+        if char == "`" and not (dollar or backticks):
+            close = _closing_backtick(line, at + 1)
+            backticks = "" if close is None else line[at : close + 1]
         if char == "(" and not quoted and _ARRAY.fullmatch(text):
             end = _read_enclosed(line, at + 1, reading, ")", comments=True)
             text, at = text + line[at:end], end
@@ -1290,11 +1339,18 @@ def _read_word(
             reading.spend(end - at)
             text, quoted, at = text + line[at + 1 : end], True, end + 1
         elif char == '"':
+            start = at
             inside, at = _read_double_quoted(line, at + 1, reading)
             text, quoted = text + inside, True
+            held = line[start:at].replace("\\\n", "")
+            if not backticks:
+                dollar = dollar or any(m[1] for m in _IN_DOUBLE_QUOTES.finditer(held))
         elif char == "\\":
             text, quoted, at = text + line[at + 1 : at + 2], True, at + 2
         elif char == "$":
+            if not backticks:
+                after = _continued(line, at + 1)
+                dollar = dollar or bool(_AFTER_A_DOLLAR.match(line, after))
             end = _read_expansion(line, at, reading, in_quotes=False)
             text, at = text + line[at:end], end
         elif char == "`" and reading.everything:
@@ -1302,7 +1358,7 @@ def _read_word(
             text, at = text + line[at:end], end
         else:
             text, at = text + char, at + 1
-    return text, quoted, at
+    return text, quoted, at, backticks or (text if dollar else "")
 
 
 def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int]:
@@ -1423,6 +1479,7 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
     """
     pushed, committed = len(reading.pushes), len(reading.committed)
     commits, where = len(reading.commits), reading.where
+    switches = reading.switches
     try:
         end = _read_enclosed(line, at, reading, ")")
     except ValueError:
@@ -1430,6 +1487,7 @@ def _past_arithmetic(line: str, at: int, reading: _Reading) -> int | None:
     if end is None or not line.startswith(")", end):
         del reading.pushes[pushed:], reading.committed[committed:]
         del reading.commits[commits:]
+        reading.switches = switches
         reading.where = where
         return None
     return end + 1
@@ -1497,6 +1555,9 @@ class Push(NamedTuple):
     folder: str  # as `push_folder` gives it
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
     fed: bool = False  # as in `ReadPush`
+    expansion: str = ""  # as in `ReadPush`
+    switches: tuple[Switch, ...] = ()  # as in `ReadPush`
+    runs_in: Folder | None = None  # where it runs, given when `switches` is
 
 
 def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
@@ -1536,12 +1597,23 @@ def pushes(command: str) -> tuple[Push, ...]:
 
 def _given(today: str | None, found: tuple[ReadPush, ...]) -> tuple[Push, ...]:
     """Put what `push_folder` gives and the pushes of a second reading together."""
+    dropped = None
     if len(found) == 1 and found[0].plain and found[0].dash_c != today:
-        found = ()
-    given = [Push(push.dash_c, push.words, push.fed) for push in found]
+        dropped, found = found[0], ()
+    given = [_as_push(push.dash_c, push.words, push) for push in found]
     if today is not None and all(push.folder != today for push in given):
-        given.insert(0, Push(today, None))
+        # What a dropped push does not say, the one in its place does not either.
+        given.insert(0, _as_push(today, None, dropped))
     return tuple(sorted(given, key=lambda push: push.folder != today))
+
+
+def _as_push(folder: str, words: tuple[str, ...] | None, read: ReadPush | None) -> Push:
+    """Give one push, with what the second reading found of it, if anything."""
+    if read is None:
+        return Push(folder, words)
+    runs_in = Folder(read.folder, not read.unknown) if read.switches else None
+    fed = read.fed and words is not None
+    return Push(folder, words, fed, read.expansion, read.switches, runs_in)
 
 
 def push_folders(command: str) -> tuple[str, ...]:

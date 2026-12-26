@@ -1,6 +1,7 @@
 import pytest
 
 from asdlc.domain.guard import (
+    Cause,
     Judged,
     PushedRef,
     PushFacts,
@@ -16,6 +17,7 @@ from asdlc.domain.guard import (
     rule,
     sent,
     undiffed,
+    unsaid,
     uses_asdlc,
     waiting,
 )
@@ -850,7 +852,46 @@ def test_a_flag_taken_back_leaves_the_checked_out_branch_judged(line):
 
 
 def test_a_push_that_xargs_adds_words_to_judges_the_checked_out_branch_too():
-    ((_, words, fed),) = pushes("echo spec/a | xargs git push origin v1")
+    (push,) = pushes("echo spec/a | xargs git push origin v1")
+    words, fed = push.words, push.fed
     facts = _facts(tags=frozenset({"v1"}))
     assert judged_push(words, facts) == ()
     assert judged_push(words, facts, fed) == (Judged(facts.current, "HEAD"),)
+
+
+@pytest.mark.parametrize(
+    "line", ["", "origin", "origin HEAD", "origin @", "origin +HEAD:spec/a"]
+)
+@pytest.mark.parametrize("other", ["/repo", None])
+def test_a_push_that_a_switch_can_change_is_refused(line, other):
+    switches = [("git switch x", other)]
+
+    cause = unsaid(line.split(), "", "/repo", switches)
+
+    assert cause == Cause("git switch x", True)
+
+
+def test_a_push_from_an_unknown_repository_is_refused_after_any_switch():
+    cause = unsaid((), "", None, [("git switch x", "/other")])
+
+    assert cause == Cause("git switch x", True)
+
+
+def test_a_push_with_a_word_the_shell_expands_is_refused():
+    assert unsaid(("origin", "$B"), "$B", None, []) == Cause("$B", False)
+
+
+@pytest.mark.parametrize(
+    ("line", "switches"),
+    [
+        ("origin spec/a", [("git switch x", "/repo")]),
+        ("--all", [("git switch x", "/repo")]),
+        ("--branches", [("git switch x", "/repo")]),
+        ("--mirror", [("git switch x", "/repo")]),
+        ("--tags", [("git switch x", "/repo")]),
+        ("", [("git switch x", "/other")]),
+        ("", []),
+    ],
+)
+def test_a_push_that_says_what_it_sends_is_left_to_be_judged(line, switches):
+    assert unsaid(line.split(), "", "/repo", switches) is None

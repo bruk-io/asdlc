@@ -29,6 +29,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from typing import NamedTuple
 
 from asdlc.domain.shell import PushWords, read_push
 
@@ -569,6 +570,51 @@ def judged_push(
     if fed or any("$" in word or "`" in word for word in words):
         return (*found, checked_out)
     return found
+
+
+class Cause(NamedTuple):
+    """What keeps the words of a push from saying what it sends."""
+
+    name: str  # the word that holds the expansion, or the switching command
+    switch: bool  # it is a switching command
+
+
+def _names_what_it_sends(words: Sequence[str] | None) -> bool:
+    """Say whether a push names what it sends whatever branch is checked out."""
+    if words is None:
+        return False
+    push = read_push(words)
+    if not push.refspecs:
+        return push.tags or push.every_branch
+    sources = (spec.removeprefix("+") for spec in push.refspecs)
+    return not any(
+        (source.rpartition(":")[0] if ":" in source else source) in _HEAD_NAMES
+        for source in sources
+    )
+
+
+def unsaid(
+    words: Sequence[str] | None,
+    expansion: str,
+    repository: str | None,
+    switches: Iterable[tuple[str, str | None]],
+) -> Cause | None:
+    """Say why a push is refused for what its words do not say; None when it is not.
+
+    `words` are those after `push`, or None when they are not known, and
+    `expansion` is the first of them that the shell would expand, or "".
+    `repository` is the one the push runs in, and `switches` are the switching
+    commands before it, each with its repository. A repository that cannot be
+    told is None, and may be any.
+    """
+    if expansion:
+        return Cause(expansion, False)
+    if _names_what_it_sends(words):
+        return None
+    for command, other in switches:
+        if repository is None or other is None or other == repository:
+            return Cause(command, True)
+    return None
 
 
 def undiffed(branch: str, ref: str, said: str) -> str:

@@ -686,10 +686,8 @@ def test_the_guard_hook_sends_no_branch_for_head_on_a_detached_head(repository):
 @pytest.mark.parametrize(
     "command",
     [
-        "git push origin HEAD:$B",
-        "git push origin HEAD:${B}",
-        'git push origin "HEAD:$(git branch --show-current)"',
-        "git push origin HEAD:`git branch --show-current`",
+        "git push origin 'HEAD:$B'",
+        "git push origin HEAD:\\$B",
         "git push --delete --no-delete",
         "git push --tags --no-tags",
     ],
@@ -700,6 +698,62 @@ def test_the_guard_hook_judges_the_branch_checked_out_for_words_it_cannot_take(
     spec_and_code(repository)
 
     assert "the branch 'spec/claims'" in denial(repository, command)
+
+
+@pytest.mark.parametrize(
+    ("command", "cause"),
+    [
+        ("git push origin HEAD:$B", "'HEAD:$B' holds a variable"),
+        ('git push origin "$BRANCH"', "'$BRANCH' holds a variable"),
+        (
+            "git push origin $(git branch --show-current)",
+            "'$(git branch --show-current)' holds a variable or a command",
+        ),
+        (
+            "git push origin `git branch --show-current`",
+            "'`git branch --show-current`' holds a variable or a command",
+        ),
+        ("git switch main && git push", "'git switch main' comes before"),
+        ("git checkout main; git push origin HEAD", "'git checkout main' comes"),
+        ('cd "$DIR" && git switch x; cd - && git push', "'git switch x' comes"),
+    ],
+)
+def test_the_guard_hook_refuses_a_push_that_does_not_say_what_it_sends(
+    repository, command, cause
+):
+    reason = denial(repository, command)
+
+    assert "the line does not say what the push sends" in reason
+    assert cause in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git switch main && git push origin main",
+        "git push && git switch main",
+        "git -C {other} switch -q main && git push",
+        "cd {other} && git checkout main; cd {here} && git push",
+    ],
+)
+def test_the_guard_hook_judges_a_push_that_no_switch_can_change(
+    repository, tmp_path_factory, command
+):
+    other = tmp_path_factory.mktemp("other")
+    git(other, "init", "-q")
+    spec_and_code(repository)
+    command = command.format(other=other, here=repository)
+
+    assert "does not say" not in str(guard_hook(repository, command))
+
+
+def test_the_guard_hook_names_a_refused_push_and_a_denied_one_at_once(repository):
+    spec_and_code(repository)
+
+    reason = denial(repository, 'git push origin spec/claims; git push origin "$B"')
+
+    assert "the branch 'spec/claims'" in reason
+    assert "'$B' holds a variable" in reason
 
 
 def test_the_guard_hook_judges_a_push_to_another_name_under_that_name(repository):
