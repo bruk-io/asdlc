@@ -109,6 +109,15 @@ class Start:
     expected: str  # the commit a kept branch was read at; empty: the push makes it
 
 
+def uncreated(said: str) -> bool:
+    """Say whether git wrote that it could not create a file or a symbolic link.
+
+    `git switch` says so and still exits 0, so the message is what tells. The
+    words are git's own in the C locale.
+    """
+    return any(f"unable to create {kind}" in said for kind in ("file", "symlink"))
+
+
 @dataclass(frozen=True)
 class Fault:
     """A commit on a task's branch that breaks a rule `task stop` holds it to."""

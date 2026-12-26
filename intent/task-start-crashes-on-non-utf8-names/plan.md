@@ -34,7 +34,7 @@ In `src/asdlc/cli.py`:
 In `tests/conftest.py`, add a helper that gets a name git cannot create onto the remote's `main` or onto a task's branch, on any file system a test runs on:
 
 1. Commit `api/keep` to `main` and bring it into the `remote` clone, so `api/` is a folder in its checkout.
-2. In a clone from `second_clone`, put a file named `api/caf` + byte `E9` + `.py` in the index with `git update-index -z --index-info` (mode `100644`, or `120000` for a symbolic link), with no file on disk, then commit and push.
+2. In a clone of the origin of its own, since a test that has started the task holds the folder `second_clone` uses, put a file named `api/caf` + byte `E9` + `.py` in the index with `git update-index -z --index-info` (mode `100644`, or `120000` for a symbolic link), with no file on disk, then commit and push.
 3. Make `api/` in the `remote` clone mode `0o500`, and make it writable again when the test ends. Skip when run as root, as `locked` does.
 
 git then says `error: unable to create file api/caf<E9>.py: Permission denied`, with the byte as it is, and `git switch` exits 0. This was tried on macOS with git 2.56.0, for a file and for a symbolic link, and `git switch` back then left nothing uncommitted. It was not tried on Linux, where CI runs (`ubuntu-24.04`).

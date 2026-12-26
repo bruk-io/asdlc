@@ -408,9 +408,22 @@ def create_branch(root: Path, name: str, ref: str) -> bool:
     return _git(root, "switch", "--quiet", "--create", name, ref) is not None
 
 
-def switch(root: Path, name: str) -> bool:
-    """Switch to a branch that exists; False when git refuses."""
-    return _git(root, "switch", "--quiet", name) is not None
+def _switching(root: Path, *args: str) -> Ran:
+    """Run `git switch`, and give whether it exited 0 and what it said on stderr.
+
+    The message can name a file in bytes that are not UTF-8, so they are
+    replaced. Git exits 0 when it could not create a file, so the caller reads
+    the message, and `LC_ALL=C` keeps its words from being translated.
+    """
+    command = ["git", "-C", str(root), "switch", "--quiet", *args]
+    env = {**os.environ, "LC_ALL": "C"}
+    done = subprocess.run(command, capture_output=True, env=env)
+    return Ran(done.returncode == 0, "", done.stderr.decode(errors="replace"))
+
+
+def switch(root: Path, name: str) -> Ran:
+    """Switch to a branch that exists; not ok when git refuses."""
+    return _switching(root, name)
 
 
 def ahead(root: Path, ref: str) -> int:
@@ -550,8 +563,8 @@ def position(root: Path) -> str:
 def switch_back(root: Path, position: str) -> bool:
     """Put the checkout back where `position` found it; False when git refuses."""
     if has_branch(root, f"refs/heads/{position}"):
-        return switch(root, position)
-    return _git(root, "switch", "--quiet", "--detach", position) is not None
+        return switch(root, position).ok
+    return _switching(root, "--detach", position).ok
 
 
 def checked_out(root: Path) -> dict[str, Path]:
@@ -579,21 +592,20 @@ def held_elsewhere(root: Path) -> dict[str, str]:
     }
 
 
-def switch_new(root: Path, branch: str, ref: str) -> bool:
-    """Make a branch at `ref` with no upstream and switch to it; False when refused.
+def switch_new(root: Path, branch: str, ref: str) -> Ran:
+    """Make a branch at `ref` with no upstream and switch to it; not ok when refused.
 
     `create_branch` gives its branch the ref as an upstream. A task's branch is
     pushed under its own name, so it must not take `origin/main` as one.
     """
-    made = _git(root, "switch", "--quiet", "--no-track", "--create", branch, ref)
-    return made is not None
+    return _switching(root, "--no-track", "--create", branch, ref)
 
 
-def switch_from_remote(root: Path, branch: str) -> bool:
+def switch_from_remote(root: Path, branch: str) -> Ran:
     """Put a local branch at the remote's commit for it, and switch to it.
 
     It makes the branch when there is none and moves one that is there, as
-    `git switch -C <branch> origin/<branch>` does. False when git refuses.
+    `git switch -C <branch> origin/<branch>` does. Not ok when git refuses.
 
     That command also records the remote's branch as the upstream, and where
     git cannot write its configuration, as in a sandboxed session, it stops
@@ -603,28 +615,24 @@ def switch_from_remote(root: Path, branch: str) -> bool:
     is for a person's own `git push` later, and nothing here reads it.
     """
     remote = f"origin/{branch}"
-    made = _git(
-        root, "switch", "--quiet", "--no-track", "--force-create", branch, remote
-    )
-    if made is None:
-        return False
-    _git(root, "branch", "--quiet", f"--set-upstream-to={remote}", branch)
-    return True
+    made = _switching(root, "--no-track", "--force-create", branch, remote)
+    if made.ok:
+        _git(root, "branch", "--quiet", f"--set-upstream-to={remote}", branch)
+    return made
 
 
-def switch_at(root: Path, branch: str, ref: str) -> bool:
+def switch_at(root: Path, branch: str, ref: str) -> Ran:
     """Put a local branch at `ref` with no upstream and switch to it.
 
-    The branch may be the one that is checked out. False when git refuses the
+    The branch may be the one that is checked out. Not ok when git refuses the
     switch, which leaves the branch where it was. An upstream the branch had is
     removed after the switch, where git can write its configuration: see
     `switch_from_remote`.
     """
-    made = _git(root, "switch", "--quiet", "--no-track", "--force-create", branch, ref)
-    if made is None:
-        return False
-    _git(root, "branch", "--quiet", "--unset-upstream", branch)
-    return True
+    made = _switching(root, "--no-track", "--force-create", branch, ref)
+    if made.ok:
+        _git(root, "branch", "--quiet", "--unset-upstream", branch)
+    return made
 
 
 def move_branch(root: Path, branch: str, commit: str) -> bool:
