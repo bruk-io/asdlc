@@ -16,6 +16,8 @@ _REDIRECTS = frozenset("<>")
 _MARKER = re.compile("\x01(\\d+)\x02")
 _MARKER_ENDS = str.maketrans("", "", "\x01\x02")
 _ESCAPED_IN_BACKTICKS = re.compile(r"\\([`\\$])")
+# Between double quotes the shell takes the backslash off a double quote too.
+_ESCAPED_IN_QUOTED_BACKTICKS = re.compile(r'\\([`\\$"])')
 # What ends a word, so that a `#` after it starts a comment.
 _BEFORE_A_COMMENT = frozenset(" \t\r\n;&|()<>")
 # A command that runs another: its options that take a value, and how many
@@ -267,11 +269,28 @@ def _delimiter(line: str, at: int) -> tuple[str, bool, int]:
     return word, quoted, at
 
 
+def _inside_readings(opened: list[tuple[str, int]], inside: str) -> tuple[str, ...]:
+    """Give what a shell may run for the backticks that hold `inside`.
+
+    Where the pair is decides it. In a `${...}` between double quotes, or in
+    arithmetic, shells differ over `\\"`, so both readings are given.
+    """
+    plain = _ESCAPED_IN_BACKTICKS.sub(r"\1", inside)
+    quoted = _ESCAPED_IN_QUOTED_BACKTICKS.sub(r"\1", inside)
+    if opened[-1][0] == '"':
+        return (quoted,)
+    around = next(closer for closer, _ in reversed(opened) if closer != "}")
+    if around in ('"', "))") and quoted != plain:
+        return (plain, quoted)
+    return (plain,)
+
+
 def _marked(command: str) -> tuple[str, tuple[str, ...]]:
     """Mark each pair of backticks the shell runs, following its quoting.
 
     Give the line to read, with a marker before the opening backtick of each pair
     and without the comments inside one, and the command each marker stands for.
+    A pair that shells read in two ways has a marker for each.
     """
     line = command.translate(_MARKER_ENDS)
     read: list[str] = []
@@ -291,8 +310,10 @@ def _marked(command: str) -> tuple[str, tuple[str, ...]]:
         elif char == "`":
             close = _closing_backtick(line, at + 1)
             inside = line[at + 1 : close]
-            read.append(f"\x01{len(kept)}\x02`")
-            kept.append(_ESCAPED_IN_BACKTICKS.sub(r"\1", inside))
+            for reading in _inside_readings(opened, inside):
+                read.append(f"\x01{len(kept)}\x02")
+                kept.append(reading)
+            read.append("`")
             if close is None:
                 read.append(inside)
                 break

@@ -247,6 +247,11 @@ def test_another_branch_is_not_main():
         ("`git push origin main`", Act.PUSH),
         ("echo `echo \\`gh pr merge 1\\``", Act.MERGE),
         ("echo `date # now` `gh pr merge 1`", Act.MERGE),
+        ('echo "`git push origin \\"main\\"`"', Act.PUSH),
+        ('echo "${x:-`git push origin \\"main\\"`}"', Act.PUSH),
+        ('echo "${x:-${y:-`git push origin \\"main\\"`}}"', Act.PUSH),
+        ('echo $((`git push origin \\"main\\"`))', Act.PUSH),
+        ('echo "${x:-`echo \\"; git push origin main; echo \\"`}"', Act.PUSH),
     ],
 )
 def test_a_merge_or_a_push_in_backticks_needs_a_grant(line, done):

@@ -523,6 +523,20 @@ def test_the_command_inside_backticks_is_given(line):
     assert words(line).count(("gh", "pr", "merge", "1")) == 1
 
 
+@pytest.mark.parametrize(
+    ("line", "read"),
+    [
+        ('echo "`git -C \\"a b\\" push`"', [("git", "-C", "a b", "push")]),
+        ('echo ${x:-"`ls \\"a b\\"`"}', [("ls", "a b")]),
+        ('echo `ls \\"a\\"`', [("ls", '"a"')]),
+        ('echo "$(echo `ls \\"a\\"`)"', [("ls", '"a"')]),
+        ('echo "${x:-`ls \\"a b\\"`}"', [("ls", '"a', 'b"'), ("ls", "a b")]),
+    ],
+)
+def test_a_double_quote_is_unescaped_in_backticks_between_double_quotes(line, read):
+    assert [found for found in words(line) if found[0] != "echo"] == read
+
+
 def test_each_backtick_command_is_read_once_beside_the_line():
     assert words('echo "$(echo `date`)" `id`') == [
         ("date",),
