@@ -43,4 +43,10 @@ The intent has none.
 ### C1: The two cases the tests are built on have not been run end to end
 - owner: asdlc-loop
 
-The intent says neither case was run on real git, and writing this spec did not run them either. The behaviour expected in R1 and R2 is read from `_where`, `_merge_hook` and `acts`. If a new test fails on unchanged code, the hook does not do what the intent expects, and R3 would conflict with making it pass. The proposal is to stop there and bring it back to the intent's author, not to change what the hook refuses as part of this work.
+The intent says neither case was run on real git, and writing this spec did not run them either. The behaviour expected in R1 and R2 is read from `_where`, `_merge_hook` and `acts`. If a new test fails on unchanged code, the hook does not do what the intent expects, and R3 would conflict with making it pass.
+
+**Decided 2026-12-25 by an agent in the owner's place:** if a new test fails on unchanged code, stop there and bring it back to the intent's author.
+
+Reason: R3 keeps what the hook refuses, and a fault in it is work of its own.
+
+Not taken: changing what the hook refuses as part of this work so that the test passes.
