@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import ROOT
+from tests.conftest import GH_STAND_IN, ROOT, calls
 
 PLUGIN = ROOT / "plugins" / "asdlc"
 GATE = PLUGIN / "scripts" / "run-gate"
@@ -427,3 +427,218 @@ def test_the_gate_calls_the_command_that_is_chosen(repository, tmp_path, hook):
     done = run_gate("git push", repository, tmp_path, hook)
 
     assert (done.returncode, done.stdout) == (0, f"hook run {hook}\n")
+
+
+WRITE_TOOLS = ["push_files", "create_or_update_file", "delete_file"]
+A_LISTING = '[{"name": "slug", "type": "dir"}]'
+
+
+def write_call(cwd: Path, tool: str = "push_files", **given: object) -> str:
+    """Give a GitHub write as the hook gets it, with `given` over its arguments."""
+    arguments = {"owner": "o", "repo": "r", "branch": "main", **given}
+    return json.dumps(
+        {"cwd": str(cwd), "tool_name": f"mcp__github__{tool}", "tool_input": arguments}
+    )
+
+
+@pytest.fixture(params=[None, "exit 1"], ids=["missing", "failing"])
+def broken(request, tmp_path_factory) -> Path:
+    """A plugin data folder whose asdlc is missing, or there and failing."""
+    data = tmp_path_factory.mktemp("data")
+    if request.param:
+        install(data, request.param)
+    return data
+
+
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+@pytest.mark.parametrize("branch", [{}, {"branch": "main"}], ids=["no-branch", "main"])
+def test_a_write_to_main_is_refused_when_asdlc_cannot_judge_it(
+    remote, gh, broken, tool, branch
+):
+    gh.intent.write_text(A_LISTING)
+    call = json.loads(write_call(remote, tool))
+    del call["tool_input"]["branch"]
+    call["tool_input"].update(branch)
+
+    done = run_gate_on(json.dumps(call), broken, "write")
+
+    assert done.returncode == 2
+    assert "the hook 'write' could not run" in done.stderr
+    assert "Ask the person" in done.stderr
+    assert "looked up" not in done.stderr
+    assert calls(gh) == [["api", "repos/o/r/contents/intent?ref=main"]]
+
+
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_a_write_to_another_branch_is_let_through(remote, gh, broken, tool):
+    gh.intent.write_text(A_LISTING)
+
+    done = run_gate_on(write_call(remote, tool, branch="other"), broken, "write")
+
+    assert done.returncode == 0
+    assert "not checked" in json.loads(done.stdout)["systemMessage"]
+    assert calls(gh) == []
+
+
+@pytest.mark.parametrize("intent", [None, '{"type": "file"}'], ids=["none", "file"])
+def test_a_write_to_a_repository_without_asdlc_is_let_through(
+    remote, gh, broken, intent
+):
+    gh.main.write_text('{"name": "main"}')
+    if intent:
+        gh.intent.write_text(intent)
+
+    done = run_gate_on(write_call(remote), broken, "write")
+
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+@pytest.mark.parametrize(
+    ("intent", "fail"),
+    [(None, None), ("[]", None), ("[", None), ("", None), (A_LISTING, "intent")],
+    ids=["no-main", "empty", "cut-off", "nothing", "failed"],
+)
+def test_a_write_is_refused_when_the_repository_cannot_be_looked_up(
+    remote, gh, broken, intent, fail
+):
+    if intent is not None:
+        gh.intent.write_text(intent)
+    if fail:
+        gh.fail.write_text(fail)
+
+    done = run_gate_on(write_call(remote), broken, "write")
+
+    assert done.returncode == 2
+    assert "could not be looked up" in done.stderr
+    assert "Ask the person" in done.stderr
+
+
+@pytest.mark.parametrize("name", ["owner", "repo"])
+@pytest.mark.parametrize("value", ["", ".", "..", "a/b", "a b", "a?b", "\u00e9", 5])
+def test_a_name_that_cannot_be_one_is_refused_and_not_asked_about(
+    remote, gh, tmp_path_factory, name, value
+):
+    gh.main.write_text("{}")
+
+    done = run_gate_on(
+        write_call(remote, **{name: value}), tmp_path_factory.mktemp("data"), "write"
+    )
+
+    assert done.returncode == 2
+    assert "could not be looked up" in done.stderr
+    assert calls(gh) == []
+
+
+@pytest.mark.parametrize("indent", [None, 2], ids=["one-line", "many-lines"])
+def test_text_inside_another_value_is_not_read_as_an_argument(
+    remote, gh, tmp_path_factory, indent
+):
+    gh.intent.write_text(A_LISTING)
+    inner = {"owner": "x", "repo": "y", "branch": "other"}
+    call = json.loads(write_call(remote))
+    call["tool_input"] = {
+        "content": '"branch": "other", "owner": "x" }} {"branch": "other"',
+        "files": [inner, {"content": json.dumps(inner)}],
+        **call["tool_input"],
+        "nested": inner,
+        "message": "\\",
+    }
+    call["other"] = {"tool_input": inner}
+
+    done = run_gate_on(
+        json.dumps(call, indent=indent), tmp_path_factory.mktemp("data"), "write"
+    )
+
+    assert done.returncode == 2
+    assert calls(gh) == [["api", "repos/o/r/contents/intent?ref=main"]]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        '"branch": "other", "branch": "other"',
+        '"branch": "a\\/b"',
+        '"branch": 5',
+        '"branch": null',
+        '"branch": ["other"]',
+        '"branch": {"branch": "other"}',
+        '"branch": ""',
+        '"branch": "refs/heads/main"',
+        '"branch": "other", "br\\u0061nch": "main"',
+        '"branch": "other"}, "tool_input": {"branch": "other"',
+    ],
+    ids=[
+        "twice",
+        "backslash",
+        "number",
+        "null",
+        "list",
+        "object",
+        "empty",
+        "full-name",
+        "escaped-key",
+        "two-inputs",
+    ],
+)
+def test_a_branch_that_is_not_known_is_taken_as_main(
+    remote, gh, tmp_path_factory, arguments
+):
+    gh.intent.write_text(A_LISTING)
+    given = (
+        f'{{"cwd": "{remote}", "tool_input": '
+        f'{{"owner": "o", "repo": "r", {arguments}}}}}'
+    )
+
+    done = run_gate_on(given, tmp_path_factory.mktemp("data"), "write")
+
+    assert done.returncode == 2
+
+
+def test_a_write_that_cannot_be_read_is_refused(tmp_path):
+    done = run_gate_on(
+        write_call(tmp_path, branch="other")[:-3], tmp_path / "data", "write"
+    )
+
+    assert done.returncode == 2
+    assert "could not be looked up" in done.stderr
+
+
+def test_with_no_program_named_for_the_repository_gh_is_run(tmp_path):
+    (tmp_path / "gh").write_text(GH_STAND_IN)
+    (tmp_path / "gh").chmod(0o755)
+    (tmp_path / "main.json").write_text("{}")
+    env = environment(tmp_path / "data")
+    env["PATH"] = f"{tmp_path}:{env['PATH']}"
+
+    done = subprocess.run(
+        [str(GATE), "write"],
+        input=write_call(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == 0
+    assert (tmp_path / "calls").read_text().count("\n") == 2
+
+
+@pytest.mark.parametrize(("branch", "status"), [("other", 0), ("main", 2)])
+def test_a_large_content_is_answered_well_within_the_hooks_minute(
+    remote, gh, tmp_path_factory, branch, status
+):
+    gh.intent.write_text(A_LISTING)
+    # Over two megabytes, full of what has to be escaped in JSON.
+    content = 'a = "b\\c" {[\n\t' * 150_000
+    call = json.loads(write_call(remote, "create_or_update_file"))
+    call["tool_input"] = {"content": content, **call["tool_input"], "branch": branch}
+
+    done = subprocess.run(
+        [str(GATE), "write"],
+        input=json.dumps(call),
+        env=environment(tmp_path_factory.mktemp("data")),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert done.returncode == status
