@@ -100,7 +100,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
 | `asdlc policy list` | none | The policies in use, from `.asdlc/policies.md`: name, owner. A retired one is left out |
-| `asdlc requirement list` | none | The requirements in force. `--all` adds replaced and retired ones |
+| `asdlc requirement list` | none | The requirements in force, leaving out any that is not on `main`. `--all` adds replaced and retired ones, and lists one that is not on `main` as `not accepted` |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
@@ -236,6 +236,7 @@ Both run on your machine and need no CI.
 **Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
 
 - They are few, so each is printed with the number of changes behind it.
+- `eval-pass-rate` is over every run each `eval start` in the record was asked for. A run with no line counts as not passed, and `measure show` lists it as `not recorded`.
 - In a shallow clone, `time-to-intent`, `intent-churn`, `intent-to-spec`, `spec-rework`, `diff-matches-plan` and `repeated-mistakes` have no value: the history they are worked out from is cut off. When such a clone would leave out a pull request merged into another branch, every value worked out from pull requests is missing too, since its work may have reached `main` in the part that was cut off. asdlc does not fetch the rest of it.
 - A pull request merged into a branch other than `main` is counted as merged only when `main` holds the last commit of its branch or its merge commit, as of the run. Work in a stack that has not reached `main` is counted once it does.
 - The build measures count pull requests from `task/` and `change/` branches only.

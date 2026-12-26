@@ -146,16 +146,20 @@ def spec_set(
     listed: str | None,
     names: Sequence[str],
     list_undecodable: bool = False,
+    spec_undecodable: bool = False,
 ) -> str | Refusal:
     """Decide what `spec set` writes, or why it writes nothing.
 
     `spec` is the spec's text, None when there is no file, and `listed` is the
     policy list's, None when there is no list. Give the spec's new text, with
-    the names in the order given and each once.
+    the names in the order given and each once. `spec_undecodable` says the spec
+    is there and is not UTF-8, so there is no text.
     """
     path = scaffold.path(Kind.SPEC, slug)
     if on_main:
         return Refusal(f"{path} is on main, and an accepted spec is not edited")
+    if spec_undecodable:
+        return Refusal(f"{path} cannot be read: the file is not UTF-8")
     if spec is None:
         return Refusal(f"'{slug}' has no spec: there is no {path}", no_spec=True)
     declared, found = policies(listed, list_undecodable)

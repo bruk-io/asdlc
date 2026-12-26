@@ -6,7 +6,7 @@ does what they answer. A start, a resume and a stop read the same facts, and eac
 one function that decides: `start`, `resume` and `stop`.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -127,6 +127,55 @@ class Resume:
     replace: bool  # put the local branch at the remote's commit, and merge nothing
     pull: Pull | None  # the task's open pull request; None: a draft is opened
     merge: bool  # merge the remote's branch into the local one
+
+
+def _lands(refspec: str, branch: str) -> bool:
+    """Say whether a fetch refspec brings a branch to `origin/<branch>`."""
+    source, _, destination = refspec.removeprefix("+").partition(":")
+    for name in (f"refs/heads/{branch}", branch):
+        before, star, after = source.partition("*")
+        if not star:
+            matched = name == source
+        else:
+            matched = (
+                len(name) >= len(before) + len(after)
+                and name.startswith(before)
+                and name.endswith(after)
+            )
+        if not matched:
+            continue
+        middle = name[len(before) : len(name) - len(after)] if star else ""
+        if destination.replace("*", middle) == f"refs/remotes/origin/{branch}":
+            return True
+    return False
+
+
+def _excluded(refspec: str, branch: str) -> bool:
+    """Say whether a negative refspec, `^<source>`, takes a branch back."""
+    before, star, after = refspec.removeprefix("^").partition("*")
+    return any(
+        name.startswith(before) and name.endswith(after) if star else name == before
+        for name in (f"refs/heads/{branch}", branch)
+    )
+
+
+def uncovered(branches: Iterable[str], refspecs: Sequence[str]) -> tuple[str, ...]:
+    """Give the `task/` branches that no fetch refspec covers, in order.
+
+    `branches` are those under `refs/remotes/origin/`. A pruning fetch does not
+    look after the ref of a branch that is not covered.
+    """
+    negative = [one for one in refspecs if one.startswith("^")]
+    positive = [one for one in refspecs if not one.startswith("^")]
+    return tuple(
+        branch
+        for branch in sorted(branches)
+        if branch.startswith("task/")
+        and (
+            any(_excluded(one, branch) for one in negative)
+            or not any(_lands(one, branch) for one in positive)
+        )
+    )
 
 
 def start_subject(id: str) -> str:

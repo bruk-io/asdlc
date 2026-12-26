@@ -54,7 +54,13 @@ from asdlc.domain.measures import (
     since,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, refusal
-from asdlc.domain.requirements import Requirement, Standing, lineage, requirements
+from asdlc.domain.requirements import (
+    Requirement,
+    in_default_list,
+    lineage,
+    requirement_ids,
+    requirements,
+)
 from asdlc.domain.shell import parts, push_folder
 from asdlc.domain.tasks import (
     Pull,
@@ -241,23 +247,45 @@ def _repository(options: Options) -> tuple[Path, str]:
     return found
 
 
-def _fetched(options: Options, must: bool) -> None:
+def _drop_gone(root: Path, deadline: float) -> bool:
+    """Remove each task's ref that the fetch does not cover and the remote lacks.
+
+    Such a ref was brought in by itself, so the pruning fetch leaves it when its
+    branch is deleted, and it would go on reading as a claim. False when the
+    remote gave no answer by `deadline`, and then none is removed.
+    """
+    alone = build.uncovered(git.remote_branches(root), git.fetch_refspecs(root))
+    found = git.remote_heads(root, alone, deadline - time.monotonic())
+    if found is None:
+        return False
+    for branch in alone:
+        if branch not in found:
+            git.drop_remote_ref(root, branch)
+    return True
+
+
+def _fetched(options: Options, must: bool) -> float:
     """Fetch from the remote before a `task` command reads what is on it.
 
     A repository with no remote is not fetched, and that is no failure. When the
     fetch fails the command says so. With `must` it stops there, and without it
     it carries on with what was last fetched.
+
+    Give the deadline, on `time.monotonic`, that the fetch and whatever else is
+    asked of the remote before the command reads it have to share.
     """
+    deadline = time.monotonic() + git.FETCH_LIMIT
     root = git.repository(options.root)
     if root is None or not git.has_remote(root):
-        return
-    if git.fetch(root):
+        return deadline
+    if git.fetch(root) and _drop_gone(root, deadline):
         _note(options, "fetched from the remote")
-        return
+        return deadline
     failed = "could not fetch from the remote"
     if must:
         raise _fail(failed, FAILED)
     click.echo(text.warning(f"{failed}, so this is as of the last fetch"), err=True)
+    return deadline
 
 
 def _remote_library(
@@ -329,7 +357,14 @@ def _requirements(options: Options) -> tuple[Requirement, ...]:
     documents, found = _library(options)
     _warn_of(found)
     finished = done(tasks(documents, merged=_merged(options)))
-    return requirements(documents, finished, _changed(options))
+    accepted = None
+    if _main(options) is not None:
+        # Of main's findings, which are not the checkout's, only the documents
+        # that cannot be read are named, where the reader says which ref it read.
+        on_main, broken, ref = _remote_library(options)
+        _name_unreadable(broken, ref)
+        accepted = requirement_ids(on_main)
+    return requirements(documents, finished, _changed(options), accepted)
 
 
 def _split(target: str) -> tuple[str, str | None]:
@@ -492,7 +527,9 @@ def _after_losing(
     """
     if flag not in ("=", "!"):
         return (), None
-    git.fetch(root)
+    deadline = time.monotonic() + git.FETCH_LIMIT
+    if git.fetch(root):
+        _drop_gone(root, deadline)
     return _pulls(root) or (), git.remote_branch(root, branch)
 
 
@@ -598,20 +635,31 @@ def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool]:
     return link, False
 
 
-def _put_back(root: Path, position: str, branch: str, made: bool) -> None:
+def _put_back(
+    root: Path, position: str, branch: str, made: bool, commit: str = ""
+) -> None:
     """Undo a start, a resume or a `new` that failed after it moved the checkout.
 
     The checkout goes back where it was. The local branch goes when this run
-    made it, and stays when it was there before.
+    made it, and stays when it was there before: at `commit` when one is given,
+    and otherwise as the run left it.
     """
-    if position == branch:
+    if position != branch:
+        if not git.switch_back(root, position):
+            click.echo(
+                text.warning(f"could not put the checkout back on '{position}'"),
+                err=True,
+            )
+        elif made:
+            git.delete_branch(root, branch)
+    if not commit:
         return
-    if not git.switch_back(root, position):
-        click.echo(
-            text.warning(f"could not put the checkout back on '{position}'"), err=True
-        )
-    elif made:
-        git.delete_branch(root, branch)
+    if position == branch:
+        moved = git.move_checkout(root, commit)
+    else:
+        moved = git.move_branch(root, branch, commit)
+    if not moved:
+        click.echo(text.warning(f"could not put '{branch}' back at {commit}"), err=True)
 
 
 @contextmanager
@@ -743,7 +791,7 @@ def _measures(options: Options) -> tuple[Measure, ...]:
     planned = _planned(documents, _tasks(options, documents))
     evaluated = [
         Change(run.case, float(run.verdict == "passed"), int(run.at))
-        for run in _recorded(root)
+        for run in evals.counted(_recorded(root))
     ]
     return measures(
         history,
@@ -1449,13 +1497,15 @@ def spec_set(options: Options, slug: str, names: tuple[str, ...]) -> None:
     root, ref = _repository(options)
     relative = scaffold.path(Kind.SPEC, slug)
     listed, undecodable = files.read_utf8(root / policies.PATH)
+    spec, spec_undecodable = files.read_exact(root / relative)
     decided = policies.spec_set(
         slug,
-        files.read_exact(root / relative),
+        spec,
         relative in git.documents_on(root, ref),
         listed,
         names,
         list_undecodable=undecodable,
+        spec_undecodable=spec_undecodable,
     )
     if isinstance(decided, policies.Refusal):
         raise _fail(decided.reason, NO_TARGET if decided.no_spec else FAILED)
@@ -1595,13 +1645,17 @@ def task_start(options: Options, id: str, resume: bool) -> None:
         raise _fail(decided.reason, _STOPS[decided.stop])
     position = git.position(root)
     branch = decided.task.branch
+    # A start adds to a branch that was there already, so where it was is noted.
+    was = ""
+    if isinstance(decided, build.Start) and decided.reuse:
+        was = git.commit_at(root, f"refs/heads/{branch}")
     try:
         if isinstance(decided, build.Start):
             link, merged = _carry_out(root, decided), True
         else:
             link, merged = _carry_on(root, decided)
     except BaseException:
-        _put_back(root, position, branch, made=not decided.reuse)
+        _put_back(root, position, branch, made=not decided.reuse, commit=was)
         raise
     if not merged:
         left = git.conflicts(root)
@@ -1924,11 +1978,7 @@ def requirement() -> None:
 def requirement_list(options: Options, everything: bool) -> None:
     """List the requirements in force: id, state, title."""
     _refuse_root(options)
-    rows = [
-        row
-        for row in _requirements(options)
-        if everything or row.standing is Standing.IN_FORCE
-    ]
+    rows = [row for row in _requirements(options) if everything or in_default_list(row)]
     _emit(
         output.listing(
             rows,
