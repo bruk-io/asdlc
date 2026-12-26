@@ -58,14 +58,32 @@ Three accepted specs have the guard read a line through `parts`, so what this wo
 - `guard-ignores-cd`, in its spec and plan, reads a line with `cd`, `pushd`, `popd` or `git -C` through `parts`, so a push behind one of these prefixes on such a line is judged.
 - `commit-and-push-judged` uses `parts` to find a commit before a push, so a commit or a push behind one of these prefixes is seen there, and `git commit -m x && time -p git push` is refused.
 
-No requirement of the three is contradicted as far as was read. Proposed: accept this, and keep one reading for the guard and the gate.
+No requirement of the three is contradicted as far as was read.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept it, and keep one reading for the guard and the gate. `time -p git push` and `env -i git push` are then judged by the guard too.
+
+Reason: judging them is what the guard is for, and no requirement of the three specs is contradicted as far as was read.
+
+Not taken: giving the merge gate a reading of its own, so that the guard goes on missing these pushes.
 
 ### C2: A folder given to `env` with `-C` is not followed
 - owner: Bruk Habtu
 
-`env -C <folder> git push` is not refused today, because `-C` is taken for the program, and the same holds for `-C<folder>` and `--chdir`. Dropping the option with its folder and not following it would judge the push against the wrong checkout, which could refuse a command that moves no `main`. Proposed: leave it unread, as today, and capture it as an intent of its own if it matters.
+`env -C <folder> git push` is not refused today, because `-C` is taken for the program, and the same holds for `-C<folder>` and `--chdir`. Dropping the option with its folder and not following it would judge the push against the wrong checkout, which could refuse a command that moves no `main`.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave `env -C` and `--chdir` unread, as today.
+
+Reason: following the folder wrongly could refuse a command that moves no `main`, and the seven commands do not need it.
+
+Not taken: judging what follows against the line's own folder, or following the folder in this work.
 
 ### C3: Other ways of writing these prefixes are still not read
 - owner: Bruk Habtu
 
-`env -S`, a path to `time` with `-o` or `-f`, and programs such as `stdbuf` or `ionice` are outside the intent's seven commands. So are `bash -c`, an alias and a script, which the README already states, and backticks, which have the intent `gate-reads-backtick-commands`. Proposed: leave them.
+`env -S`, a path to `time` with `-o` or `-f`, and programs such as `stdbuf` or `ionice` are outside the intent's seven commands. So are `bash -c`, an alias and a script, which the README already states, and backticks, which have the intent `gate-reads-backtick-commands`.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave them.
+
+Reason: they are outside the intent's seven commands.
+
+Not taken: widening the work to other prefixes.
