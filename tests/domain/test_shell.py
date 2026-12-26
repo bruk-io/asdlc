@@ -697,7 +697,7 @@ def named(remote="", refspecs=(), delete=False, tags=False, every_branch=False):
         ("--repo=up", named("up")),
         ("--repo=up origin a", named("origin", ("a",))),
         ("origin a b:c :old", named("origin", ("a", "b:c", ":old"))),
-        ("origin +a +b:c +:", named("origin", ("a", "b:c", ":"))),
+        ("origin +a +b:c +:", named("origin", ("+a", "+b:c", "+:"))),
         ("origin tag v1 a", named("origin", ("refs/tags/v1:refs/tags/v1", "a"))),
         ("origin tag", named("origin", ("tag",))),
         ("--delete origin old", named("origin", ("old",), delete=True)),
