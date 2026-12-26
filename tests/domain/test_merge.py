@@ -237,3 +237,34 @@ def test_no_branch_and_each_name_of_main_are_main(branch):
 
 def test_another_branch_is_not_main():
     assert not is_main("task/x")
+
+
+@pytest.mark.parametrize(
+    ("line", "done"),
+    [
+        ("x=`gh pr merge 1`", Act.MERGE),
+        ('echo "`git push origin main`"', Act.PUSH),
+        ("`git push origin main`", Act.PUSH),
+        ("echo `echo \\`gh pr merge 1\\``", Act.MERGE),
+        ("echo `date # now` `gh pr merge 1`", Act.MERGE),
+    ],
+)
+def test_a_merge_or_a_push_in_backticks_needs_a_grant(line, done):
+    assert along(line) == {done}
+    assert refusal(tuple(along(line)), False, "") == Refusal(done, Why.NO_GRANT)
+
+
+@pytest.mark.parametrize(
+    "line", ['echo "`git branch --show-current`"', "x=`gh pr view 1`"]
+)
+def test_backticks_that_run_nothing_refused_need_no_grant(line):
+    assert along(line) == set()
+
+
+@pytest.mark.parametrize(
+    ("line", "done"),
+    [("x=`gh pr merge 1`", Act.MERGE), ("`git push origin main`", Act.PUSH)],
+)
+def test_a_grant_covers_backticks_for_the_main_agent_alone(line, done):
+    assert refusal(tuple(along(line)), True, "") is None
+    assert refusal(tuple(along(line)), True, "a1") == Refusal(done, Why.SUBAGENT)

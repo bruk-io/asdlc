@@ -493,3 +493,96 @@ def test_a_long_line_is_still_read():
     line = f'git commit -m "{message}" && (git -C b push)'
 
     assert push_folders(line) == ("b",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x=`gh pr merge 1`",
+        'echo "`gh pr merge 1`"',
+        "`gh pr merge 1`",
+        "echo `echo \\`gh pr merge 1\\``",
+        "echo hi > `gh pr merge 1`",
+        'echo hi 2> "`gh pr merge 1`"',
+        'echo "$(echo `gh pr merge 1`)"',
+        'echo "$(echo "`gh pr merge 1`")"',
+        "echo $(`gh pr merge 1`)",
+        "echo `gh pr merge 1",
+        "echo `date # now` `gh pr merge 1`",
+        "echo `# it's` `gh pr merge 1`",
+        "echo $((1<<n))\n`gh pr merge 1`",
+        "((x = 1<<n))\n`gh pr merge 1`",
+        "cat <<<word\n`gh pr merge 1`",
+        "cat <<'END-1'\nit's\nEND-1\necho `gh pr merge 1`",
+        "echo a#b `gh pr merge 1`",
+        'echo "# ${x:-`gh pr merge 1`}"',
+        "echo \"'`gh pr merge 1`'\"",
+    ],
+)
+def test_the_command_inside_backticks_is_given(line):
+    assert words(line).count(("gh", "pr", "merge", "1")) == 1
+
+
+def test_each_backtick_command_is_read_once_beside_the_line():
+    assert words('echo "$(echo `date`)" `id`') == [
+        ("date",),
+        ("echo", "`date`"),
+        ("id",),
+        ("echo", "$(echo `date`)", "`id`"),
+    ]
+
+
+def test_a_cd_inside_backticks_ends_with_them():
+    found = parts('cd a; echo "`cd b && ls`" "`git push`"')
+
+    assert [(part.words[0], part.folder) for part in found] == [
+        ("ls", "a/b"),
+        ("git", "a"),
+        ("echo", "a"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "given"),
+    [
+        ("echo '`gh pr merge 1`'", [("echo", "`gh pr merge 1`")]),
+        (
+            "echo $'it\\'s `gh pr merge 1`'",
+            [("echo", "$'it\\'s", "`gh", "pr", "merge", "1`'")],
+        ),
+        ("echo \\`gh pr merge 1\\`", [("echo", "`gh", "pr", "merge", "1`")]),
+        ('echo "\\`gh pr merge 1\\`"', [("echo", "\\`gh pr merge 1\\`")]),
+        ("ls # `gh pr merge 1`", [("ls",)]),
+        ("cat <<'EOF'\n`gh pr merge 1`\nEOF", [("cat",)]),
+        (
+            "cat <<\\EOF\n`gh pr merge 1`\nEOF",
+            [("cat",), ("`gh", "pr", "merge", "1`"), ("EOF",)],
+        ),
+        (
+            "cat <<'END-1'\n`gh pr merge 1`\nEND-1",
+            [("cat",), ("`gh", "pr", "merge", "1`"), ("END-1",)],
+        ),
+        (
+            "echo \"$(echo '`gh pr merge 1`')\"",
+            [("echo", "`gh pr merge 1`"), ("echo", "$(echo '`gh pr merge 1`')")],
+        ),
+        (
+            "echo '$(`gh pr merge 1`)'",
+            [("`gh", "pr", "merge", "1`"), ("echo", "$(`gh pr merge 1`)")],
+        ),
+        (
+            'echo "\\$(echo)" \'$(echo "`gh pr merge 1`")\'',
+            [
+                ("echo",),
+                ("echo", "`gh pr merge 1`"),
+                ("echo", "\\$(echo)", '$(echo "`gh pr merge 1`")'),
+            ],
+        ),
+    ],
+)
+def test_backticks_the_shell_does_not_run_add_nothing(line, given):
+    assert words(line) == given
+
+
+def test_the_characters_that_mark_a_backtick_are_taken_out_of_a_line():
+    assert words("echo a\x010\x02b `id`") == [("id",), ("echo", "a0b", "`id`")]
