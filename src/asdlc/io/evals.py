@@ -17,6 +17,7 @@ from asdlc.io import git
 _TODAYS = ("CLAUDE.md", ".claude")
 _WAIT = 0.2
 _CHUNK = 1 << 20
+_LOOKUP_SECONDS = 60
 _SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -419,6 +420,26 @@ def run(
                     refused(line)
             raise
         return started.returncode, tuple(lines), why
+
+
+def present(
+    names: Sequence[str], folder: Path, env: Mapping[str, str]
+) -> frozenset[str]:
+    """Give the program names that are there.
+
+    A name with no slash is there when `sh`, in the folder and with the
+    environment, looks it up: a builtin and a keyword count. An absolute path is
+    there when a file is at it.
+    """
+
+    def there(name: str) -> bool:
+        if os.path.isabs(name):
+            return os.path.isfile(name)
+        argv = ["sh", "-c", 'command -v "$1"', "sh", name]
+        status, _, why = run(argv, folder, env, _LOOKUP_SECONDS)
+        return status == 0 and not why
+
+    return frozenset(filter(there, set(names)))
 
 
 def _printed(descriptor: int) -> list[str]:
