@@ -13,6 +13,7 @@ from asdlc.domain.shell import (
     push_folders,
     pushes,
     read_push,
+    read_pushes,
     split_push,
 )
 
@@ -715,3 +716,167 @@ def named(remote="", refspecs=(), delete=False, tags=False, every_branch=False):
 )
 def test_what_the_words_of_a_push_name(words, found):
     assert read_push(words.split()) == found
+
+
+def where(line):
+    return [(push.folder, push.written, push.unknown) for push in read_pushes(line)]
+
+
+@pytest.mark.parametrize("line", ["git push", "git push origin spec/a"])
+def test_a_lone_plain_push_is_read_where_the_line_runs(line):
+    (push,) = read_pushes(line)
+
+    assert (push.dash_c, push.plain, push.folder, push.written) == ("", True, "", "")
+    assert (push.unknown, push.moved) == (False, False)
+
+
+@pytest.mark.parametrize("separator", [" && ", "; ", "\n"])
+def test_a_push_runs_where_the_cd_before_it_leads(separator):
+    (push,) = read_pushes(f"cd /x/repo{separator}git push -u origin spec/a")
+
+    assert (push.dash_c, push.plain, push.moved) == ("", True, True)
+    assert (push.folder, push.written, push.unknown) == ("/x/repo", "/x/repo", False)
+
+
+@pytest.mark.parametrize(
+    ("line", "folder", "written"),
+    [
+        ("cd a && cd b && git push", "a/b", "b"),
+        ("cd /x; cd ../y; git push", "/x/../y", "../y"),
+        ("cd a && cd /x && git push", "/x", "/x"),
+        ("cd ~/clone && git push", "~/clone", "~/clone"),
+        ("cd a && cd && git push", "~", "~"),
+        ("cd -P -- a && git push", "a", "a"),
+        ("cd 'my repo' && git push", "my repo", "my repo"),
+        ("cd a 2>/dev/null && git push", "a", "a"),
+        ("X=1 command cd a && git push", "a", "a"),
+        ("if cd a; then git push; fi", "a", "a"),
+        ("cd a && git -C b push", "a/b", "b"),
+        ("cd a && git -C /x push", "/x", "/x"),
+        ("cd a && git -C b -C c push", "a/b/c", "c"),
+        ("git -C b push", "b", "b"),
+        ('cd a && cd "" && git push', "a", "a"),
+    ],
+)
+def test_the_folder_of_each_cd_and_git_c_adds_up(line, folder, written):
+    assert where(line) == [(folder, written, False)]
+
+
+@pytest.mark.parametrize(
+    "line", ["echo cd a && git push", "env cd a; git push", "git commit -m 'cd a'"]
+)
+def test_what_is_not_a_cd_of_the_shell_moves_nothing(line):
+    assert all(push.folder == "" and not push.moved for push in read_pushes(line))
+
+
+def test_each_push_runs_where_the_line_has_got_to():
+    found = read_pushes("git push; cd a && git push; git -C c push; cd b; git push")
+
+    assert [(push.folder, push.moved) for push in found] == [
+        ("", False),
+        ("a", True),
+        ("a/c", True),
+        ("a/b", True),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "written"),
+    [
+        ('cd "$DIR" && git push', "$DIR"),
+        ("cd /x/$DIR && git push", "/x/$DIR"),
+        ("cd ${DIR} && git push", "${DIR}"),
+        ("cd $(pwd) && git push", "$(pwd)"),
+        ("cd $(ls -d a; true) && git push", "$(ls -d a; true)"),
+        ("cd `pwd` && git push", "`pwd`"),
+        ("cd `ls -d a | head -1`/b && git push", "`ls -d a | head -1`/b"),
+        ('cd "`pwd`" && git push', "`pwd`"),
+        ("cd - && git push", "-"),
+        ("pushd /x && git push", "/x"),
+        ("pushd && git push", "pushd"),
+        ("popd && git push", "popd"),
+        ('git -C "$DIR" push', "$DIR"),
+        ("git -C $(pwd) push", "$(pwd)"),
+    ],
+)
+def test_a_folder_that_cannot_be_worked_out_is_marked(line, written):
+    assert [(push.written, push.unknown) for push in read_pushes(line)] == [
+        (written, True)
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'cd "$DIR" && cd b && git push',
+        "cd - && git -C b push",
+        "popd; cd b; git push",
+        "pushd /x; cd b; git push",
+    ],
+)
+def test_a_relative_folder_after_an_unknown_one_is_unknown(line):
+    assert [push.unknown for push in read_pushes(line)] == [True]
+
+
+@pytest.mark.parametrize(
+    ("line", "folder"),
+    [
+        ('cd "$DIR" && cd /x && git push', "/x"),
+        ("popd; cd ~/x; git push", "~/x"),
+        ("cd - && git -C /x push", "/x"),
+        ('git -C "$DIR" -C /x push', "/x"),
+    ],
+)
+def test_an_absolute_folder_is_known_again(line, folder):
+    assert [(push.folder, push.unknown) for push in read_pushes(line)] == [
+        (folder, False)
+    ]
+
+
+def test_backticks_after_git_c_are_one_unknown_folder():
+    (push,) = read_pushes("git -C `git rev-parse --show-toplevel` push")
+
+    assert push.dash_c == push.written == "`git rev-parse --show-toplevel`"
+    assert push.unknown
+
+
+def test_the_commands_inside_a_substitution_after_cd_are_still_read():
+    found = read_pushes("cd $(git push; pwd) && git -C b push")
+
+    assert [(push.dash_c, push.unknown) for push in found] == [
+        ("", False),
+        ("b", True),
+    ]
+
+
+def test_a_cd_in_what_is_tried_as_arithmetic_is_taken_once():
+    (push,) = read_pushes("echo $(( echo $(cd a) ) ) && git push")
+
+    assert push.folder == "a"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd a && git push",
+        "true\ncd a\n  git push origin x",
+        "cd a && git \\\npush",
+        "bash <<EOF\ncd a\ngit push\nEOF",
+        "true\ncat <<A; bash <<-B\ntext\nA\n\tcd a\n\tgit push\n\tB",
+        "bash <<A\nbash <<B\ngit push\nB\nA",
+        "cd a && git -C b -c x=y push",
+        "A=1 time git push",
+        'echo "$(git push)"',
+    ],
+)
+def test_where_the_push_word_starts_is_given(line):
+    (push,) = read_pushes(line)
+
+    assert push.at == line.index("push")
+
+
+@pytest.mark.parametrize(
+    "line", ["echo 'unclosed", "git push; " + "$(" * 5000 + ")" * 5000, "ls", ""]
+)
+def test_a_line_that_cannot_be_read_or_has_no_push_gives_none(line):
+    assert read_pushes(line) == ()

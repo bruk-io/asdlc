@@ -22,6 +22,8 @@ Both steps start from the code `push-behind-shell-syntax-seen` leaves, so that w
 
 Groundwork for step 2, and the riskiest step. Only the second reading in `src/asdlc/domain/shell.py` changes. `push_folders` returns what it did, apart from a push the third point below makes readable, and `parts` and `push_folder` answer as before.
 
+`read_pushes(command)` gives these pushes as `ReadPush` records, a lone plain one included, with the push's own `git -C` as `dash_c`. The names `Push` and `pushes` already belong to the record and the reading that hold each push's words, so tasks 02 and 03 take `ReadPush` where they say `Push`.
+
 For each push the second reading gives, besides its own `git -C` and whether it is plain: `folder`, where it runs; `written`, the folder as the last `cd`, `pushd`, `popd` or `git -C` wrote it (`popd` itself, which names none); `unknown`, true when the folder cannot be worked out; `moved`, true when a `cd`, `pushd` or `popd` changed where it runs; and `at`, where its `push` word starts in the line as given, or nothing when that cannot be told.
 
 - The folder is what the `cd`s before the push and then its own `git -C` add up to. A relative folder is taken from the one before it. A `cd` with no folder goes to `~`.
