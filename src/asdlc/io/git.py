@@ -717,18 +717,34 @@ def commits(root: Path, span: str) -> tuple[tuple[str, str, tuple[str, ...]], ..
     the commits it was made on top of. Between two lines of history that a
     merge joined, the order is git's.
     """
-    listed = _git(
-        root,
-        *("-c", "core.quotePath=false", "log", "--reverse", "--topo-order"),
-        *("--no-merges", "--no-renames", "--name-only"),
-        *("--format=%x1e%H%x1f%s", span),
+    done = subprocess.run(
+        [
+            *("git", "-C", str(root), "log", "--reverse", "--topo-order"),
+            *("--no-merges", "--no-renames", "--name-only", "-z"),
+            "--no-show-signature",
+            *("--format=%x00%H%x1f%s", span),
+        ],
+        capture_output=True,
     )
-    found = []
-    for record in (listed or "").split("\x1e")[1:]:
-        head, _, rest = record.partition("\n")
-        id, _, subject = head.partition("\x1f")
-        found.append((id, subject, tuple(line for line in rest.split("\n") if line)))
-    return tuple(found)
+    if done.returncode != 0:
+        return ()
+    # Every field ends in a NUL. An empty one comes before each commit's id and
+    # subject, and a name is never empty, so no name can start a commit.
+    found: list[tuple[str, str, list[str]]] = []
+    starts = False
+    for field in done.stdout.split(b"\0"):
+        text = field.decode(errors="replace")
+        if not text:
+            starts = True
+        elif starts:
+            id, _, subject = text.partition("\x1f")
+            found.append((id, subject, []))
+            starts = False
+        else:
+            names = found[-1][2]
+            # git puts one newline in front of a commit's first name.
+            names.append(_quoted(text if names else text.removeprefix("\n")))
+    return tuple((id, subject, tuple(names)) for id, subject, names in found)
 
 
 def history(root: Path, ref: str) -> tuple[tuple[str, int, str, tuple[str, ...]], ...]:
