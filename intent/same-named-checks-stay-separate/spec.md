@@ -41,7 +41,7 @@ This needs no further request to GitHub. Keying on the app instead of the suite 
 ### Q1: When one workflow is triggered by both push and pull request, do its two runs of a check count as two checks or as one?
 - answer: carried
 
-Neither the intent nor the code says. Carried to C1.
+Neither the intent nor the code says. Carried to C1, where it is decided.
 
 ## Areas of concern
 
@@ -50,9 +50,19 @@ Neither the intent nor the code says. Carried to C1.
 
 A push and a pull request each start a workflow run of their own, with its own check suite. The design therefore counts their two `check` runs as two checks, and a failure in either counts against the commit. The same follows when a new event starts the same workflow on the same commit again, such as a pull request being reopened: it is not treated as a re-run, so a failure in it counts although the first run passed.
 
-The proposal is to count them as two, as the design does: each is a run GitHub started on its own, and no failure is hidden. The other answer, one check, means telling which workflow a suite belongs to. The workflow runs of a commit give `workflow_id` with `check_suite_id`, so it can be done, at one more request for every judged commit, and the design and its files would change. The owner is the intent's author.
+**Decided 2026-12-25 by an agent in the owner's place:** count them as two, as the design does.
+
+Reason: each is a run GitHub started on its own, and no failure is hidden.
+
+Not taken: counting them as one check, by reading `workflow_id` with `check_suite_id` from the commit's workflow runs at one more request for every judged commit.
 
 ### C2: Two checks of the same name in one check suite are still merged
 - owner: asdlc-loop
 
-The intent's problem also names a repository that reuses job names. Where two jobs of one workflow share a name, their runs share a suite and a name, so they still read as one check and its re-run, and a failure in the later one stays hidden. The same holds for any other app that puts two checks of one name in one suite. The intent's first outcome speaks of another workflow, which R1 meets. The proposal is to accept this limit: a check run's name and suite do not tell these apart from a re-run. That a re-run by an app other than GitHub Actions keeps its suite was not tried. The owner is the intent's author.
+The intent's problem also names a repository that reuses job names. Where two jobs of one workflow share a name, their runs share a suite and a name, so they still read as one check and its re-run, and a failure in the later one stays hidden. The same holds for any other app that puts two checks of one name in one suite. The intent's first outcome speaks of another workflow, which R1 meets. That a re-run by an app other than GitHub Actions keeps its suite was not tried.
+
+**Decided 2026-12-25 by an agent in the owner's place:** accept this limit.
+
+Reason: a check run's name and suite do not tell these apart from a re-run.
+
+Not taken: reading each workflow run's jobs to tell them apart, at more requests for every judged commit.
