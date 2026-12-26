@@ -265,6 +265,32 @@ def test_a_root_below_the_top_counts_its_own_documents_as_documents(repository):
     assert states(root) == UNBUILT
 
 
+@pytest.mark.parametrize("folder", ["", "examples/one/"], ids=["top", "below"])
+def test_a_merge_of_a_tasks_plan_alone_builds_nothing(repository, folder):
+    git(repository, "config", "asdlc.gh", str(repository.parent / "no-gh"))
+    root = small_intent(repository, folder)
+    task = f"{folder}intent/refunds/tasks/01-pay"
+    commit_files(repository, {f"{task}/task.md": task_text(1, "R1", 1, "pay")}, "cut")
+    git(repository, "switch", "-q", "-c", "task/refunds/01-pay")
+    commit_files(repository, {f"{task}/plan.md": "---\nkind: plan\n---\n"}, "plan")
+    git(repository, "switch", "-q", "main")
+    git(repository, "merge", "-q", "--no-ff", "--no-edit", "task/refunds/01-pay")
+
+    def said(*words: str) -> str:
+        done = run(*words, "--json", "--root", root)
+        assert done.exit_code == 0, done.stderr
+        return done.stdout
+
+    listed = {one["id"]: one["state"] for one in json.loads(said("task", "list"))}
+    assert listed["refunds/01-pay"] == "ready"
+    assert json.loads(said("task", "show", "refunds/01-pay"))["state"] == "ready"
+    stages = {one["slug"]: one["stage"] for one in json.loads(said("intent", "list"))}
+    assert stages["refunds"] == "tasks"
+    assert json.loads(said("intent", "show", "refunds"))["stage"] == "tasks"
+    found = json.loads(said("requirement", "list"))
+    assert {one["id"]: one["state"] for one in found}["refunds.R1"] == "in tasks"
+
+
 def read_as(root: Path) -> dict[str, object]:
     """Give what the listing and `requirement show` say of `refunds.R1`."""
 
