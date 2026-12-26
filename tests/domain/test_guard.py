@@ -7,6 +7,7 @@ from asdlc.domain.guard import (
     prerequisite,
     reports_missing,
     rule,
+    undiffed,
     uses_asdlc,
     waiting,
 )
@@ -353,6 +354,21 @@ def test_a_repository_that_holds_and_held_nothing_does_not_use_asdlc():
 
 def test_a_history_that_could_not_be_read_uses_asdlc():
     assert uses_asdlc(frozenset(), None) is True
+
+
+def test_a_failed_diff_names_the_branch_the_ref_and_what_git_printed():
+    reason = undiffed("spec/claims", "origin/main", "fatal: no merge base")
+    assert reason == (
+        "could not work out what 'spec/claims' changes against origin/main: "
+        "fatal: no merge base"
+    )
+
+
+def test_a_failed_diff_that_printed_nothing_is_still_told():
+    assert undiffed("spec/claims", "main", "") == (
+        "could not work out what 'spec/claims' changes against main: "
+        "git printed nothing"
+    )
 
 
 @pytest.mark.parametrize(
