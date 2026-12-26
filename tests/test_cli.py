@@ -624,6 +624,22 @@ def test_the_guard_hook_judges_a_push_after_a_cd_where_it_leads(
     assert guard_hook(other, f"cd {repository} && git push") == {}
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd .git && git push",
+        "cd .git/hooks; git push",
+        "git switch spec/claims && cd .git && git push",
+        "x=`true && cd /tmp && pwd`; git push",
+    ],
+)
+def test_the_guard_hook_still_judges_a_push_from_the_checkout(repository, command):
+    spec_and_code(repository)
+    denied = guard_hook(repository, command)["hookSpecificOutput"]
+
+    assert denied["permissionDecision"] == "deny"
+
+
 def test_the_guard_hook_refuses_a_line_when_one_of_its_pushes_is_denied(
     repository, tmp_path_factory
 ):

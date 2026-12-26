@@ -1646,3 +1646,28 @@ def test_each_record_says_its_folder_and_whether_it_is_judged(line, records):
     ]
 
     assert found == records
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x=`mkdir -p d && cd /tmp && pwd`; git push",
+        "echo `true && cd /tmp && pwd`; git push",
+        "echo `true; cd /tmp`\ngit push",
+        "x=`true; cd /tmp; true` & git push",
+        "x=`true; cd /tmp; true` | git push",
+        "echo `a; cd x` `b; cd y`; git push",
+        "x=` cd /tmp; true #`; true\ngit push",
+        "echo `true; { cd /tmp; }` && git push",
+    ],
+)
+def test_a_cd_inside_unquoted_backticks_moves_no_later_push(line):
+    assert judged_folders(line) == ("",)
+
+
+def test_a_push_inside_backticks_runs_where_the_cd_there_leads():
+    assert "x" in judged_folders("echo `true && cd x && git push origin a; true`")
+
+
+def test_a_cd_before_backticks_still_moves_the_push_after_them():
+    assert judged_folders("cd x && echo `cd y; true` && git push") == ("x",)

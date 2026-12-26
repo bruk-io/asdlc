@@ -2266,6 +2266,20 @@ def _push_facts(root: Path) -> PushFacts:
     )
 
 
+def _repository_of(folder: Path) -> Path | None:
+    """Give the repository a folder belongs to, git's own folder included.
+
+    A push works from inside `.git`, which has no work tree. It is then the one
+    around it, and git's own folder itself when it is not named `.git`.
+    """
+    root = git.repository(folder)
+    inside = None if root else git.git_folder(folder)
+    if inside is None:
+        return root
+    around = git.repository(inside.parent) if inside.name == ".git" else None
+    return around or inside
+
+
 def _unsaid(cwd: Path, push: Push) -> Cause | None:
     """Say why the words of a push do not say what it sends; None when they do."""
 
@@ -2273,7 +2287,7 @@ def _unsaid(cwd: Path, push: Push) -> Cause | None:
     def repository(folder: Folder) -> str | None:
         if not folder.known:
             return None
-        root = git.repository(cwd / os.path.expanduser(folder.path))
+        root = _repository_of(cwd / os.path.expanduser(folder.path))
         return str(root) if root else None
 
     # A generator, so that no more folders are looked up than the answer needs.
@@ -2308,7 +2322,9 @@ def _guard_hook() -> None:
     for push in found_pushes:
         if not push.judged:
             continue
-        root = git.repository(call.cwd / os.path.expanduser(push.folder))
+        folder = call.cwd / os.path.expanduser(push.folder)
+        # A push that nothing moved is judged as it was before `cd` was followed.
+        root = _repository_of(folder) if push.moved else git.repository(folder)
         ref = git.base(root) if root else None
         if root is None or ref is None:
             continue  # no repository or no main, so nothing has been accepted yet

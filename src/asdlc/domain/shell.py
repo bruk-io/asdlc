@@ -4,7 +4,7 @@ import re
 import shlex
 from bisect import bisect_left
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 _SEPARATORS = re.compile(r"&&|\|\||[;|\n]")
@@ -967,6 +967,15 @@ class _Scope:
     pattern: bool = False  # a pattern of a `case` is being read
 
 
+class _Saved(NamedTuple):
+    """All that the commands inside a pair of backticks are not to change."""
+
+    where: _Where
+    stack: tuple[_Scope, ...]
+    subshells: int
+    body: bool
+
+
 @dataclass
 class _Scopes:
     """The commands of one script that are open, and what each goes back to."""
@@ -979,6 +988,16 @@ class _Scopes:
     def __post_init__(self) -> None:
         where = self.reading.where
         self.stack.append(_Scope("", None, where, where))
+
+    def save(self) -> _Saved:
+        """Keep where the reading is, and what is open."""
+        stack = tuple(replace(scope) for scope in self.stack)
+        return _Saved(self.reading.where, stack, self.subshells, self.body)
+
+    def restore(self, saved: _Saved) -> None:
+        """Put back what `save` kept."""
+        self.reading.where, stack, self.subshells, self.body = saved
+        self.stack = list(stack)
 
     def open(self, closer: str) -> None:
         """Open a subshell, or a command that holds others."""
@@ -1228,6 +1247,10 @@ def _read_commands(
     command = _Command(plain=not nested)
     heredocs: list[_Heredoc] = []
     redirect, descriptor = "", ""
+    # The pair of backticks the reading is inside: where it closes, and what to
+    # put back after it, for the shell runs what it holds in a subshell.
+    pair: tuple[int, _Saved] | None = None
+    ticks: list[int] = []  # the backticks of a word that were not read with it
     while (at := _next(line, at, reading)) < len(line):
         if line[at] in " \t\r":
             at += 1
@@ -1255,6 +1278,9 @@ def _read_commands(
             redirect, at = operator, end
         elif operator:
             _end_command(command, reading)
+            if pair is not None and at > pair[0]:
+                scopes.restore(pair[1])
+                pair = None
             # `|&` is a pipe, and a new line after an operator that goes on
             # ends nothing.
             goes_on = not command.words and (
@@ -1317,8 +1343,18 @@ def _read_commands(
                 not redirect
                 and not reading.everything
                 and _takes_a_folder(command.words, reading)
+                # Inside a pair, the next backtick closes it and starts none.
+                and (pair is None or start - reading.offset > pair[0])
             )
-            word, quoted, at, expanded = _read_word(line, at, reading, whole)
+            word, quoted, at, expanded = _read_word(line, at, reading, whole, ticks)
+            for tick in ticks:
+                if pair is not None and tick <= pair[0]:
+                    continue  # it closes the pair
+                close = _closing_backtick(line, tick + 1)
+                if close is not None:
+                    # One not yet put back still says what was there before.
+                    pair = (close, pair[1] if pair else scopes.save())
+            ticks.clear()
             if (
                 not quoted
                 and _DESCRIPTOR.fullmatch(word)
@@ -1348,7 +1384,7 @@ def _read_commands(
 
 
 def _read_word(
-    line: str, at: int, reading: _Reading, whole_backticks: bool
+    line: str, at: int, reading: _Reading, whole_backticks: bool, ticks: list[int]
 ) -> tuple[str, bool, int, str]:
     """Give the word at `at`, whether any of it is quoted, and where it ends.
 
@@ -1356,7 +1392,9 @@ def _read_word(
     whole word when a `$` comes first, or "" when it expands nothing.
 
     With `whole_backticks`, a pair of backticks is part of the word, spaces and
-    all, and nothing inside it is read.
+    all, and nothing inside it is read. The place of each backtick that is taken
+    as a character of the word, so that what follows it is read as commands, is
+    added to `ticks`.
     """
     text, quoted = "", False
     dollar, backticks = False, ""
@@ -1400,6 +1438,8 @@ def _read_word(
             end = _read_backticks(line, at, reading, in_quotes=False)
             text, at = text + line[at:end], end
         else:
+            if char == "`":
+                ticks.append(at)
             text, at = text + char, at + 1
     return text, quoted, at, backticks or (text if dollar else "")
 
