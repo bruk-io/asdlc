@@ -11,11 +11,11 @@ The requirements are about the two hooks `run-gate` runs today, `merge` and `gua
 
 ### R1: With a broken install, a Bash call whose command can be read is refused only for what its command holds
 
-Nothing else in the hook's input, such as `cwd`, `transcript_path` or `description`, counts as a mention of a merge or a push. A call whose command holds none of `merge`, `push` and `git/refs`, in any letter case, is let through, so the commands that repair an install can be run. In a repository that uses asdlc, a command that itself holds one of those words, in a path or otherwise, is refused (R2). That includes some commands that are let through today, such as `cat .git/MERGE_HEAD` (C1).
+Nothing else in the hook's input, such as `cwd`, `transcript_path` or `description`, counts as a mention of a merge or a push. A call whose command holds none of `merge`, `push`, `git/refs` and `AutoMerge`, in those letter cases, is let through, so the commands that repair an install can be run. In a repository that uses asdlc, a command that itself holds one of them, in a path or otherwise, is refused (R2).
 
 ### R2: With a broken install, a Bash command that mentions a merge or a push is refused in a repository that uses asdlc
 
-It mentions one when it holds `merge`, `push` or `git/refs`, in any letter case.
+It mentions one when it holds `merge`, `push`, `git/refs` or `AutoMerge`, in those letter cases. The last is for `enablePullRequestAutoMerge`, one of the changes the merge gate refuses.
 
 ### R3: With a broken install, a call to a GitHub MCP tool that merges or turns on auto-merge is refused in a repository that uses asdlc
 
@@ -23,13 +23,13 @@ The tools are the ones that the `PreToolUse` matcher for MCP merge tools in `plu
 
 ### R4: With a broken install, a call whose tool name, or whose Bash command, cannot be read out of the hook's input is judged on the whole input
 
-It is refused when its input holds `merge`, `push` or `git/refs`, in any letter case, in a repository that uses asdlc.
+It is refused when its input holds `merge`, `push`, `git/refs` or `AutoMerge`, in those letter cases, in a repository that uses asdlc.
 
 ## Design
 
 Today `run-gate` matches `*merge* | *push* | *git/refs*` against the whole of the hook's input. On `main` at 64be351, with no installed command, `ls` with a `transcript_path` under `/x/merge-notes/` was refused. The match is also case-sensitive, so a `gh api graphql` command naming only `enablePullRequestAutoMerge` was let through, against the intent's first constraint.
 
-- `plugins/asdlc/scripts/run-gate`: when asdlc cannot answer for `merge` or `guard`, the script reads `tool_name` and, for `Bash`, `tool_input.command` out of the input, and matches only those, without regard to letter case (R1, R2). It reads them with POSIX tools, because a broken install may have no Python and `jq` is not something the plugin requires. The read takes a JSON string with its escapes, so a quote inside the command does not cut it short.
+- `plugins/asdlc/scripts/run-gate`: when asdlc cannot answer for `merge` or `guard`, the script reads `tool_name` and, for `Bash`, `tool_input.command` out of the input, and matches only those, against the three words it has today and `AutoMerge` (R1, R2). It reads them with POSIX tools, because a broken install may have no Python and `jq` is not something the plugin requires. The read takes a JSON string with its escapes, so a quote inside the command does not cut it short.
 - Under `merge` and `guard`, a tool other than `Bash` reaches this script only through the MCP merge matcher, whose tool names all hold `merge` (R3).
 - When either cannot be read, the whole input is matched, as today (R4).
 - The check for `intent/` on `main`, which reads `cwd`, does not change. The script's header comment says what is now matched. `README.md` already says that a command that mentions a merge or a push is refused, and stays.
@@ -42,7 +42,7 @@ The plan of `old-install-judges-push` changes the same script, and so does the s
 | Constraint | Met by |
 |---|---|
 | With a broken install, a merge or a push is still refused in a repository that uses asdlc, including a merge through a GitHub MCP tool. | R2, R3 and R4. Not met for a merge or a push that the command does not name (C2). |
-| A broken install can still be repaired from the session. | R1: the hook's paths no longer refuse a repair command. A repair command that itself holds one of the words, in any letter case, is refused (C1). |
+| A broken install can still be repaired from the session. | R1: the hook's paths no longer refuse a repair command. A repair command that itself holds one of the words is refused (C1). |
 
 ## Open questions from intent
 
@@ -55,13 +55,21 @@ The intent has none.
 
 The outcome says a command that is neither a merge nor a push is let through, whatever the paths in the hook's input contain. The first constraint says a merge or a push is still refused. A command is part of the hook's input, so `ls /x/merge-notes` is such a command with such a path. Without asdlc, only a shell script reading the text is left to judge it, and a path is not safe to skip: `gh api repos/<owner>/<repo>/pulls/5/merge` is a merge written as one. So both cannot hold in full. Under R1 and R2 the outcome is met for paths outside the command and not for paths inside it.
 
-Matching in any letter case also widens the refusals, which works against the outcome. A command that is neither a merge nor a push, and holds one of the words only in another case, such as `cat .git/MERGE_HEAD`, is let through today and would be refused. The case is ignored so that a command naming only `enablePullRequestAutoMerge` is refused, as the first constraint asks.
+A command naming only `enablePullRequestAutoMerge` is let through today, against the first constraint. Matching every word in any letter case would close that and also refuse ordinary commands that are let through today, such as `cat .git/MERGE_HEAD`.
 
-Proposed: accept that. The refusal then matches what `README.md` says. The other way is to refuse only a command that also has `git` or `gh` as a word, which lets `ls /x/merge-notes` through, still refuses `git -C /x/push-notes status`, and lets through a script such as `./push.sh` that is refused today.
+**Decided 2026-12-25 by an agent in the owner's place:** keep refusing a command that mentions a push or a merge, and close the auto-merge case by adding the one word `AutoMerge`, not by ignoring letter case.
+
+Reason: a path in a command cannot be told from a merge written as one, and the added word refuses nothing that only mentions `MERGE_HEAD` or the like.
+
+Not taken: refusing only a command that also has `git` or `gh` as a word, which would let through a script such as `./push.sh` that is refused today. Also not taken: matching in any letter case.
 
 ### C2: A push that the command does not name is not refused
 - owner: Bruk Habtu
 
 A script, an alias or a recipe can merge or push under a name that holds none of the words. It is let through with a broken install today, and this work does not change that. `unaccepted-work-on-main.C1` raised the same limit for the hooks.
 
-Proposed: accept it, and read the constraint as covering what the command names.
+**Decided 2026-12-25 by an agent in the owner's place:** accept it, and read the constraint as covering what the command names.
+
+Reason: the limit is there today and this work does not widen it.
+
+Not taken: refusing every command in a repository that uses asdlc while the install is broken, which would stop the install being repaired from the session.
