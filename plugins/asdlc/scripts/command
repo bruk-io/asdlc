@@ -2,7 +2,8 @@
 # Print the path of the asdlc command a hook calls: `command`. It reads
 # CLAUDE_PLUGIN_ROOT and CLAUDE_PLUGIN_DATA, and nothing on stdin.
 #
-# In order:
+# A command can be run when it and the Python beside it can: the Python can be
+# removed from under an environment. In order:
 #
 #   1. The plugin folder's own, under asdlc/by/ in the data folder.
 #   2. Under asdlc/by/, the one whose `installed` marker is newest.
@@ -31,14 +32,18 @@ if [ "${1:-}" = folder ]; then
     exit 0
 fi
 
-if [ -n "$own" ] && [ -x "$own/venv/bin/asdlc" ]; then
+runnable() {
+    [ -x "$1/bin/asdlc" ] && [ -x "$1/bin/python" ]
+}
+
+if [ -n "$own" ] && runnable "$own/venv"; then
     printf '%s\n' "$own/venv/bin/asdlc"
     exit 0
 fi
 
 newest=""
 for marker in "$data"/by/*/installed; do
-    [ -f "$marker" ] && [ -x "${marker%/installed}/venv/bin/asdlc" ] || continue
+    [ -f "$marker" ] && runnable "${marker%/installed}/venv" || continue
     if [ -z "$newest" ] || [ "$marker" -nt "$newest" ]; then
         newest="$marker"
     fi

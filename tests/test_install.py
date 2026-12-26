@@ -1,14 +1,15 @@
 """The session-start install: real uv on this checkout, and its one decision.
 
 `plugins/asdlc/scripts/install` is shell, because it runs before the package is
-there. The first test runs it as a session would. The rest stand a recording `uv`
-in for the real one, to show when the script asks for an install.
+there. The first tests run it as a session would. The rest stand a recording `uv`
+in for the real one, to show what it installs, and what it does when it cannot.
 """
 
 import json
 import os
 import shutil
 import subprocess
+import time
 from importlib.metadata import version
 from pathlib import Path
 
@@ -33,13 +34,13 @@ def install(
     path: str,
     session: str = "s1",
     *args: str,
+    source: str = "startup",
     pid: str | None = None,
+    **extra: str,
 ):
     """Run the script as a session start would, with every folder under `home`.
 
-    The stand-in `git` answers `ls-remote` with the commit in `home/main`, and
-    fails, as git does offline, when there is none. `pid` is the `CLAUDE_PID` the
-    hook is given, and None leaves it unset.
+    `pid` is the `CLAUDE_PID` the hook is given, and None leaves it unset.
     """
     (home / "tmp").mkdir(exist_ok=True)
     env = os.environ | {
@@ -49,18 +50,47 @@ def install(
         "TMPDIR": str(home / "tmp"),
         "PATH": path,
         "UV_LOG": str(home / "uv.log"),
-        "MAIN": str(home / "main"),
+        "HOOK_LOG": str(home / "hook.log"),
     }
     env.pop("CLAUDE_PID", None)
     if pid is not None:
         env["CLAUDE_PID"] = pid
     return subprocess.run(
         [str(plugin / "scripts" / "install"), *args],
-        input=json.dumps({"session_id": session, "source": "startup"}),
-        env=env,
+        input=json.dumps({"session_id": session, "source": source}),
+        env=env | extra,
         capture_output=True,
         text=True,
     )
+
+
+def folder_of(plugin: Path, home: Path) -> Path:
+    """Return the plugin folder's place in the data folder."""
+    done = subprocess.run(
+        [str(plugin / "scripts" / "command"), "folder"],
+        env=os.environ
+        | {
+            "CLAUDE_PLUGIN_ROOT": str(plugin),
+            "CLAUDE_PLUGIN_DATA": str(home / "data"),
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return Path(done.stdout.strip())
+
+
+def checkout_of(at: Path) -> Path:
+    """Copy what a checkout holds to `at`, and give its plugin folder."""
+    shutil.copytree(PLUGIN, at / "plugins" / "asdlc")
+    shutil.copytree(
+        ROOT / "src" / "asdlc",
+        at / "src" / "asdlc",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    for name in ("pyproject.toml", "README.md"):
+        shutil.copy(ROOT / name, at / name)
+    return at / "plugins" / "asdlc"
 
 
 def test_a_session_runs_the_package_it_shipped_ahead_of_an_older_asdlc(tmp_path):
@@ -80,37 +110,40 @@ def test_a_session_runs_the_package_it_shipped_ahead_of_an_older_asdlc(tmp_path)
     assert printed == version("asdlc")
 
     # The hooks call the copy that outlasts the session, and python is not shadowed.
-    assert (tmp_path / "data" / "asdlc" / "venv" / "bin" / "asdlc").is_file()
+    own = folder_of(PLUGIN, tmp_path)
+    assert (own / "installed").is_file()
     assert os.listdir(tmp_path / "tmp" / "asdlc-s1" / "bin") == ["asdlc"]
 
 
-def test_installing_from_a_checkout_writes_nothing_into_it(tmp_path):
+def test_a_checkout_installs_again_and_writes_nothing_into_itself(tmp_path):
     """Sessions that start together must not build in the tree they share.
 
-    Each has a lock of its own, so a build that wrote into the checkout would be
-    written over by the next one. Some of those sessions then got no command.
+    The second start builds from a copy of the first environment, which is then
+    moved into its place, and the command in it has still to run.
     """
+    plugin = checkout_of(tmp_path / "checkout")
     checkout = tmp_path / "checkout"
-    shutil.copytree(PLUGIN, checkout / "plugins" / "asdlc")
-    shutil.copytree(
-        ROOT / "src" / "asdlc",
-        checkout / "src" / "asdlc",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    for name in ("pyproject.toml", "README.md"):
-        shutil.copy(ROOT / name, checkout / name)
     before = sorted(path.relative_to(checkout) for path in checkout.rglob("*"))
 
-    done = install(checkout / "plugins" / "asdlc", tmp_path, os.environ["PATH"])
+    for session in ("s1", "s2"):
+        done = install(plugin, tmp_path, os.environ["PATH"], session)
+        assert (done.returncode, done.stdout) == (0, ""), done.stderr
 
-    assert (done.returncode, done.stdout) == (0, ""), done.stderr
     assert sorted(path.relative_to(checkout) for path in checkout.rglob("*")) == before
-    assert (tmp_path / "tmp" / "asdlc-s1" / "bin" / "asdlc").exists()
+    own = folder_of(plugin, tmp_path)
+    assert sorted(os.listdir(own)) == ["installed", "venv"]
+    ran = subprocess.run(
+        [str(own / "venv" / "bin" / "asdlc"), "version"],
+        capture_output=True,
+        text=True,
+    )
+    assert ran.stdout.strip() == version("asdlc"), ran.stderr
 
 
 STAND_IN = """#!/bin/sh
 # Records how uv was called, and leaves what the real one would: a python for
-# `venv`, an asdlc beside it for `pip install`.
+# `venv`, an asdlc beside it for `pip install`. The asdlc says what it was
+# installed from, records a hook it is asked to run, and fails it on HOOK_FAILS.
 echo "$*" >>"$UV_LOG"
 for last; do :; done
 if [ "$1" = venv ]; then
@@ -123,38 +156,45 @@ if [ "$1" = pip ]; then
         [ "$1" = --python ] && bin="$(dirname "$2")"
         shift
     done
-    printf '#!/bin/sh\\necho stand-in\\n' >"$bin/asdlc"
+    {
+        echo '#!/bin/sh'
+        echo "# from $last"
+        echo '[ "$1" = hook ] || exit 0'
+        echo '{ echo "$*"; cat; echo; } >>"$HOOK_LOG"'
+        echo '[ -z "${HOOK_FAILS:-}" ]'
+    } >"$bin/asdlc"
     chmod +x "$bin/asdlc"
 fi
 """
 
+BROKEN = "#!/bin/sh\necho 'no \"network\"' >&2\nexit 2\n"
 
-GIT = """#!/bin/sh
-# Answers `git ls-remote <repository> <ref>` with the commit in $MAIN, if any.
-[ "$1" = ls-remote ] && [ -s "$MAIN" ] || exit 128
-printf '%s\\trefs/heads/%s\\n' "$(cat "$MAIN")" "$3"
-"""
-
-FIRST = "1" * 40
-SECOND = "2" * 40
-
-
-def main_at(home: Path, commit: str | None) -> None:
-    """Move main to `commit`, or make the repository unreachable with None."""
-    (home / "main").unlink(missing_ok=True)
-    if commit is not None:
-        (home / "main").write_text(commit)
+FIRST = "1" * 12
+SECOND = "2" * 12
+THIRD = "3" * 12
 
 
 @pytest.fixture
-def installed(tmp_path: Path) -> tuple[Path, Path, str]:
-    """A copy of the plugin's folder alone, as installed, with a uv and a git."""
-    plugin = tmp_path / "cache" / "asdlc"
-    shutil.copytree(PLUGIN, plugin)
+def stand_in(tmp_path: Path) -> str:
+    """A PATH with the stand-in uv."""
     program(tmp_path / "stand-in" / "uv", STAND_IN)
-    program(tmp_path / "stand-in" / "git", GIT)
-    main_at(tmp_path, FIRST)
-    return plugin, tmp_path, f"{tmp_path / 'stand-in'}:{SYSTEM}"
+    return f"{tmp_path / 'stand-in'}:{SYSTEM}"
+
+
+def copy_of(at: Path) -> Path:
+    """Copy the plugin's folder alone to `at`, as Claude Code installs it."""
+    shutil.copytree(PLUGIN, at)
+    return at
+
+
+@pytest.fixture
+def installed(tmp_path: Path, stand_in: str) -> tuple[Path, Path, str]:
+    """An installed copy of the plugin, with a uv."""
+    return copy_of(tmp_path / "cache" / FIRST), tmp_path, stand_in
+
+
+def break_uv(home: Path) -> None:
+    program(home / "stand-in" / "uv", BROKEN)
 
 
 def installs(home: Path) -> list[str]:
@@ -163,130 +203,387 @@ def installs(home: Path) -> list[str]:
     return [line for line in lines if line.startswith("pip install")]
 
 
-def test_an_installed_plugin_fetches_the_commit_main_names_once(installed):
-    plugin, home, path = installed
-    wanted = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
+def source_of(venv: Path) -> str:
+    """Return the commit the stand-in's asdlc in `venv` was installed from."""
+    return (venv / "bin" / "asdlc").read_text().splitlines()[1].rpartition("@")[2]
 
-    first = install(plugin, home, path)
+
+def session_source(home: Path, session: str) -> str:
+    """Return the commit of the command first on the session's PATH."""
+    copy = home / "tmp" / f"asdlc-{session}"
+    assert f'export PATH="{copy}/bin:$PATH"' in (home / "env").read_text()
+    return source_of(copy / "venv")
+
+
+def message(done: subprocess.CompletedProcess[str]) -> str:
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)["systemMessage"]
+
+
+def mark(venv_of: Path, when: int) -> None:
+    os.utime(venv_of / "installed", (when, when))
+
+
+def lose_python(venv: Path) -> None:
+    """Point the environment's python at a file that is not there."""
+    (venv / "bin" / "python").unlink()
+    (venv / "bin" / "python").symlink_to(venv / "removed")
+
+
+def earlier(home: Path, stand_in: str, commit: str, when: int) -> Path:
+    """Install another plugin folder's command, marked at `when`, and give it."""
+    plugin = copy_of(home / "cache" / commit)
+    assert install(plugin, home, stand_in, "earlier").returncode == 0
+    folder = folder_of(plugin, home)
+    mark(folder, when)
+    return folder
+
+
+def old_layout(home: Path, commit: str) -> Path:
+    """Put a command where the script before this one installed it."""
+    venv = home / "data" / "asdlc" / "venv"
+    program(venv / "bin" / "asdlc", f"#!/bin/sh\n# from x@{commit}\n")
+    program(venv / "bin" / "python", "#!/bin/sh\n")
+    return venv
+
+
+@pytest.mark.parametrize("name", [FIRST, f"{FIRST}-ddc6e2b2", "a1" * 20])
+def test_the_folders_commit_is_installed_once(tmp_path, stand_in, name):
+    plugin = copy_of(tmp_path / "cache" / name)
+    commit = name.partition("-")[0]
+
+    first = install(plugin, tmp_path, stand_in)
+    again = install(plugin, tmp_path, stand_in, "s2")
+
     assert (first.returncode, first.stdout) == (0, ""), first.stderr
-    assert len(installs(home)) == 1
-    assert installs(home)[0].endswith(f"git+https://github.com/bruk-io/asdlc@{FIRST}")
-    stamp = home / "data" / "asdlc" / "installed"
-    assert stamp.read_text().strip() == f"{wanted['version']} {FIRST}"
-
-    again = install(plugin, home, path, session="s2")
-    assert again.returncode == 0, again.stderr
-    assert len(installs(home)) == 1
-    assert (home / "tmp" / "asdlc-s2" / "bin" / "asdlc").exists()
+    assert (again.returncode, again.stdout) == (0, ""), again.stderr
+    [only] = installs(tmp_path)
+    assert only.endswith(f" git+https://github.com/bruk-io/asdlc@{commit}")
+    assert session_source(tmp_path, "s2") == commit
 
 
-def test_an_installed_plugin_installs_again_when_its_version_moves(installed):
+@pytest.mark.parametrize("name", ["asdlc", "2.0.4-dev", "1" * 11, "g" * 12])
+def test_a_folder_that_names_no_commit_installs_nothing(tmp_path, stand_in, name):
+    plugin = copy_of(tmp_path / "cache" / name)
+    old_layout(tmp_path, SECOND)
+
+    done = install(plugin, tmp_path, stand_in)
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "is not named for a commit" in done.stderr
+    assert installs(tmp_path) == []
+
+
+@pytest.mark.parametrize("second", [f"cache/{SECOND}", f"other/{FIRST}"])
+def test_another_folders_install_leaves_the_first_command(installed, second):
     plugin, home, path = installed
     install(plugin, home, path)
-    (home / "data" / "asdlc" / "installed").write_text("0.0.1\n")
+    command = folder_of(plugin, home) / "venv" / "bin" / "asdlc"
+    before = (command.read_text(), command.stat().st_mtime_ns)
 
-    assert install(plugin, home, path).returncode == 0
-    assert len(installs(home)) == 2
+    other = copy_of(home / second)
+    assert install(other, home, path, "s2").returncode == 0
+
+    assert folder_of(other, home) != folder_of(plugin, home)
+    assert (command.read_text(), command.stat().st_mtime_ns) == before
 
 
-def test_an_installed_plugin_installs_again_when_main_moves(installed):
-    """A merge to main reaches the next session without the version moving."""
+@pytest.mark.parametrize("uv", ["broken", "missing"])
+@pytest.mark.parametrize("where", ["by", "asdlc/venv"])
+def test_a_failed_install_uses_an_earlier_command_and_says_so(installed, where, uv):
+    plugin, home, path = installed
+    if where == "by":
+        source = earlier(home, path, SECOND, 1_000) / "venv"
+    else:
+        source = old_layout(home, SECOND)
+    if uv == "broken":
+        break_uv(home)
+    else:
+        (home / "stand-in" / "uv").unlink()
+
+    for session in ("s1", "s2"):
+        done = install(plugin, home, path, session)
+
+        said = message(done)
+        assert f"uses the one in {folder_of(plugin, home) / 'venv'}" in said
+        assert ('no "network"' if uv == "broken" else "uv is not installed") in said
+        assert session_source(home, session) == SECOND
+        assert not (folder_of(plugin, home) / "installed").exists()
+    assert source_of(source) == SECOND
+
+
+def test_the_next_start_replaces_the_earlier_command_and_nests_nothing(installed):
+    plugin, home, path = installed
+    old_layout(home, SECOND)
+    break_uv(home)
+    message(install(plugin, home, path))
+    own = folder_of(plugin, home)
+    # What a start that was stopped in the middle can leave.
+    for left in ("venv.new", "venv.old"):
+        program(own / left / "bin" / "asdlc", "#!/bin/sh\n")
+    program(home / "stand-in" / "uv", STAND_IN)
+
+    done = install(plugin, home, path, "s2")
+
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    assert sorted(os.listdir(own)) == ["installed", "venv"]
+    assert sorted(os.listdir(own / "venv")) == ["bin"]
+    assert source_of(own / "venv") == FIRST
+    assert session_source(home, "s2") == FIRST
+
+
+def test_the_newest_earlier_command_whose_python_has_gone_is_passed_over(installed):
+    plugin, home, path = installed
+    earlier(home, path, SECOND, 1_000)
+    newest = earlier(home, path, THIRD, 2_000)
+    lose_python(newest / "venv")
+    break_uv(home)
+
+    message(install(plugin, home, path))
+
+    assert session_source(home, "s1") == SECOND
+
+
+@pytest.mark.parametrize("uv", ["broken", "missing"])
+def test_with_nothing_to_use_a_failed_install_is_reported(installed, uv):
+    plugin, home, path = installed
+    if uv == "broken":
+        break_uv(home)
+    else:
+        (home / "stand-in" / "uv").unlink()
+
+    done = install(plugin, home, path)
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "its lint and its guard will not run" in done.stderr
+    assert ("uv could not" if uv == "broken" else "uv is not installed") in done.stderr
+    assert not (home / "env").exists()
+
+
+def test_a_marked_folder_needs_no_uv(installed):
     plugin, home, path = installed
     install(plugin, home, path)
-    main_at(home, SECOND)
+    (home / "stand-in" / "uv").unlink()
 
-    assert install(plugin, home, path, session="s2").returncode == 0
-    assert len(installs(home)) == 2
-    assert installs(home)[1].endswith(f"@{SECOND}")
+    done = install(plugin, home, path, "s2")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert session_source(home, "s2") == FIRST
 
 
-def test_an_install_is_kept_when_the_repository_cannot_be_reached(installed):
+def test_a_marked_folder_whose_python_has_gone_is_installed_again(installed):
     plugin, home, path = installed
     install(plugin, home, path)
-    main_at(home, None)
+    venv = folder_of(plugin, home) / "venv"
+    lose_python(venv)
 
-    kept = install(plugin, home, path, session="s2")
-    assert (kept.returncode, kept.stdout) == (0, ""), kept.stderr
-    assert len(installs(home)) == 1
-    assert (home / "tmp" / "asdlc-s2" / "bin" / "asdlc").exists()
-
-
-def lose_python(home: Path) -> Path:
-    """Point the install's python at a file that is not there, and give it back."""
-    python = home / "data" / "asdlc" / "venv" / "bin" / "python"
-    python.unlink()
-    python.symlink_to(home / "removed" / "python")
-    return python
-
-
-def test_an_install_whose_python_has_gone_is_made_again(installed):
-    plugin, home, path = installed
-    install(plugin, home, path)
-    python = lose_python(home)
-
-    again = install(plugin, home, path, session="s2")
+    again = install(plugin, home, path, "s2")
 
     assert (again.returncode, again.stdout) == (0, ""), again.stderr
     assert len(installs(home)) == 2
-    assert os.access(python, os.X_OK)
-    copy = home / "tmp" / "asdlc-s2"
-    assert os.access(copy / "bin" / "asdlc", os.X_OK)
-    assert os.access(copy / "venv" / "bin" / "python", os.X_OK)
+    assert os.access(venv / "bin" / "python", os.X_OK)
+    assert (folder_of(plugin, home) / "installed").is_file()
 
 
-def test_a_dead_python_offline_is_installed_from_the_branch(installed):
-    """The old stamp names a commit, and that commit is not what gets installed."""
+def test_a_checkout_that_fails_to_install_keeps_its_own_command(tmp_path, stand_in):
+    plugin = checkout_of(tmp_path / "checkout")
+    assert install(plugin, tmp_path, stand_in).returncode == 0
+    venv = folder_of(plugin, tmp_path) / "venv"
+    command = (venv / "bin" / "asdlc").read_text()
+    old_layout(tmp_path, SECOND)
+    break_uv(tmp_path)
+
+    done = install(plugin, tmp_path, stand_in, "s2")
+
+    assert f"uses the one in {venv}" in message(done)
+    assert (venv / "bin" / "asdlc").read_text() == command
+    assert (tmp_path / "tmp" / "asdlc-s2" / "venv" / "bin" / "asdlc").read_text() == (
+        command
+    )
+    assert sorted(os.listdir(venv.parent)) == ["installed", "venv"]
+
+
+def test_an_earlier_command_that_cannot_be_copied_is_named_and_left_to_the_hooks(
+    installed,
+):
     plugin, home, path = installed
-    install(plugin, home, path)
-    stamp = home / "data" / "asdlc" / "installed"
-    version = stamp.read_text().split()[0]
-    lose_python(home)
-    main_at(home, None)
+    source = earlier(home, path, SECOND, 1_000) / "venv"
+    program(source / "unreadable", "").chmod(0)
+    break_uv(home)
 
-    again = install(plugin, home, path, session="s2")
-
-    assert again.returncode == 0, again.stderr
-    assert len(installs(home)) == 2
-    assert installs(home)[1].endswith("git+https://github.com/bruk-io/asdlc@main")
-    assert stamp.read_text() == f"{version}\n"
-
-
-def test_a_dead_python_that_uv_cannot_replace_is_reported(installed):
-    plugin, home, path = installed
-    install(plugin, home, path)
-    lose_python(home)
-    program(home / "stand-in" / "uv", "#!/bin/sh\necho no-python >&2\nexit 2\n")
-
-    done = install(plugin, home, path, session="s2")
+    done = install(plugin, home, path, source="resume", HOOK_FAILS="1")
 
     assert (done.returncode, done.stdout) == (1, "")
-    assert "uv could not make an environment" in done.stderr
-    assert "no-python" in done.stderr
+    assert f"Could not copy {source}" in done.stderr
+    assert f"The hooks use the command at {source / 'bin' / 'asdlc'}" in done.stderr
+    assert "A grant was not removed" in done.stderr
+    assert not (folder_of(plugin, home) / "venv").exists()
 
 
-def test_after_clear_a_dead_python_is_reported_and_nothing_is_installed(installed):
+def revoked(home: Path) -> str:
+    log = home / "hook.log"
+    return log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("start", ["startup", "resume", "fork"])
+def test_only_a_resume_removes_the_grants_with_its_input(installed, start):
     plugin, home, path = installed
-    install(plugin, home, path)
-    python = lose_python(home)
-    calls = (home / "uv.log").read_text()
 
-    done = install(plugin, home, path, "s2", "restore")
+    done = install(plugin, home, path, source=start)
+
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    given = json.dumps({"session_id": "s1", "source": start})
+    assert revoked(home) == (f"hook run revoke\n{given}\n" if start == "resume" else "")
+
+
+def test_a_resume_that_cannot_install_removes_the_grants(installed):
+    plugin, home, path = installed
+    earlier(home, path, SECOND, 1_000)
+    break_uv(home)
+
+    done = install(plugin, home, path, source="resume")
+
+    assert "grant" not in message(done)
+    assert revoked(home).startswith("hook run revoke\n")
+
+
+@pytest.mark.parametrize("fails", ["the install", "nothing"])
+def test_a_grant_that_is_not_removed_is_said_with_the_command_in_use(installed, fails):
+    plugin, home, path = installed
+    earlier(home, path, SECOND, 1_000)
+    if fails == "the install":
+        break_uv(home)
+
+    done = install(plugin, home, path, source="resume", HOOK_FAILS="1")
+
+    said = message(done)
+    assert "A grant was not removed" in said
+    assert ("uses the one in" in said) == (fails == "the install")
+    assert session_source(home, "s1") == (SECOND if fails == "the install" else FIRST)
+
+
+def test_a_resume_with_no_command_says_the_grant_was_not_removed(installed):
+    plugin, home, path = installed
+    break_uv(home)
+
+    done = install(plugin, home, path, source="resume")
 
     assert (done.returncode, done.stdout) == (1, "")
-    assert f"{python} is missing. Start a new session" in done.stderr
-    assert (home / "uv.log").read_text() == calls
+    assert "A grant was not removed" in done.stderr
 
 
-def test_with_no_install_and_no_repository_it_tries_the_branch(installed):
-    """The install then fails or not as uv does; the next session reached fixes it."""
+def test_a_session_copy_that_fails_still_removes_the_grants(installed):
     plugin, home, path = installed
-    main_at(home, None)
+    (home / "file").write_text("")
+
+    done = install(plugin, home, path, source="resume", TMPDIR=str(home / "file"))
+
+    assert done.returncode == 1
+    assert "Could not copy it" in done.stderr
+    assert revoked(home).startswith("hook run revoke\n")
+
+
+def hold_the_lock(home: Path) -> Path:
+    """Hold the lock for a process that is running, and make waiting take no time."""
+    program(home / "stand-in" / "sleep", '#!/bin/sh\necho >>"$UV_LOG.slept"\n')
+    lock = home / "data" / "asdlc" / "lock"
+    lock.mkdir(parents=True, exist_ok=True)
+    (lock / "pid").write_text(f"{os.getpid()}\n")
+    return lock
+
+
+def waits(home: Path) -> int:
+    return len((home / "uv.log.slept").read_text().splitlines())
+
+
+def test_after_two_minutes_of_a_held_lock_an_earlier_command_is_used(installed):
+    """240 waits of half a second, and then nothing is written in the data folder."""
+    plugin, home, path = installed
+    earlier(home, path, SECOND, 1_000)
+    calls = installs(home)
+    lock = hold_the_lock(home)
+
+    done = install(plugin, home, path, source="resume")
+
+    said = message(done)
+    assert f"Another session has held {lock} for two minutes" in said
+    assert session_source(home, "s1") == SECOND
+    assert waits(home) == 240
+    assert installs(home) == calls
+    assert not folder_of(plugin, home).exists()
+    assert lock.exists()
+    assert revoked(home).startswith("hook run revoke\n")
+
+
+def test_a_held_lock_leaves_an_installed_folder_its_command(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    hold_the_lock(home)
+
+    done = install(plugin, home, path, "s2")
+
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    assert session_source(home, "s2") == FIRST
+
+
+def test_a_held_lock_with_no_command_is_reported(installed):
+    plugin, home, path = installed
+    lock = hold_the_lock(home)
+
+    done = install(plugin, home, path, source="resume")
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert f"Another session has held {lock} for two minutes" in done.stderr
+    assert "A grant was not removed" in done.stderr
+
+
+def age(folder: Path, days: int) -> None:
+    then = time.time() - days * 24 * 60 * 60
+    os.utime(folder, (then, then))
+
+
+def test_folders_no_session_has_started_from_for_30_days_are_removed(installed):
+    plugin, home, path = installed
+    stale = earlier(home, path, SECOND, 1_000)
+    recent = earlier(home, path, THIRD, 2_000)
+    install(plugin, home, path)
+    own = folder_of(plugin, home)
+    age(stale, 40)
+    age(recent, 20)
+    age(own, 40)
+
+    assert install(plugin, home, path, "s2").returncode == 0
+
+    assert not stale.exists()
+    assert recent.exists()
+    assert own.exists()
+    assert time.time() - own.stat().st_mtime < 60
+
+
+def test_the_last_one_installed_is_kept_however_old(installed):
+    plugin, home, path = installed
+    last = earlier(home, path, SECOND, 4_000_000_000)
+    stale = earlier(home, path, THIRD, 1_000)
+    age(last, 40)
+    age(stale, 40)
 
     assert install(plugin, home, path).returncode == 0
-    assert installs(home)[0].endswith("git+https://github.com/bruk-io/asdlc@main")
-    main_at(home, FIRST)
-    assert install(plugin, home, path, session="s2").returncode == 0
-    assert len(installs(home)) == 2
+
+    assert last.exists()
+    assert not stale.exists()
+
+
+def test_nothing_is_removed_by_a_start_with_no_command_of_its_own(installed):
+    plugin, home, path = installed
+    stale = earlier(home, path, SECOND, 1_000)
+    age(stale, 40)
+    program(home / "stand-in" / "uv", BROKEN)
+    (home / "file").write_text("")
+
+    done = install(plugin, home, path, TMPDIR=str(home / "file"))
+
+    assert done.returncode == 1
+    assert stale.exists()
 
 
 def test_a_lock_whose_owner_has_gone_is_taken_over(installed):
@@ -301,35 +598,50 @@ def test_a_lock_whose_owner_has_gone_is_taken_over(installed):
     assert not lock.exists()
 
 
-def test_without_uv_it_says_why_and_puts_nothing_on_stdout(installed):
-    plugin, home, _ = installed
-    bare = home / "bare"
-    bare.mkdir()
-    (bare / "cat").symlink_to(shutil.which("cat"))
-    done = install(plugin, home, str(bare))
-    assert (done.returncode, done.stdout) == (1, "")
-    assert "uv is not installed" in done.stderr
-    assert "its lint and its guard will not run" in done.stderr
-
-
-def test_after_clear_the_new_session_gets_a_copy_with_nothing_installed(tmp_path):
+def test_after_clear_the_new_session_gets_a_copy_with_nothing_installed(installed):
     """No uv and no git on PATH: restoring fetches and installs nothing."""
-    venv = tmp_path / "data" / "asdlc" / "venv"
-    program(venv / "bin" / "asdlc", "#!/bin/sh\n")
-    program(venv / "bin" / "python", "#!/bin/sh\n")
+    plugin, home, path = installed
+    earlier(home, path, SECOND, 1_000)
+    calls = (home / "uv.log").read_text()
 
-    done = install(PLUGIN, tmp_path, SYSTEM, "s2", "restore")
+    done = install(plugin, home, SYSTEM, "s2", "restore", source="clear")
 
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
-    assert (tmp_path / "tmp" / "asdlc-s2" / "bin" / "asdlc").exists()
-    assert "asdlc-s2/bin" in (tmp_path / "env").read_text()
+    assert session_source(home, "s2") == SECOND
+    assert (home / "uv.log").read_text() == calls
 
 
-def test_after_clear_with_nothing_installed_it_says_so(tmp_path):
-    done = install(PLUGIN, tmp_path, SYSTEM, "s2", "restore")
+def test_after_clear_with_nothing_installed_it_says_so(installed):
+    plugin, home, _ = installed
+
+    done = install(plugin, home, SYSTEM, "s2", "restore")
 
     assert done.returncode == 1
     assert "Nothing is installed" in done.stderr
+
+
+def test_after_clear_a_dead_python_is_reported_and_nothing_is_installed(installed):
+    plugin, home, path = installed
+    install(plugin, home, path)
+    venv = folder_of(plugin, home) / "venv"
+    lose_python(venv)
+    calls = (home / "uv.log").read_text()
+
+    done = install(plugin, home, path, "s2", "restore")
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert f"{venv / 'bin' / 'python'} is missing. Start a new session" in done.stderr
+    assert (home / "uv.log").read_text() == calls
+
+
+def test_neither_the_plugin_nor_its_marketplace_entry_names_a_version():
+    """With a version named, a merge is not offered to an installed copy."""
+    manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())
+    market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
+    [entry] = [each for each in market["plugins"] if each["name"] == "asdlc"]
+
+    assert "version" not in manifest
+    assert "version" not in entry
 
 
 def nothing_to_install(home: Path) -> Path:
