@@ -33,7 +33,14 @@ from asdlc.domain.documents import (
     bullets,
     step_delivers,
 )
-from asdlc.domain.guard import Verdict, closed, guard, uses_asdlc, waiting
+from asdlc.domain.guard import (
+    Verdict,
+    closed,
+    guard,
+    reports_missing,
+    uses_asdlc,
+    waiting,
+)
 from asdlc.domain.lint import (
     about,
     known_slugs,
@@ -62,7 +69,7 @@ from asdlc.domain.requirements import (
     requirement_ids,
     requirements,
 )
-from asdlc.domain.shell import parts, push_folder
+from asdlc.domain.shell import parts, push_folders
 from asdlc.domain.tasks import (
     Pull,
     State,
@@ -2142,10 +2149,11 @@ def branch_check(options: Options, name: str | None) -> None:
         )
     on_main = git.documents_on(root, ref)
     used = _uses_asdlc(root, on_main)
+    named = bool(name)
     name = name or git.current_branch(root)
     if not name and used:
         raise click.UsageError("no branch given, and HEAD is not on one")
-    if name and not git.has_branch(root, name):
+    if name and not git.has_branch(root, name) and reports_missing(named, used):
         raise _fail(f"no branch '{name}'", NO_TARGET)
     found = ()
     if used:
@@ -2204,21 +2212,23 @@ def _lint_hook() -> None:
 
 def _guard_hook() -> None:
     call = read_shell_command(sys.stdin)
-    folder = push_folder(call.text) if call else None
-    if call is None or folder is None:
-        return  # not a git push, so there is nothing to guard
-    root = git.repository(call.cwd / folder)
-    ref = git.base(root) if root else None
-    if root is None or ref is None:
-        return  # no repository or no main, so nothing has been accepted yet
-    on_main = git.documents_on(root, ref)
-    if not _uses_asdlc(root, on_main):
-        return  # not a repository that uses asdlc, so there is nothing to guard
-    name = git.current_branch(root)
-    found = guard(name, git.changed_since(root, ref), on_main)
-    denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
-    if denied:
-        click.echo(hook_text.push_denial(name, denied))
+    if call is None:
+        return
+    # A line that pushes nothing gives no folder, so there is nothing to guard.
+    for folder in push_folders(call.text):
+        root = git.repository(call.cwd / folder)
+        ref = git.base(root) if root else None
+        if root is None or ref is None:
+            continue  # no repository or no main, so nothing has been accepted yet
+        on_main = git.documents_on(root, ref)
+        if not _uses_asdlc(root, on_main):
+            continue  # not a repository that uses asdlc, so there is nothing to guard
+        name = git.current_branch(root)
+        found = guard(name, git.changed_since(root, ref), on_main)
+        denied = [ruling for ruling in found if ruling.verdict is Verdict.DENY]
+        if denied:
+            click.echo(hook_text.push_denial(name, denied))
+            return  # a hook writes one answer at most
 
 
 def _grants() -> Path:

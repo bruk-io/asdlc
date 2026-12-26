@@ -5,6 +5,7 @@ from asdlc.domain.guard import (
     closed,
     guard,
     prerequisite,
+    reports_missing,
     rule,
     uses_asdlc,
     waiting,
@@ -352,3 +353,18 @@ def test_a_repository_that_holds_and_held_nothing_does_not_use_asdlc():
 
 def test_a_history_that_could_not_be_read_uses_asdlc():
     assert uses_asdlc(frozenset(), None) is True
+
+
+@pytest.mark.parametrize(
+    ("named", "used", "reported"),
+    [
+        (True, True, True),
+        (True, False, True),
+        (False, True, True),
+        (False, False, False),
+    ],
+)
+def test_a_missing_branch_is_reported_when_named_or_when_asdlc_is_used(
+    named, used, reported
+):
+    assert reports_missing(named, used) is reported
