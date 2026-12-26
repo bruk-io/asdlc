@@ -7,10 +7,12 @@ import pytest
 from asdlc.io.hook import (
     FileWrite,
     GatedCall,
+    RepositoryWrite,
     ShellCommand,
     Typed,
     read_file_write,
     read_gated_call,
+    read_repository_write,
     read_session,
     read_shell_command,
     read_typed_command,
@@ -173,3 +175,44 @@ def test_any_other_tool_is_not_a_gated_call():
 )
 def test_each_spelling_of_auto_merge_is_gated(tool):
     assert read_gated_call(sent(tool_name=f"mcp__github__{tool}", cwd="/w"))
+
+
+WRITING_TOOLS = ["push_files", "create_or_update_file", "delete_file"]
+TARGET = {"owner": "o", "repo": "r", "branch": "task/x"}
+
+
+def write(tool: str, tool_input: dict[str, object], **more: object) -> io.StringIO:
+    return sent(tool_name=f"mcp__github__{tool}", tool_input=tool_input, **more)
+
+
+@pytest.mark.parametrize("tool", WRITING_TOOLS)
+def test_each_writing_tool_gives_its_repository_and_branch(tool):
+    read = read_repository_write(
+        write(tool, TARGET, cwd="/w", session_id="s1", agent_id="a9f8")
+    )
+
+    assert read == RepositoryWrite("o", "r", "task/x", Path("/w"), "s1", "a9f8")
+
+
+@pytest.mark.parametrize(
+    "tool",
+    ["mcp__github__get_file_contents", "mcp__github__delete_files", "push_files"],
+)
+def test_any_other_tool_is_not_a_repository_write(tool):
+    assert read_repository_write(sent(tool_name=tool, tool_input=TARGET)) is None
+
+
+@pytest.mark.parametrize("field", ["owner", "repo"])
+def test_a_call_with_no_owner_or_no_repository_is_not_a_write(field):
+    rest = {name: value for name, value in TARGET.items() if name != field}
+
+    assert read_repository_write(write("push_files", rest)) is None
+
+
+@pytest.mark.parametrize("given", [{}, {"branch": ""}, {"branch": None}, {"branch": 1}])
+def test_a_branch_that_is_not_named_is_read_as_empty(given):
+    read = read_repository_write(
+        write("delete_file", {"owner": "o", "repo": "r"} | given)
+    )
+
+    assert read == RepositoryWrite("o", "r", "", Path("."), "", "")

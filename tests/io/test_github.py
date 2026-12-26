@@ -333,7 +333,8 @@ TIMELINE = """[{"event": "committed", "sha": "s1", "parents": [{"sha": "s0"}],
   "user": {"login": "bo"}},
  {"event": "line-commented"}]"""
 CHECKS = """{"total_count": 1, "check_runs": [{"id": 1, "name": "check",
- "conclusion": null, "started_at": "2026-01-01T00:21:00Z"}]}"""
+ "conclusion": null, "started_at": "2026-01-01T00:21:00Z",
+ "check_suite": {"id": 9}}]}"""
 NEW_YEAR = 1767225600
 
 
@@ -405,18 +406,40 @@ def test_check_runs_are_name_conclusion_and_start(repository, answers):
     (answers / "checks").write_text(CHECKS)
 
     assert github.check_runs(repository, ["s1"]) == {
-        "s1": (("check", "", NEW_YEAR + 1260),)
+        "s1": (("check", "", NEW_YEAR + 1260, 9),)
     }
 
 
 def checks_page(total: int, *ids: int) -> str:
-    """Give one page of check runs, each named for its `id`."""
-    runs = [{"id": n, "name": f"c{n}", "conclusion": "success"} for n in ids]
+    """Give one page of check runs, each named and put in a suite for its `id`."""
+    runs = [
+        {
+            "id": n,
+            "name": f"c{n}",
+            "conclusion": "success",
+            "check_suite": {"id": 100 + n},
+        }
+        for n in ids
+    ]
     return json.dumps({"total_count": total, "check_runs": runs})
 
 
-def passed(*ids: int) -> tuple[tuple[str, str, int], ...]:
-    return tuple((f"c{n}", "success", 0) for n in ids)
+def passed(*ids: int) -> tuple[tuple[str, str, int, int], ...]:
+    return tuple((f"c{n}", "success", 0, 100 + n) for n in ids)
+
+
+@pytest.mark.parametrize(
+    "suite",
+    [{}, {"check_suite": None}, {"check_suite": {}}, {"check_suite": {"id": "9"}}],
+)
+def test_a_check_run_with_no_integer_suite_is_no_answer(repository, answers, suite):
+    runs = [
+        {"id": 1, "name": "a", "check_suite": {"id": 9}},
+        {"id": 2, "name": "b", **suite},
+    ]
+    (answers / "checks").write_text(json.dumps({"total_count": 2, "check_runs": runs}))
+
+    assert github.check_runs(repository, ["s1"]) == {"s1": None}
 
 
 @pytest.mark.parametrize(
