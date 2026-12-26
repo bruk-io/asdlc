@@ -27,11 +27,19 @@ def program(path: Path, text: str) -> Path:
     return path
 
 
-def install(plugin: Path, home: Path, path: str, session: str = "s1", *args: str):
+def install(
+    plugin: Path,
+    home: Path,
+    path: str,
+    session: str = "s1",
+    *args: str,
+    pid: str | None = None,
+):
     """Run the script as a session start would, with every folder under `home`.
 
     The stand-in `git` answers `ls-remote` with the commit in `home/main`, and
-    fails, as git does offline, when there is none.
+    fails, as git does offline, when there is none. `pid` is the `CLAUDE_PID` the
+    hook is given, and None leaves it unset.
     """
     (home / "tmp").mkdir(exist_ok=True)
     env = os.environ | {
@@ -43,6 +51,9 @@ def install(plugin: Path, home: Path, path: str, session: str = "s1", *args: str
         "UV_LOG": str(home / "uv.log"),
         "MAIN": str(home / "main"),
     }
+    env.pop("CLAUDE_PID", None)
+    if pid is not None:
+        env["CLAUDE_PID"] = pid
     return subprocess.run(
         [str(plugin / "scripts" / "install"), *args],
         input=json.dumps({"session_id": session, "source": "startup"}),
@@ -319,6 +330,149 @@ def test_after_clear_with_nothing_installed_it_says_so(tmp_path):
 
     assert done.returncode == 1
     assert "Nothing is installed" in done.stderr
+
+
+def nothing_to_install(home: Path) -> Path:
+    """Put a hand-made install under `home`, for `restore` to copy."""
+    venv = home / "data" / "asdlc" / "venv"
+    program(venv / "bin" / "asdlc", "#!/bin/sh\n")
+    program(venv / "bin" / "python", "#!/bin/sh\n")
+    (home / "tmp").mkdir(exist_ok=True)
+    return home / "tmp"
+
+
+def earlier_copy(folder: Path) -> Path:
+    """Lay `folder` out as the versions that wrote no marker did."""
+    program(folder / "venv" / "bin" / "asdlc", "#!/bin/sh\n")
+    (folder / "venv" / "pyvenv.cfg").write_text("relocatable = true\n")
+    (folder / "bin").mkdir()
+    (folder / "bin" / "asdlc").symlink_to("../venv/bin/asdlc")
+    return folder
+
+
+def contents(folder: Path) -> dict[str, str]:
+    """Say what is under `folder`, following no link."""
+    found = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            found[str(path.relative_to(folder))] = f"link to {os.readlink(path)}"
+        else:
+            text = path.read_text() if path.is_file() else "folder"
+            found[str(path.relative_to(folder))] = text
+    return found
+
+
+def marker(folder: Path) -> tuple[str, list[str]]:
+    """Give the name a copy's marker holds, and its process lines."""
+    name, *lines = (folder / ".asdlc-copy").read_text().splitlines()
+    return name, [line for line in lines if line.startswith("process ")]
+
+
+def on_path(home: Path) -> Path:
+    """Give the folder the last line of the env file puts first on PATH."""
+    line = (home / "env").read_text().splitlines()[-1]
+    return Path(line.removeprefix('export PATH="').removesuffix(':$PATH"'))
+
+
+MODES = [(), ("restore",)]
+
+
+@pytest.mark.parametrize("args", MODES, ids=["startup", "restore"])
+@pytest.mark.parametrize("taken_by", ["a link", "a folder"])
+def test_a_start_leaves_what_asdlc_did_not_make(installed, args, taken_by):
+    plugin, home, path = installed
+    temp = nothing_to_install(home)
+    (temp / "asdlc-scratch").mkdir()
+    (temp / "asdlc-scratch" / "notes").write_text("mine\n")
+    (temp / "asdlc-eval-abc").mkdir()
+    if taken_by == "a link":
+        # What it points at looks like a copy, and the link still is not one.
+        (temp / "asdlc-s1").symlink_to(earlier_copy(home / "elsewhere"))
+    else:
+        (temp / "asdlc-s1").mkdir()
+        (temp / "asdlc-s1" / "notes").write_text("mine\n")
+    for name in ("asdlc-scratch", "asdlc-eval-abc", "asdlc-s1"):
+        os.utime(temp / name, (946684800, 946684800), follow_symlinks=False)
+    before = contents(temp)
+    elsewhere = contents(home / "elsewhere")
+
+    done = install(plugin, home, path, "s1", *args)
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert before.items() <= contents(temp).items()
+    assert contents(home / "elsewhere") == elsewhere
+    built = on_path(home).parent
+    assert built.parent == temp
+    assert built.name.startswith("asdlc-s1.new.")
+    assert os.access(built / "bin" / "asdlc", os.X_OK)
+    assert marker(built) == ("asdlc-s1", ["process unknown"])
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda copy: (copy / ".hidden").write_text(""),
+        lambda copy: (copy / "bin" / "other").write_text(""),
+        lambda copy: (copy / "venv" / "pyvenv.cfg").unlink(),
+        lambda copy: (copy / ".asdlc-copy").write_text("asdlc-s2\n"),
+    ],
+    ids=["a hidden file", "more in bin", "no pyvenv.cfg", "another's marker"],
+)
+def test_a_folder_that_is_nearly_a_copy_is_left(tmp_path, spoil):
+    copy = earlier_copy(nothing_to_install(tmp_path) / "asdlc-s1")
+    spoil(copy)
+    before = contents(copy)
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert contents(copy) == before
+    assert on_path(tmp_path).parent.name.startswith("asdlc-s1.new.")
+
+
+@pytest.mark.parametrize(
+    ("pid", "line"),
+    [("4321", "process 4321"), (None, "process unknown"), ("x1", "process unknown")],
+)
+def test_a_new_copy_has_a_marker(tmp_path, pid, line):
+    temp = nothing_to_install(tmp_path)
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid=pid)
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert os.listdir(temp) == ["asdlc-s1"]
+    assert marker(temp / "asdlc-s1") == ("asdlc-s1", [line])
+    lines = (temp / "asdlc-s1" / ".asdlc-copy").read_text().splitlines()
+    on_linux = Path("/proc/self/ns/pid").exists()
+    assert [word.split()[0] for word in lines[2:]] == (
+        ["host", "namespace"] if on_linux else []
+    )
+
+
+def test_a_second_start_for_a_session_records_both_processes(tmp_path):
+    temp = nothing_to_install(tmp_path)
+    install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="11")
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="22")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert os.listdir(temp) == ["asdlc-s1"]
+    assert marker(temp / "asdlc-s1") == ("asdlc-s1", ["process 11", "process 22"])
+
+
+def test_an_earlier_copy_is_replaced_and_records_an_unknown_process(tmp_path):
+    temp = nothing_to_install(tmp_path)
+    earlier_copy(temp / "asdlc-s1")
+
+    done = install(PLUGIN, tmp_path, SYSTEM, "s1", "restore", pid="11")
+
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert os.listdir(temp) == ["asdlc-s1"]
+    assert not (temp / "asdlc-s1" / "venv" / "pyvenv.cfg").exists()
+    assert marker(temp / "asdlc-s1") == (
+        "asdlc-s1",
+        ["process 11", "process unknown"],
+    )
 
 
 def test_the_install_runs_on_startup_resume_and_fork_and_not_on_clear_or_compact():
