@@ -453,9 +453,8 @@ def parse(path: str, text: str) -> tuple[Document | None, tuple[Finding, ...]]:
             meta[key] = (value,)
         elif key not in _LISTS and not isinstance(value, str):
             wrong("frontmatter", f"'{key}' takes one value, not a list")
-    # An unclosed run of exactly three backticks is left as it was.
     _, unclosed = fences(body.split("\n"))
-    if unclosed is not None and unclosed != "```":
+    if unclosed is not None:
         wrong(
             "fence",
             f"the code fence opened with '{unclosed}' is never closed: end it with "
