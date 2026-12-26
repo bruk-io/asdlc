@@ -159,7 +159,8 @@ def test_an_error_leads_with_the_word():
 
 def test_a_push_denial_names_the_branch_and_each_file():
     denied = (Ruling("app.py", Verdict.DENY, "this branch adds a spec"),)
-    output = json.loads(hook.push_denial("spec/claims", denied))["hookSpecificOutput"]
+    said = hook.push_denial((("spec/claims", denied),), ())
+    output = json.loads(said)["hookSpecificOutput"]
     assert output["hookEventName"] == "PreToolUse"
     assert output["permissionDecision"] == "deny"
     assert "'spec/claims'" in output["permissionDecisionReason"]

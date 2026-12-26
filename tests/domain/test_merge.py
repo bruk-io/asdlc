@@ -75,6 +75,22 @@ def test_a_bare_push_moves_main_when_that_is_where_it_goes(line):
     assert acts(line) == set()
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push -fo ci.skip origin",
+        "git push --recurse-submodules check origin",
+        "git push --push-opt ci.skip origin",
+    ],
+)
+def test_the_value_of_an_option_is_not_taken_for_the_remote(line):
+    assert acts(line, branch="main", destination="main") == {Act.PUSH}
+
+
+def test_a_dry_run_cut_short_is_not_let_through():
+    assert acts("git push --dry origin main") == {Act.PUSH}
+
+
 def test_a_branch_set_to_push_to_main_moves_it_with_no_refspec():
     assert acts("git push", destination="main") == {Act.PUSH}
 
@@ -333,3 +349,46 @@ def test_a_grant_covers_backticks_for_the_main_agent_alone(line, done):
 def test_a_push_in_a_folder_with_no_checkout_is_not_judged():
     found = parts("git status && cd /other && git push origin main")
     assert line_acts(found, {"": Checkout("/r", "task/x", "")}) == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push --tags --no-tags",
+        "git push --tag --no-tags",
+        "git push origin --tag --no-tags",
+        "git push --tags --no-ta origin",
+        "git push --dry-run --no-dry-run",
+        "git push -n --no-dry-run origin",
+        "git push --dry-run --no-dry origin main",
+        "git push -n --no-dry-run origin main",
+        "git push --all --no-all",
+        "git push --mirror --no-mirror origin",
+        "git push --delete --no-delete origin main",
+    ],
+)
+def test_a_flag_taken_back_lets_no_push_to_main_through(line):
+    assert acts(line, branch="main", destination="main") == {Act.PUSH}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push --no-tags --tags",
+        "git push --no-dry-run --dry-run origin main",
+        "git push --dry-run --no-dry-run -n origin main",
+        "git push --all --no-all origin task/x",
+        "git push --branches --no-all",
+        "git push --mirror --no-mirror origin task/x",
+    ],
+)
+def test_the_last_of_a_flag_and_its_negation_wins(line):
+    assert acts(line) == set()
+
+
+def test_a_repo_taken_back_leaves_the_push_to_origin():
+    line = (
+        "git -c remote.origin.push=refs/heads/*:refs/heads/* "
+        "push --repo other --no-repo"
+    )
+    assert acts(line) == {Act.PUSH}

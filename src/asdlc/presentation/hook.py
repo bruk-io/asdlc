@@ -11,34 +11,37 @@ GIT_HOOKS = ("pre-push",)
 _MARK = "# written by asdlc hook new"
 
 
-def push_denial(branch: str, denied: Sequence[Ruling]) -> str:
-    """Give the JSON that refuses a push and tells Claude which files, and why."""
-    lines = [f"- {ruling.path}: {ruling.reason}" for ruling in denied]
-    reason = (
-        f"asdlc guard: the branch '{branch}' changes files it may not, so it was "
-        "not pushed.\n" + "\n".join(lines)
-    )
+def push_denial(
+    denied: Sequence[tuple[str, Sequence[Ruling]]],
+    unread: Sequence[tuple[str, str]],
+) -> str:
+    """Give the JSON that refuses a push and tells Claude why.
+
+    `denied` is each branch with the files it may not change. `unread` is each
+    thing sent whose changes could not be read, with what went wrong.
+    """
+    refused = [
+        "\n".join(
+            [
+                f"asdlc guard: the branch '{branch}' changes files it may not, so "
+                "it was not pushed.",
+                *(f"- {ruling.path}: {ruling.reason}" for ruling in rulings),
+            ]
+        )
+        for branch, rulings in denied
+    ]
+    refused += [
+        f"asdlc guard: '{sent}' was not pushed, because its changes since main "
+        "could not be read. Make the branch or fetch the history first, then push "
+        f"as a command of its own.\nasdlc {why}"
+        for sent, why in unread
+    ]
     return json.dumps(
         {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-        }
-    )
-
-
-def unjudged_denial(reason: str) -> str:
-    """Give the JSON that refuses a push of a branch that could not be judged."""
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": (
-                    f"asdlc guard: the branch was not pushed, because asdlc {reason}"
-                ),
+                "permissionDecisionReason": "\n\n".join(refused),
             }
         }
     )

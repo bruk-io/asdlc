@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import NamedTuple
 
-from asdlc.domain.shell import Part, split_push
+from asdlc.domain.shell import Part, split_push, still_set
 
 MAIN = "main"
 GRANT_COMMAND = "asdlc:allow-merge"
@@ -100,8 +100,9 @@ def _push_moves(
     branch: str,
     destination: str,
 ) -> bool:
-    flags, positional, repo = split_push(args)
-    if "--dry-run" in flags or "-n" in flags:
+    options, positional, repo = split_push(args)
+    flags = still_set(options)  # the last of a flag and its `--no-` wins
+    if "--dry-run" in flags:
         return False
     if "--all" in flags or "--mirror" in flags or "--branches" in flags:
         return True

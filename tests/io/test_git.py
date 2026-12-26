@@ -1314,3 +1314,55 @@ def test_a_merge_that_prints_a_name_that_is_not_utf_8_gives_false(repository):
     run_git(repository, "commit", "-q", "-m", "ours")
 
     assert git.merge(repository, "other") is False
+
+
+def test_local_branches_and_tags_are_named_in_full_when_they_share_a_name(repository):
+    run_git(repository, "branch", "spec/x")
+    run_git(repository, "tag", "spec/x")
+    run_git(repository, "tag", "v1")
+
+    assert git.local_branches(repository) == {"main", "spec/x"}
+    assert git.local_tags(repository) == {"spec/x", "v1"}
+
+
+def test_a_full_ref_is_diffed_as_the_branch_when_a_tag_shares_its_name(repository):
+    run_git(repository, "switch", "-q", "-c", "spec/x")
+    commit_files(repository, {"app.py": "1\n"}, "code")
+    run_git(repository, "tag", "spec/x", "main")
+
+    changed = git.changed_since(repository, "main", "refs/heads/spec/x")
+    assert changed == (("app.py",), None)
+
+
+def test_each_remotes_branches_are_those_last_fetched(repository):
+    run_git(repository, "remote", "add", "origin", "nowhere")
+    run_git(repository, "remote", "add", "fork", "elsewhere")
+    run_git(repository, "update-ref", "refs/remotes/origin/main", "main")
+    run_git(repository, "update-ref", "refs/remotes/fork/spec/a", "main")
+    run_git(
+        repository, "symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/spec/a"
+    )
+
+    assert git.remotes(repository) == ("fork", "origin")
+    assert git.remote_branches(repository) == {"main"}
+    assert git.remote_branches(repository, "fork") == {"spec/a"}
+
+
+def test_every_value_of_a_setting_is_read_in_order(repository):
+    assert git.settings(repository, "remote.origin.push") == ()
+    run_git(repository, "config", "--add", "remote.origin.push", "a:b")
+    run_git(repository, "config", "--add", "remote.origin.push", "+c")
+
+    assert git.settings(repository, "remote.origin.push") == ("a:b", "+c")
+
+
+def test_the_upstream_ref_of_each_branch_that_has_one(repository):
+    assert git.upstreams(repository) == {}
+    run_git(repository, "config", "branch.spec/a.b.merge", "refs/heads/up")
+    run_git(repository, "config", "branch.Work.merge", "refs/heads/Other")
+    run_git(repository, "config", "branch.Work.remote", "origin")
+
+    assert git.upstreams(repository) == {
+        "spec/a.b": "refs/heads/up",
+        "Work": "refs/heads/Other",
+    }

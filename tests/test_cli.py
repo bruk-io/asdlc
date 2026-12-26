@@ -600,6 +600,156 @@ def test_the_guard_hook_judges_a_second_push_after_one_it_passes_over(
     assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def denial(cwd, command: str) -> str:
+    """Give the reason the guard hook refuses a command with."""
+    said = guard_hook(cwd, command)["hookSpecificOutput"]
+    assert said["permissionDecision"] == "deny"
+    return said["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("head", [["main"], ["--detach", "main"]], ids=str)
+def test_the_guard_hook_judges_the_branch_sent_from_elsewhere(repository, head):
+    spec_and_code(repository)
+    git(repository, "switch", "-q", *head)
+
+    reason = denial(repository, "git push origin spec/claims")
+
+    assert "the branch 'spec/claims' changes files" in reason
+    assert "- app.py: " in reason
+
+
+def test_the_guard_hook_names_every_branch_it_denies_in_one_answer(repository):
+    spec_and_code(repository)
+    git(repository, "branch", "spec/second")
+    git(repository, "switch", "-q", "main")
+
+    reason = denial(repository, "git push origin spec/claims spec/second typo")
+
+    assert "the branch 'spec/claims' changes files" in reason
+    assert "the branch 'spec/second' changes files" in reason
+    assert "'typo' was not pushed" in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin :old",
+        "git push origin --delete old",
+        "git push origin v1",
+        "git push origin v1:v1",
+    ],
+)
+def test_the_guard_hook_allows_a_deletion_and_a_tag_from_a_denied_branch(
+    repository, command
+):
+    spec_and_code(repository)
+    git(repository, "tag", "v1")
+
+    assert guard_hook(repository, command) == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin HEAD",
+        "git push -u origin HEAD",
+        "git push origin @",
+        "git push --dry-run origin HEAD",
+        "git push -n origin spec/claims",
+    ],
+)
+def test_the_guard_hook_judges_head_and_a_dry_run(repository, command):
+    spec_and_code(repository)
+
+    reason = denial(repository, command)
+
+    assert "the branch 'spec/claims' changes files" in reason
+
+
+def test_the_guard_hook_does_not_map_head_to_the_upstream(repository):
+    spec_and_code(repository)
+    git(repository, "config", "push.default", "upstream")
+    git(repository, "config", "branch.spec/claims.remote", "origin")
+    git(repository, "config", "branch.spec/claims.merge", "refs/heads/other")
+
+    assert "the branch 'spec/claims'" in denial(repository, "git push origin HEAD")
+    assert "the branch 'other'" in denial(repository, "git push")
+
+
+def test_the_guard_hook_sends_no_branch_for_head_on_a_detached_head(repository):
+    spec_and_code(repository)
+    git(repository, "switch", "-q", "--detach")
+
+    assert guard_hook(repository, "git push origin HEAD") == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin HEAD:$B",
+        "git push origin HEAD:${B}",
+        'git push origin "HEAD:$(git branch --show-current)"',
+        "git push origin HEAD:`git branch --show-current`",
+        "git push --delete --no-delete",
+        "git push --tags --no-tags",
+    ],
+)
+def test_the_guard_hook_judges_the_branch_checked_out_for_words_it_cannot_take(
+    repository, command
+):
+    spec_and_code(repository)
+
+    assert "the branch 'spec/claims'" in denial(repository, command)
+
+
+def test_the_guard_hook_judges_a_push_to_another_name_under_that_name(repository):
+    spec_and_code(repository)
+    git(repository, "switch", "-q", "--detach")
+
+    reason = denial(repository, "git push origin spec/claims:spec/other")
+
+    assert "the branch 'spec/other' changes files" in reason
+
+
+@pytest.mark.parametrize("source", ["typo", "spec/apart"])
+def test_the_guard_hook_refuses_a_source_whose_changes_cannot_be_read(
+    repository, source
+):
+    git(repository, "switch", "-q", "--orphan", "spec/apart")
+    commit_files(repository, {"other.py": "1\n"}, "no history in common with main")
+    git(repository, "switch", "-q", "main")
+
+    reason = denial(repository, f"git push origin {source}")
+
+    sent = "typo" if source == "typo" else f"refs/heads/{source}"
+    assert f"'{sent}' was not pushed" in reason
+    assert "its changes since main could not be read" in reason
+    assert "Make the branch or fetch the history first" in reason
+    assert "push as a command of its own" in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push",
+        "git push origin",
+        "git push origin spec/claims",
+        "git push origin heads/spec/claims",
+        "git push origin spec/claims:spec/claims",
+        "git push --all origin",
+        "git push --mirror origin",
+    ],
+)
+def test_the_guard_hook_judges_a_branch_whose_name_a_tag_shares(repository, command):
+    spec_and_code(repository)
+    git(repository, "tag", "spec/claims", "main")
+
+    reason = denial(repository, command)
+
+    assert "the branch 'spec/claims' changes files" in reason
+    assert "- app.py: " in reason
+
+
 @pytest.fixture
 def without_asdlc(tmp_path):
     """A repository whose main and history hold no document of asdlc's."""

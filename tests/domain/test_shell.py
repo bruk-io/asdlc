@@ -763,6 +763,24 @@ def named(remote="", refspecs=(), delete=False, tags=False, every_branch=False):
         ("-o ci.skip origin a", named("origin", ("a",))),
         ("--dry-run origin a", named("origin", ("a",))),
         ("-n origin a", named("origin", ("a",))),
+        ("--recurse-submodules check origin", named("origin")),
+        ("--recurse-submodules=check origin", named("origin")),
+        ("--no-recurse-submodules origin", named("origin")),
+        ("-fo ci.skip origin", named("origin")),
+        ("-uo ci.skip origin a", named("origin", ("a",))),
+        ("-foci.skip origin", named("origin")),
+        ("-oo origin", named("origin")),
+        ("--push-opt ci.skip origin", named("origin")),
+        ("--recurse-sub check origin", named("origin")),
+        ("--rece x --ex y origin", named("origin")),
+        ("--rep up", named("up")),
+        ("--rep=up", named("up")),
+        ("--al origin", named("origin", every_branch=True)),
+        ("--mirr", named(every_branch=True)),
+        ("--ta origin", named("origin", tags=True)),
+        ("--del origin old", named("origin", ("old",), delete=True)),
+        # git refuses a start that two options have, so none is read into it.
+        ("--re origin", named("origin")),
     ],
 )
 def test_what_the_words_of_a_push_name(words, found):
@@ -1446,3 +1464,37 @@ def test_a_push_after_a_case_in_a_substitution_is_judged(line):
 )
 def test_a_push_the_first_reading_misses_beside_one_it_finds_is_judged(line):
     assert push_folders(line) == ("", "d")
+
+
+@pytest.mark.parametrize(
+    ("words", "delete", "tags", "every_branch"),
+    [
+        ("--no-delete --delete", True, False, False),
+        ("--delete --no-delete -d", True, False, False),
+        ("-fd --no-delete", False, False, False),
+        ("--delete --no-d", True, False, False),
+        ("--no-tags --tags", False, True, False),
+        ("--all --no-mirror", False, False, True),
+        ("--mirror --no-all", False, False, True),
+        ("--all --no-all --mirror", False, False, True),
+    ],
+)
+def test_the_last_of_a_flag_and_its_negation_is_read(words, delete, tags, every_branch):
+    found = read_push(words.split())
+    assert (found.delete, found.tags, found.every_branch) == (
+        delete,
+        tags,
+        every_branch,
+    )
+
+
+@pytest.mark.parametrize(
+    ("words", "remote"),
+    [
+        ("--repo up --no-repo", ""),
+        ("--repo=up --no-repo --repo=fork", "fork"),
+        ("--no-repo --repo up", "up"),
+    ],
+)
+def test_no_repo_takes_back_the_repo_before_it(words, remote):
+    assert read_push(words.split()).remote == remote

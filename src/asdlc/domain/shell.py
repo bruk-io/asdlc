@@ -831,6 +831,7 @@ class ReadPush(NamedTuple):
     unknown: bool  # the folder cannot be worked out
     moved: bool  # a `cd`, `pushd` or `popd` changed where it runs
     at: int  # where its `push` word starts in the line as given
+    fed: bool = False  # `xargs` runs it, and adds words that are not on the line
 
 
 class _Where(NamedTuple):
@@ -1104,6 +1105,7 @@ def _add_push(command: _Command, reading: _Reading) -> None:
             tuple(words[at + 1 :]),
             *where,
             at=command.starts[skipped + at],
+            fed="xargs" in before,
         )
         reading.pushes.append(push)
 
@@ -1494,6 +1496,7 @@ class Push(NamedTuple):
 
     folder: str  # as `push_folder` gives it
     words: tuple[str, ...] | None  # None when only `push_folder` finds the push
+    fed: bool = False  # as in `ReadPush`
 
 
 def read_pushes(command: str, patterns: bool = True) -> tuple[ReadPush, ...]:
@@ -1535,7 +1538,7 @@ def _given(today: str | None, found: tuple[ReadPush, ...]) -> tuple[Push, ...]:
     """Put what `push_folder` gives and the pushes of a second reading together."""
     if len(found) == 1 and found[0].plain and found[0].dash_c != today:
         found = ()
-    given = [Push(push.dash_c, push.words) for push in found]
+    given = [Push(push.dash_c, push.words, push.fed) for push in found]
     if today is not None and all(push.folder != today for push in given):
         given.insert(0, Push(today, None))
     return tuple(sorted(given, key=lambda push: push.folder != today))
@@ -1561,7 +1564,19 @@ def commits_before_push(command: str) -> tuple[CommittedPush, ...]:
 
 
 # Options of `git push` that take the word after them.
-_PUSH_VALUES = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
+_PUSH_VALUES = (
+    *("-o", "--push-option", "--repo", "--receive-pack", "--exec"),
+    "--recurse-submodules",
+)
+# Every long option of `git push`: git takes any start of one that no other has.
+_PUSH_OPTIONS = (
+    *("--all", "--atomic", "--branches", "--delete", "--dry-run", "--exec"),
+    *("--follow-tags", "--force", "--force-if-includes", "--force-with-lease"),
+    *("--ipv4", "--ipv6", "--mirror", "--no-verify", "--porcelain", "--progress"),
+    *("--prune", "--push-option", "--quiet", "--receive-pack"),
+    *("--recurse-submodules", "--repo", "--set-upstream", "--signed", "--tags"),
+    *("--thin", "--verbose", "--verify"),
+)
 
 
 class PushSplit(NamedTuple):
@@ -1572,18 +1587,45 @@ class PushSplit(NamedTuple):
     repo: str  # what `--repo` names, or ""
 
 
+def _in_full(word: str) -> str:
+    """Write out a long option of `git push` that is cut short, its value kept.
+
+    `--dry-run` is left as written: the merge gate lets a dry run through, and
+    only the whole word, or `-n`, is taken for one.
+    """
+    name, equals, value = word.partition("=")
+    if not name.startswith("--") or name in _PUSH_OPTIONS:
+        return word
+    found = [option for option in _PUSH_OPTIONS if option.startswith(name)]
+    if len(found) != 1 or found == ["--dry-run"]:
+        return word
+    return f"{found[0]}{equals}{value}"
+
+
+def _ends_in_o(option: str) -> bool:
+    """Say whether a bundle of short options, such as `-fo`, takes the next word."""
+    # What follows the first `o` is its value, so only a last `o` has none yet.
+    return not option.startswith("--") and option.find("o") == len(option) - 1
+
+
 def split_push(words: Sequence[str]) -> PushSplit:
     """Split the words after `push` into the options and the rest."""
     options, rest, repo = [], [], ""
     left = iter(words)
     for word in left:
-        if word in _PUSH_VALUES:
+        option = _in_full(word)
+        if option in _PUSH_VALUES:
             value = next(left, "")
-            repo = value if word == "--repo" else repo
-        elif word.startswith("--repo="):
-            repo = word.removeprefix("--repo=")
-        elif word.startswith("-"):
-            options.append(word)
+            repo = value if option == "--repo" else repo
+        elif _negated(option) == "--repo":
+            options.append(option)
+            repo = ""
+        elif option.startswith("--repo="):
+            repo = option.removeprefix("--repo=")
+        elif option.startswith("-"):
+            options.append(option)
+            if _ends_in_o(option):
+                next(left, "")
         else:
             rest.append(word)
     return PushSplit(tuple(options), tuple(rest), repo)
@@ -1617,16 +1659,50 @@ def _refspecs(words: Sequence[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _negated(option: str) -> str:
+    """Give the long option that a `--no-` one takes back, or "".
+
+    It may be cut short, as long as no other option has the same start.
+    """
+    if not option.startswith("--no-"):
+        return ""
+    name = "--" + option.removeprefix("--no-")
+    names = [known for known in _PUSH_OPTIONS if known != "--no-verify"]
+    if name in names:
+        return name
+    found = [known for known in names if known.startswith(name)]
+    return found[0] if len(found) == 1 else ""
+
+
+def still_set(options: Sequence[str]) -> set[str]:
+    """Give what the options leave set, each `--no-` taking back what came before.
+
+    `-d` is given as `--delete` and `-n` as `--dry-run`. `--all` and `--branches`
+    are one switch in git, so the negation of either takes both back.
+    """
+    found: set[str] = set()
+    for option in options:
+        if taken := _negated(option):
+            same = {"--all", "--branches"}
+            found -= same if taken in same else {taken}
+        elif option == "-n":
+            found.add("--dry-run")
+        else:
+            found.add("--delete" if _short_delete(option) else option)
+    return found
+
+
 def read_push(words: Sequence[str]) -> PushWords:
     """Read what the words after `push` name.
 
     A dry run is read as the push it rehearses.
     """
     options, rest, repo = split_push(words)
+    given = still_set(options)
     return PushWords(
         remote=rest[0] if rest else repo,
         refspecs=_refspecs(rest[1:]),
-        delete="--delete" in options or any(map(_short_delete, options)),
-        tags="--tags" in options,
-        every_branch=bool({"--all", "--branches", "--mirror"} & set(options)),
+        delete="--delete" in given,
+        tags="--tags" in given,
+        every_branch=bool({"--all", "--branches", "--mirror"} & given),
     )

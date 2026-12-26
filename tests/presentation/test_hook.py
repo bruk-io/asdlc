@@ -4,8 +4,9 @@ import json
 
 import pytest
 
+from asdlc.domain.guard import Ruling, Verdict
 from asdlc.domain.merge import Act, Refusal, Why
-from asdlc.presentation.hook import merge_denial, unjudged_denial
+from asdlc.presentation.hook import merge_denial, push_denial
 
 
 @pytest.mark.parametrize("why", list(Why))
@@ -32,18 +33,39 @@ def test_a_refusal_for_an_unknown_repository_also_says_it_was_not_looked_up(why)
     )
 
 
-def test_a_branch_that_could_not_be_judged_is_denied_with_the_reason():
-    out = json.loads(
-        unjudged_denial("could not work out the change: fatal: no merge base")
-    )
+def _reason(denied=(), unread=()):
+    out = json.loads(push_denial(denied, unread))["hookSpecificOutput"]
+    assert out["hookEventName"] == "PreToolUse"
+    assert out["permissionDecision"] == "deny"
+    return out["permissionDecisionReason"]
 
-    assert out == {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": (
-                "asdlc guard: the branch was not pushed, because asdlc "
-                "could not work out the change: fatal: no merge base"
-            ),
-        }
-    }
+
+def test_a_push_denial_names_each_denied_branch_with_its_files():
+    def files(*paths):
+        return tuple(Ruling(path, Verdict.DENY, "not here") for path in paths)
+
+    said = _reason((("spec/a", files("app.py", "b.py")), ("plan/b", files("c.py"))))
+
+    first, second = said.split("\n\n")
+    assert "'spec/a'" in first
+    assert "- app.py: not here\n- b.py: not here" in first
+    assert "'plan/b'" in second
+    assert "- c.py: not here" in second
+
+
+def test_a_failed_diff_names_what_was_sent_and_says_what_to_do():
+    said = _reason(unread=(("typo", "could not work out: fatal: bad revision"),))
+
+    assert "'typo' was not pushed" in said
+    assert "its changes since main could not be read" in said
+    assert "Make the branch or fetch the history first" in said
+    assert "push as a command of its own" in said
+    assert "fatal: bad revision" in said
+
+
+def test_one_denial_holds_both_a_denied_branch_and_a_failed_diff():
+    denied = (("spec/a", (Ruling("app.py", Verdict.DENY, "not here"),)),)
+    said = _reason(denied, (("typo", "could not work out"),))
+
+    assert "'spec/a'" in said
+    assert "'typo'" in said
