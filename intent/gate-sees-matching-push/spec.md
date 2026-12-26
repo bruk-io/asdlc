@@ -62,9 +62,21 @@ From the code: not as a matching push. The gate reads neither `push.default` nor
 ### C1: A matching push that would move nothing on `main` is still refused
 - owner: asdlc-loop
 
-The intent's outcome says that each of its four commands is refused. Its first constraint says that a command which moves no `main` is not refused. Both cannot hold when the clone has no local `main`, or a local `main` with nothing the remote's lacks: a matching push then leaves the remote's `main` where it was. Telling the cases apart needs the gate to compare branches, and a commit made earlier on the same line would change the answer after it was given. Proposed: refuse by what the command asks for, as the gate does today for `git push origin main` with nothing to push, and accept that the constraint is not met in this case.
+The intent's outcome says that each of its four commands is refused. Its first constraint says that a command which moves no `main` is not refused. Both cannot hold when the clone has no local `main`, or a local `main` with nothing the remote's lacks: a matching push then leaves the remote's `main` where it was. Telling the cases apart needs the gate to compare branches, and a commit made earlier on the same line would change the answer after it was given.
+
+**Decided 2026-12-25 by an agent in the owner's place:** refuse by what the command asks for, and accept that the first constraint is not met in this case.
+
+Reason: the gate does the same today for `git push origin main` with nothing to push, and a commit earlier on the same line would change a comparison of branches after it was made. The main agent with a grant can still run it.
+
+Not taken: comparing the local `main` with the remote's and letting a matching push with nothing to add through.
 
 ### C2: A matching push set in git's configuration files stays unseen
 - owner: asdlc-loop
 
-The outcome names four commands, each of which says on the command line that it matches. A repository or a person with `push.default=matching`, or a wildcard or `:` in `remote.<name>.push`, moves `main` with a plain `git push`, and this spec does not refuse it. The same holds for a `-c remote.<name>.push` for a remote other than `origin` when the push names no remote. Proposed: leave these out of this work and capture them as their own intent, since seeing them means the gate reading git's configuration. The other choice is to add a requirement here.
+The outcome names four commands, each of which says on the command line that it matches. A repository or a person with `push.default=matching`, or a wildcard or `:` in `remote.<name>.push`, moves `main` with a plain `git push`, and this spec does not refuse it. The same holds for a `-c remote.<name>.push` for a remote other than `origin` when the push names no remote.
+
+**Decided 2026-12-25 by an agent in the owner's place:** leave a matching push set in configuration files out of this work, for an intent of its own.
+
+Reason: the intent's four commands all say on the command line that they match, and seeing the rest means the gate reading git's configuration.
+
+Not taken: adding a requirement for it here.
