@@ -1,6 +1,6 @@
 import pytest
 
-from asdlc.domain.shell import Part, parts, programs, push_folder
+from asdlc.domain.shell import Part, parts, programs, push_folder, push_folders
 
 
 @pytest.mark.parametrize(
@@ -298,3 +298,174 @@ def test_no_line_of_a_here_document_is_a_program(document):
 
 def test_a_here_document_that_is_never_closed_runs_to_the_end():
     assert programs("one <<EOF\nbody\ntwo") == ("one",)
+
+
+@pytest.mark.parametrize(
+    ("command", "folder"),
+    [
+        ("git push", ""),
+        ("git push origin spec/claims", ""),
+        ("git push -u origin HEAD", ""),
+        ("FOO=bar git push", ""),
+        ("just check && git push", ""),
+        ("git add -A; git commit -m x; git push", ""),
+        ("git -C /repo push", "/repo"),
+        ("git -C '/my repo' push origin main", "/my repo"),
+        ("git -c user.name=t -C /repo push", "/repo"),
+        ("git --no-pager push", ""),
+    ],
+)
+def test_a_push_found_today_is_the_one_folder(command, folder):
+    assert push_folders(command) == (folder,)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git status",
+        "git commit -m 'git push later'",
+        "echo git push",
+        "git log --oneline | grep push",
+        "git stash push",
+        "gh pr create",
+        "git -C /repo status",
+        "echo 'unclosed",
+        "",
+    ],
+)
+def test_a_command_that_is_not_a_push_has_no_folder(command):
+    assert push_folders(command) == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "(git push)",
+        "if true; then git push; fi",
+        "true & git push",
+        "time git push",
+        "env git push",
+    ],
+)
+@pytest.mark.parametrize(
+    ("push", "folder"), [("git push", ""), ("git -C /repo push", "/repo")]
+)
+def test_a_push_behind_shell_syntax_is_found(line, push, folder):
+    assert push_folders(line.replace("git push", push)) == (folder,)
+
+
+@pytest.mark.parametrize(
+    ("line", "folders"),
+    [
+        ("git -C a push; git -C b push", ("a", "b")),
+        ("git -C a push; (git -C b push)", ("a", "b")),
+        ("(git -C b push); git -C a push", ("a", "b")),
+        ("git push; (git push)", ("",)),
+        ("git -C a -C b push & true", ("b",)),
+    ],
+)
+def test_each_folder_of_a_line_is_given_once_and_todays_first(line, folders):
+    assert push_folders(line) == folders
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git push",
+        "A=1 B='x y' git push",
+        "git -C /repo push",
+        "A=1 git -C /repo push origin main",
+        "just check && git push 2>&1 | tail",
+        "git push -o 'a;b'",
+        "git -C 'a;b' push",
+        "A=$(date -u) git push",
+    ],
+)
+def test_one_plain_push_is_as_push_folder_reads_it(line):
+    found = push_folder(line)
+
+    assert push_folders(line) == (() if found is None else (found,))
+
+
+@pytest.mark.parametrize(
+    "line", ["git push -o 'a;b'", "git -C 'a;b' push", "A=$(date -u) git push"]
+)
+def test_a_plain_push_that_is_not_judged_today_still_is_not(line):
+    assert push_folders(line) == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "# (git push)",
+        "true # then git push",
+        "echo ';' git push",
+        "echo '; git push'",
+        "echo '|' git push",
+        "echo '| git push'",
+        "echo '&' git push",
+        "echo '& git push'",
+        "echo '(' git push",
+        "echo '(git push'",
+        "echo ')' git push",
+        "echo ') git push'",
+        r"echo \; env git push",
+        r"echo \| env git push",
+        r"echo \& git push",
+        r"echo \( git push",
+        r"echo \) git push",
+        "echo '$(git push)'",
+        r'echo "\$(git push)"',
+        r"echo \$\(git push\)",
+        "echo $'\\'; (git push)'",
+        "echo ${x:-; git push}",
+        "a=(git push)",
+        "a+=(\n  # it's\n  (git push)\n)",
+        'echo "one\n(git push)\n"',
+        'git commit -m "one\n\n(git push)\n"',
+        "cat <<'EOF'\n(git push)\nEOF",
+        "cat <<\\EOF\n(git push)\nEOF",
+        "git commit -m \"$(cat <<'EOF'\n(git push)\nEOF\n)\"",
+        "cat <<EOF\n(git push)",
+        "cat <<'END.TXT'\n(git push)\nEND.TXT",
+        "bash script.sh <<EOF\n(git push)\nEOF",
+        "bash -c true <<EOF\n(git push)\nEOF",
+        "bash <<A <<B\n(git push)\nA\ntrue\nB",
+        "(git push) 'unclosed",
+    ],
+)
+def test_text_is_not_taken_for_a_push(line):
+    assert push_folders(line) == ()
+
+
+@pytest.mark.parametrize("line", [r"echo \; git push", r"echo \| git push"])
+def test_what_todays_reading_takes_for_a_push_is_kept(line):
+    assert push_folders(line) == ("",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "bash <<EOF\n(git push)\nEOF",
+        "sh <<'EOF'\n(git push)\nEOF",
+        "zsh <<-EOF\n\t(git push)\n\tEOF",
+        "sudo bash -euo pipefail <<EOF\n(git push)\nEOF",
+        "bash -s one <<EOF && true\n(git push)\nEOF",
+        "git -c user.name=$(id -un) push",
+        "bash <<EOF\ngit push\nEOF",
+        "echo $((1<<n))\n(git push)",
+        "((x = 1<<n))\n(git push)",
+        "((git push) )",
+        'echo "$(git push)"',
+        "a=($(git push))",
+        "diff <(git push) b",
+    ],
+)
+def test_a_push_the_shell_runs_is_found(line):
+    assert push_folders(line) == ("",)
+
+
+def test_a_line_too_deep_to_read_keeps_todays_answer():
+    line = "git push; " + "$(" * 5000 + ")" * 5000
+
+    assert push_folders(line) == ("",)
