@@ -11,6 +11,7 @@ _WRITES = ("Edit", "Write", "NotebookEdit")
 _MERGING_TOOL = re.compile(
     r"__(merge_pull_request|enable_(pr|pull_request)_auto_?merge)$"
 )
+_WRITING_TOOL = re.compile(r"mcp__.*__(push_files|create_or_update_file|delete_file)")
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,47 @@ def read_gated_call(stream: TextIO) -> GatedCall | None:
         return None
     return GatedCall(
         "" if merges else command,
+        Path(payload.get("cwd") or "."),
+        payload.get("session_id") or "",
+        payload.get("agent_id") or "",
+    )
+
+
+@dataclass(frozen=True)
+class RepositoryWrite:
+    """A tool call that commits to a branch of a GitHub repository.
+
+    `branch` is empty when the call names none.
+    """
+
+    owner: str
+    repo: str
+    branch: str
+    cwd: Path
+    session: str
+    agent: str
+
+
+def read_repository_write(stream: TextIO) -> RepositoryWrite | None:
+    """Read a hook payload and give its write to GitHub; None for any other call.
+
+    A call with no `owner` or no `repo` names no repository, and is no write.
+
+    Raises:
+        json.JSONDecodeError: The stream did not hold the JSON a hook is sent.
+    """
+    payload = json.load(stream)
+    tool_input = payload.get("tool_input") or {}
+    owner, repo = tool_input.get("owner"), tool_input.get("repo")
+    if not _WRITING_TOOL.fullmatch(payload.get("tool_name") or ""):
+        return None
+    if not (owner and repo):
+        return None
+    branch = tool_input.get("branch")
+    return RepositoryWrite(
+        owner,
+        repo,
+        branch if isinstance(branch, str) else "",
         Path(payload.get("cwd") or "."),
         payload.get("session_id") or "",
         payload.get("agent_id") or "",

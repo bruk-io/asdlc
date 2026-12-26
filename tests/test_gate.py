@@ -6,6 +6,7 @@ And `command`, the script that chooses which asdlc it and the other hooks call.
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -22,9 +23,16 @@ def run_gate(
     command: str, cwd: Path, data: Path, hook: str = "merge"
 ) -> subprocess.CompletedProcess[str]:
     call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    return run_gate_on(json.dumps(call), data, hook)
+
+
+def run_gate_on(
+    given: str, data: Path, hook: str = "merge"
+) -> subprocess.CompletedProcess[str]:
+    """Run the gate on any input, with no command unless one is in `data`."""
     return subprocess.run(
         [str(GATE), hook],
-        input=json.dumps(call),
+        input=given,
         env=environment(data),
         capture_output=True,
         text=True,
@@ -119,6 +127,148 @@ def test_what_asdlc_answers_is_passed_on(repository, tmp_path_factory):
     assert (done.returncode, done.stdout) == (0, "hook run merge\n")
 
 
+def bash_call(line: str, cwd: Path, **others: object) -> dict:
+    return {
+        "cwd": str(cwd),
+        "tool_name": "Bash",
+        "tool_input": {"command": line},
+        **others,
+    }
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_words_outside_the_command_refuse_nothing(repository, tmp_path, hook):
+    repository = shutil.copytree(repository, tmp_path / "merge-push")
+    call = bash_call(
+        "ls",
+        repository,
+        transcript_path="/x/merge-push/t.jsonl",
+        tool_input={
+            "description": 'merge, push, "command": "git push"',
+            "command": "ls",
+        },
+    )
+
+    done = run_gate_on(json.dumps(call), tmp_path / "data", hook)
+
+    assert done.returncode == 0
+    assert "not checked" in json.loads(done.stdout)["systemMessage"]
+    # The same repository does refuse a push.
+    assert run_gate("git push", repository, tmp_path / "data", hook).returncode == 2
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge 5",
+        "git push",
+        "gh api repos/o/r/git/refs/heads/main",
+        "gh api graphql -f query='mutation { enablePullRequestAutoMerge }'",
+        'echo "a" && git push',
+        'echo "a\\" && git push',
+        "ls\n\tgit push",
+        "x" * 100_000 + ' "{[" git push',
+    ],
+    ids=["merge", "push", "refs", "auto-merge", "quote", "backslash", "lines", "long"],
+)
+def test_a_command_that_mentions_a_merge_or_push_is_refused(
+    repository, tmp_path_factory, hook, command
+):
+    done = run_gate(command, repository, tmp_path_factory.mktemp("data"), hook)
+
+    assert done.returncode == 2
+
+
+def test_git_refs_is_found_when_its_slash_is_escaped(repository, tmp_path_factory):
+    call = bash_call("gh api repos/o/r/git/refs/heads/main", repository)
+    given = json.dumps(call).replace("git/refs", "git\\/refs")
+    assert "git\\/refs" in given
+
+    done = run_gate_on(given, tmp_path_factory.mktemp("data"))
+
+    assert done.returncode == 2
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_the_words_are_matched_in_their_own_letter_case(
+    repository, tmp_path_factory, hook
+):
+    data = tmp_path_factory.mktemp("data")
+
+    done = run_gate("cat .git/MERGE_HEAD", repository, data, hook)
+
+    assert done.returncode == 0
+
+
+@pytest.mark.parametrize("indent", [None, 2], ids=["one-line", "many-lines"])
+def test_only_the_tool_inputs_own_command_is_read(repository, tmp_path_factory, indent):
+    call = bash_call(
+        "ls",
+        repository,
+        command="git push",
+        other={"tool_name": "merge", "tool_input": {"command": "git push"}},
+        tool_input={
+            "nested": {"command": "git push"},
+            "list": [{"command": "git push"}, "]}", 1],
+            "command": "ls",
+        },
+    )
+
+    done = run_gate_on(json.dumps(call, indent=indent), tmp_path_factory.mktemp("data"))
+
+    assert done.returncode == 0
+
+
+def test_an_empty_command_is_read(repository, tmp_path_factory):
+    call = bash_call("", repository, transcript_path="/x/merge/t.jsonl")
+
+    done = run_gate_on(json.dumps(call), tmp_path_factory.mktemp("data"))
+
+    assert done.returncode == 0
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "mcp__github__merge_pull_request",
+        "mcp__github__enable_pr_auto_merge",
+        "mcp__github__enable_pull_request_automerge",
+    ],
+)
+def test_a_tool_that_merges_is_refused_for_its_name(repository, tmp_path_factory, tool):
+    call = {"cwd": str(repository), "tool_name": tool, "tool_input": {"number": 5}}
+
+    done = run_gate_on(json.dumps(call), tmp_path_factory.mktemp("data"))
+
+    assert done.returncode == 2
+
+
+def cut_off(call: dict) -> str:
+    return json.dumps(call)[:-3]
+
+
+def without_tool_name(call: dict) -> str:
+    return json.dumps({key: call[key] for key in call if key != "tool_name"})
+
+
+def without_command(call: dict) -> str:
+    return json.dumps({**call, "tool_input": {}})
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("unread", [cut_off, without_tool_name, without_command])
+@pytest.mark.parametrize(("folder", "status"), [("merge", 2), ("notes", 0)])
+def test_an_input_that_cannot_be_read_is_judged_whole(
+    repository, tmp_path_factory, hook, unread, folder, status
+):
+    call = bash_call("ls", repository, transcript_path=f"/x/{folder}/t.jsonl")
+
+    done = run_gate_on(unread(call), tmp_path_factory.mktemp("data"), hook)
+
+    assert done.returncode == status
+
+
 def hooks_before_bash() -> list[dict]:
     registered = json.loads((GATE.parents[1] / "hooks" / "hooks.json").read_text())
     entries = registered["hooks"]["PreToolUse"]
@@ -129,6 +279,20 @@ def test_every_hook_before_a_tool_goes_through_the_gate_and_blocks_on_failure():
     for hook in hooks_before_bash():
         assert hook["command"].startswith('"${CLAUDE_PLUGIN_ROOT}/scripts/run-gate" ')
         assert hook["onFailure"] == "block"
+
+
+def test_the_guard_has_one_handler_before_bash_and_it_has_no_filter():
+    registered = json.loads((GATE.parents[1] / "hooks" / "hooks.json").read_text())
+    guards = [
+        (entry["matcher"], hook)
+        for entry in registered["hooks"]["PreToolUse"]
+        for hook in entry["hooks"]
+        if hook["command"].endswith('/run-gate" guard')
+    ]
+
+    [(matcher, hook)] = guards
+    assert matcher == "Bash"
+    assert "if" not in hook
 
 
 def test_the_hooks_module_stands_above_no_hook_that_judges_a_tool():

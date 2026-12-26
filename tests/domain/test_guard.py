@@ -6,6 +6,7 @@ from asdlc.domain.guard import (
     guard,
     plan_branch,
     prerequisite,
+    reports_missing,
     rule,
     uses_asdlc,
     waiting,
@@ -367,3 +368,18 @@ def test_an_intents_plan_starts_its_own_branch_anywhere_else(current):
 def test_a_tasks_plan_is_on_the_tasks_branch_from_a_change_branch_too():
     branch = plan_branch("claims", "01-endpoint", "change/claims")
     assert branch == "task/claims/01-endpoint"
+
+
+@pytest.mark.parametrize(
+    ("named", "used", "reported"),
+    [
+        (True, True, True),
+        (True, False, True),
+        (False, True, True),
+        (False, False, False),
+    ],
+)
+def test_a_missing_branch_is_reported_when_named_or_when_asdlc_is_used(
+    named, used, reported
+):
+    assert reports_missing(named, used) is reported
