@@ -845,7 +845,7 @@ def test_a_merge_that_conflicts_is_left_and_its_files_are_listed(remote):
     run_git(remote, "switch", "-q", "task/claims/01-endpoint")
     assert (git.merging(remote), git.conflicts(remote)) == (False, ())
 
-    assert git.merge(remote, "main~1") is False
+    assert git.merge(remote, "main~1").ok is False
     assert (git.merging(remote), git.conflicts(remote)) == (True, ("api/status.py",))
 
     (remote / "api" / "status.py").write_text("status = 'both'\n")
@@ -854,7 +854,7 @@ def test_a_merge_that_conflicts_is_left_and_its_files_are_listed(remote):
     run_git(remote, "commit", "-q", "--no-edit")
     assert git.merging(remote) is False
 
-    assert git.merge(remote, "main") is True
+    assert git.merge(remote, "main").ok is True
     assert (remote / "README.md").is_file()
     assert run_git(remote, "status", "--porcelain") == ""
 
@@ -1313,7 +1313,7 @@ def test_a_merge_that_prints_a_name_that_is_not_utf_8_gives_false(repository):
     stage_bad_name(repository, "ours\n")
     run_git(repository, "commit", "-q", "-m", "ours")
 
-    assert git.merge(repository, "other") is False
+    assert git.merge(repository, "other").ok is False
 
 
 def test_local_branches_and_tags_are_named_in_full_when_they_share_a_name(repository):
@@ -1383,6 +1383,19 @@ def test_a_switch_that_leaves_a_name_out_is_ok_and_says_so_with_the_bytes_replac
     assert git.switch_back(remote, "main") is True
     assert git.switch_back(remote, main) is True
     assert git.position(remote) == main
+
+
+def test_a_merge_that_cannot_create_a_file_is_not_ok_and_leaves_no_merge(
+    remote, unwritable
+):
+    unwritable()
+    run_git(remote, "fetch", "-q", "origin")
+    commit_files(remote, {"mine.py": "mine = 1\n"}, "mine")
+
+    merged = git.merge(remote, "origin/main")
+
+    assert (merged.ok, merged.out, git.merging(remote)) == (False, "", False)
+    assert "unable to create file api/caf\ufffd.py" in merged.err
 
 
 @pytest.mark.parametrize(

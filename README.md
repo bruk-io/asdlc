@@ -139,7 +139,7 @@ Try them on the worked example: `uv run asdlc requirement list --all --root exam
 
 It starts nothing in a checkout with uncommitted changes, when git cannot say what is uncommitted, with no remote, with a `gh` that cannot reach the pull requests, or with no checks on `main`. When it fails part way, it puts the checkout back and takes its branch off the remote, or says that the branch is left there. When two clones start one task at once, one push wins and the other start is undone.
 
-`asdlc task start --resume <slug>/<task>` picks up a started task, from this clone or another. It moves the checkout to the branch as the remote has it, opens a draft pull request when there is none, and makes a ready one a draft again. Local work is kept and the remote's branch merged into it; on a conflict it prints the files, exits 1 and leaves the merge for you to commit before running it again.
+`asdlc task start --resume <slug>/<task>` picks up a started task, from this clone or another. It moves the checkout to the branch as the remote has it, opens a draft pull request when there is none, and makes a ready one a draft again. Local work is kept and the remote's branch merged into it; on a conflict it prints the files, exits 1 and leaves the merge for you to commit before running it again. A resume whose merge cannot create a file is refused, and can leave files uncommitted.
 
 The checks are the command lines in `.asdlc/checks` on the remote's `main`, one to a line, with `#` for a comment. They are what a task has to pass before its pull request is marked ready. In this repository the file holds one line, `just check`. `asdlc task stop` runs them, and no task is started without them.
 

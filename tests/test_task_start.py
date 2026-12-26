@@ -1062,7 +1062,11 @@ def test_when_git_will_not_make_the_merge_the_checkout_is_put_back(
     git(remote, "config", "user.useConfigOnly", "true")
     before = everything(remote, gh)
 
-    failed(resume(remote), "git would not merge", "user.name and user.email")
+    done = resume(remote)
+
+    # git's own message comes first, and then the reason.
+    failed(done, "auto-detection is disabled", "git would not merge")
+    failed(done, "What stopped it is what git said", "user.name and user.email")
 
     # No merge is left to finish, so this is a failure like any other.
     assert everything(remote, gh) == before
@@ -1339,3 +1343,71 @@ def test_a_submodule_left_at_another_commit_refuses_nothing(remote, gh):
 
     assert done.exit_code == 0, done.output
     assert git(remote, "status", "--porcelain") == " M inner\n"
+
+
+def test_a_merge_git_will_not_make_for_an_untracked_file_says_what_git_said(remote, gh):
+    both_sides(remote, gh, {"mine.py": "mine = 1\n"}, WORK)
+    hook = remote / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nmkdir -p api\necho hook > api/status.py\n")
+    hook.chmod(0o755)
+
+    done = resume(remote)
+
+    failed(done, "would be overwritten by merge", "git would not merge")
+    failed(done, "What stopped it is what git said")
+    assert on(remote) == "main"
+
+
+def unmergeable(remote, gh, unwritable) -> None:
+    """Give the task a commit on each side, the remote's bringing in the bad name.
+
+    It brings `other.py` too, which git can create. `api/keep` is committed here
+    as well, so that a switch to the local branch leaves `api/` alone.
+    """
+    both_sides(remote, gh, {"api/keep": "keep\n"}, {"other.py": "theirs\n"})
+    unwritable(BRANCH)
+
+
+def left_a_draft(done, remote, gh) -> None:
+    ran_without_traceback(done)
+    failed(done, "unable to create file api/caf\ufffd.py", "other.py")
+    failed(done, "git could not create a file as it merged", "left a draft")
+    assert [row["draft"] for row in held_pulls(gh)] == [True]
+    assert not (remote / ".git" / "MERGE_HEAD").exists()
+
+
+@pytest.mark.parametrize("pull", ["ready", "none", "in parallel"])
+def test_a_merge_that_cannot_create_a_file_is_refused_and_says_what_is_left(
+    remote, gh, unwritable, pull: str
+):
+    unmergeable(remote, gh, unwritable)
+    write_pulls(gh, *([pull_row(BRANCH, 1, draft=False)] if pull != "none" else []))
+    if pull == "in parallel":
+        git(remote, "config", "checkout.workers", "2")
+        git(remote, "config", "checkout.thresholdForParallelism", "1")
+    mine = commit(remote, BRANCH)
+    theirs = commit(origin(remote), BRANCH)
+
+    done = resume(remote)
+
+    left_a_draft(done, remote, gh)
+    assert (commit(remote, BRANCH), commit(origin(remote), BRANCH)) == (mine, theirs)
+    assert on(remote) == "main"
+    assert "could not put" not in done.stderr
+    assert git(remote, "status", "--porcelain") == "?? other.py\n"
+
+
+def test_when_the_checkout_cannot_go_back_after_such_a_merge_it_stays_on_the_task(
+    remote, gh, unwritable
+):
+    unmergeable(remote, gh, unwritable)
+    commit_files(remote, {"other.py": "main's\n"}, "main tracks it")
+    mine = commit(remote, BRANCH)
+
+    done = resume(remote)
+
+    left_a_draft(done, remote, gh)
+    assert (on(remote), commit(remote, BRANCH)) == (BRANCH, mine)
+    assert "could not put the checkout back on 'main'" in done.stderr
+    assert f"could not put '{BRANCH}'" not in done.stderr
