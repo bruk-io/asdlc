@@ -396,12 +396,24 @@ def has_branch(root: Path, branch: str) -> bool:
     return _git(root, "rev-parse", "--verify", "--quiet", branch) is not None
 
 
-def changed_since(root: Path, ref: str, branch: str = "HEAD") -> tuple[str, ...]:
-    """List the files a branch changed since it left `ref`."""
-    listed = (
-        _git(root, "diff", "--name-only", "--no-renames", f"{ref}...{branch}") or ""
+def changed_since(
+    root: Path, ref: str, branch: str = "HEAD"
+) -> tuple[tuple[str, ...], str | None]:
+    """List the files a branch changed since it left `ref`, or say why it cannot.
+
+    The second value is None when `git diff` exited 0. When it exited non-zero it
+    is what git printed on stderr, which can be empty, and there are no files. An
+    empty answer is a branch that changes nothing when the second value is None.
+    """
+    done = subprocess.run(
+        ["git", "-C", str(root), "diff", "--name-only", "--no-renames"]
+        + [f"{ref}...{branch}"],
+        capture_output=True,
+        text=True,
     )
-    return tuple(line for line in listed.split("\n") if line)
+    if done.returncode != 0:
+        return (), done.stderr.strip()
+    return tuple(line for line in done.stdout.split("\n") if line), None
 
 
 def file_at(root: Path, ref: str, path: str) -> str | None:
