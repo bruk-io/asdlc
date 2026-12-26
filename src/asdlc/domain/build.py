@@ -779,17 +779,17 @@ def plan_only(
 
 
 def faults(
-    size: str, commits: Sequence[Commit], slug: str, task: str
+    size: str, has_plan: bool, commits: Sequence[Commit], slug: str, task: str
 ) -> tuple[Fault, ...]:
     """List the commits that break a rule about what a commit may hold.
 
     The intent's plan changes only in a commit with code, and a task of size 8
-    starts with a commit of its own plan alone. `commits` are as `plan_only` has
-    them.
+    starts with a commit of its own plan alone, unless `has_plan` says main has
+    that plan already. `commits` are as `plan_only` has them.
     """
     work = _after_start(commits, f"{slug}/{task}")
     found = []
-    if size == "8" and work and work[0].files != _own_plan(slug, task):
+    if size == "8" and not has_plan and work and work[0].files != _own_plan(slug, task):
         rule = (
             "is the first after the start of a task of size 8, and is not its own "
             "plan alone"

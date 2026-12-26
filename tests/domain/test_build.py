@@ -976,8 +976,9 @@ WITH_CODE = Commit("f6", "depart", ("intent/claims/plan.md", "ui/panel.py"))
 BEGUN = Commit("a1", "Start task claims/02-panel", ())
 
 
-def at_fault(size: str, *commits: Commit) -> list[Commit]:
-    return [one.commit for one in faults(size, commits, "claims", "02-panel")]
+def at_fault(size: str, *commits: Commit, has_plan: bool = False) -> list[Commit]:
+    found = faults(size, has_plan, commits, "claims", "02-panel")
+    return [one.commit for one in found]
 
 
 @pytest.mark.parametrize(
@@ -993,6 +994,21 @@ def at_fault(size: str, *commits: Commit) -> list[Commit]:
 )
 def test_the_commits_that_break_a_rule(size, commits, expected):
     assert at_fault(size, *commits) == expected
+
+
+@pytest.mark.parametrize(
+    ("has_plan", "commits", "expected"),
+    [
+        (False, (BEGUN, CODE), [CODE]),
+        (True, (BEGUN, CODE), []),
+        (True, (BEGUN, INTENT_PLAN), [INTENT_PLAN]),
+        (True, (BEGUN, CODE, INTENT_PLAN), [INTENT_PLAN]),
+    ],
+)
+def test_a_plan_on_main_lets_a_task_of_size_8_start_with_code(
+    has_plan, commits, expected
+):
+    assert at_fault("8", *commits, has_plan=has_plan) == expected
 
 
 @pytest.mark.parametrize(
@@ -1017,7 +1033,7 @@ def test_code_that_only_a_merge_commit_holds_is_not_a_plan_alone():
 
 
 def test_a_commit_at_fault_is_named_with_its_rule():
-    [fault] = faults("2", (INTENT_PLAN,), "claims", "02-panel")
+    [fault] = faults("2", False, (INTENT_PLAN,), "claims", "02-panel")
 
     assert named(fault).startswith("commit e5 'replan' changes the intent's plan.md")
 

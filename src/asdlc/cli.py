@@ -1837,7 +1837,7 @@ def _faults(
     span = f"{git.REMOTE_MAIN}..HEAD"
     made = tuple(build.Commit(*row) for row in git.commits(root, span))
     local = {row[0] for row in git.commits(root, f"{expected}..HEAD")}
-    found = build.faults(task.size, made, task.slug, task.name)
+    found = build.faults(task.size, task.has_plan, made, task.slug, task.name)
     refused = [build.named(one) for one in found if one.commit.id in local]
     if refused:
         raise _fail(
