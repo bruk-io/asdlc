@@ -26,9 +26,11 @@ one does.
 """
 
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
+
+from asdlc.domain.shell import PushWords
 
 
 class Verdict(StrEnum):
@@ -56,6 +58,28 @@ class PushedRef:
     source: str
     branch: str
     destination: str
+
+
+@dataclass(frozen=True)
+class PushFacts:
+    """What the words of a push do not say, as read from the repository.
+
+    A remote is keyed by its name and a branch by its short name. A key that is
+    not set is left out, and an unset `push.default` or `remote.pushDefault` is "".
+    """
+
+    current: str  # the checked-out branch, or "" on a detached HEAD
+    branches: frozenset[str] = frozenset()  # the local branches
+    tags: frozenset[str] = frozenset()  # the local tags
+    only_remote: str = ""  # the remote's name when there is exactly one
+    # Each remote's branches, as its remote-tracking refs.
+    remote_branches: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    remote_push: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    push_default: str = ""  # `push.default`
+    remote_push_default: str = ""  # `remote.pushDefault`
+    branch_push_remote: Mapping[str, str] = field(default_factory=dict)
+    branch_remote: Mapping[str, str] = field(default_factory=dict)
+    branch_merge: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -283,6 +307,191 @@ def guard(
     """List every path a branch should not change freely: the denials and the marks."""
     rulings = (rule(branch, path, on_main) for path in paths)
     return tuple(ruling for ruling in rulings if ruling.verdict is not Verdict.ALLOW)
+
+
+_HEADS = "refs/heads/"
+_HEAD_NAMES = ("HEAD", "@")
+
+
+def _remote(words: PushWords, facts: PushFacts) -> str:
+    """Name the remote a push goes to, as git chooses it."""
+    return (
+        words.remote
+        or facts.branch_push_remote.get(facts.current)
+        or facts.remote_push_default
+        or facts.branch_remote.get(facts.current)
+        or facts.only_remote
+        or "origin"
+    )
+
+
+def _local_branch(source: str, facts: PushFacts) -> str:
+    """Give the local branch a source names, or "" when it names none."""
+    if source in _HEAD_NAMES:
+        return facts.current
+    for prefix in ("", "heads/", _HEADS):
+        name = source.removeprefix(prefix)
+        if source.startswith(prefix) and name in facts.branches:
+            return name
+    return ""
+
+
+def _is_tag(source: str, facts: PushFacts) -> bool:
+    if source.startswith("refs/tags/"):
+        return True
+    return source.removeprefix("tags/") in facts.tags
+
+
+def _qualified(destination: str, source: str, remote: str, facts: PushFacts) -> str:
+    """Make a destination written after `:` a full ref, as git does."""
+    if destination.startswith("refs/"):
+        return destination
+    name = destination.removeprefix("heads/")
+    if name in facts.remote_branches.get(remote, frozenset()):
+        return _HEADS + name
+    if not _local_branch(source, facts) and _is_tag(source, facts):
+        return f"refs/tags/{destination}"
+    return _HEADS + destination
+
+
+def _to_itself(source: str, branch: str) -> PushedRef:
+    return PushedRef(source, branch, _HEADS + branch)
+
+
+def _current(source: str, facts: PushFacts) -> tuple[PushedRef, ...]:
+    """Send the checked-out branch to the same name; nothing on a detached HEAD."""
+    return (_to_itself(source, facts.current),) if facts.current else ()
+
+
+def _to_upstream(source: str, branch: str, remote: str, facts: PushFacts) -> PushedRef:
+    """Send a branch to its upstream's name, or to its own when it has none."""
+    merge = facts.branch_merge.get(branch)
+    if not merge:
+        return _to_itself(source, branch)
+    return PushedRef(source, branch, _qualified(merge, source, remote, facts))
+
+
+def _matched(pattern: str, name: str) -> str | None:
+    """Give what the `*` of a pattern stands for in a name; None when no match."""
+    before, _, after = pattern.partition("*")
+    fits = len(name) >= len(before) + len(after)
+    if not (fits and name.startswith(before) and name.endswith(after)):
+        return None
+    return name[len(before) : len(name) - len(after)]
+
+
+def _matching(remote: str, facts: PushFacts) -> tuple[PushedRef, ...]:
+    """Send each local branch the remote also has."""
+    both = facts.branches & facts.remote_branches.get(remote, frozenset())
+    return tuple(_to_itself(branch, branch) for branch in sorted(both))
+
+
+def _each_matched(
+    source: str, destination: str, facts: PushFacts
+) -> tuple[PushedRef, ...]:
+    """Send each local branch a `*` pattern matches."""
+    found: list[PushedRef] = []
+    for branch in sorted(facts.branches):
+        middle = _matched(source, _HEADS + branch)
+        if middle is not None:
+            to = destination.replace("*", middle, 1)
+            found.append(PushedRef(_HEADS + branch, branch, to))
+    return tuple(found)
+
+
+def _mapped(branch: str, remote: str, facts: PushFacts) -> str | None:
+    """Give where `remote.<name>.push` maps a branch written by its name.
+
+    As git does, a value maps it only when its source is the full ref, or a
+    pattern that matches the full ref, and it has a destination.
+    """
+    ref = _HEADS + branch
+    for value in facts.remote_push.get(remote, ()):
+        source, _, destination = value.removeprefix("+").rpartition(":")
+        if not source or not destination:
+            continue
+        if source == ref:
+            return destination
+        if "*" in source and (middle := _matched(source, ref)) is not None:
+            return destination.replace("*", middle, 1)
+    return None
+
+
+def _of_refspec(
+    refspec: str, remote: str, facts: PushFacts, written: bool
+) -> tuple[PushedRef, ...]:
+    """Give what one refspec sends.
+
+    It is `written` on the line, or else a value of `remote.<name>.push`, which
+    maps no branch a second time.
+    """
+    if refspec.startswith("^"):  # it only leaves refs out
+        return ()
+    if refspec == ":":
+        return _matching(remote, facts)
+    source, colon, destination = refspec.rpartition(":")
+    if not colon:
+        source, destination = refspec, ""
+    if "*" in source:
+        return _each_matched(source, destination or source, facts)
+    if colon:
+        if not source or not destination:  # a deletion, or git refuses it
+            return ()
+        to = _qualified(destination, source, remote, facts)
+        return (PushedRef(source, _local_branch(source, facts), to),)
+    if source in _HEAD_NAMES:
+        return _current(source, facts)
+    branch = _local_branch(source, facts)
+    if not branch:
+        if _is_tag(source, facts):
+            return ()
+        # Kept, so that its diff fails or git's own reading of it is judged.
+        to = source if source.startswith("refs/") else _HEADS + source
+        return (PushedRef(source, "", to),)
+    if written:
+        mapped = _mapped(branch, remote, facts)
+        if mapped is not None:
+            to = _qualified(mapped, source, remote, facts)
+            return (PushedRef(source, branch, to),)
+        if facts.push_default == "upstream":
+            return (_to_upstream(source, branch, remote, facts),)
+    return (_to_itself(source, branch),)
+
+
+def _by_default(remote: str, facts: PushFacts) -> tuple[PushedRef, ...]:
+    """Give what `push.default` sends for a push with no refspec."""
+    if facts.push_default == "matching":
+        return _matching(remote, facts)
+    if facts.push_default == "nothing" or not facts.current:
+        return ()
+    if facts.push_default in ("upstream", "tracking"):
+        return (_to_upstream(facts.current, facts.current, remote, facts),)
+    return _current(facts.current, facts)
+
+
+def sent(words: PushWords, facts: PushFacts) -> tuple[PushedRef, ...]:
+    """List the refs a push sends, by git's rules, for `judged`.
+
+    A deletion and a tag sent under its own name move no branch, and are left
+    out.
+    """
+    if words.delete:
+        return ()
+    if words.every_branch:
+        return tuple(_to_itself(name, name) for name in sorted(facts.branches))
+    remote = _remote(words, facts)
+    refspecs, written = words.refspecs, True
+    if not refspecs:
+        if words.tags:
+            return ()
+        refspecs, written = facts.remote_push.get(remote, ()), False
+        if not refspecs:
+            return _by_default(remote, facts)
+    return tuple(
+        ref
+        for refspec in refspecs
+        for ref in _of_refspec(refspec, remote, facts, written)
+    )
 
 
 def judged(refs: tuple[PushedRef, ...]) -> tuple[Judged, ...]:
