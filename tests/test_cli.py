@@ -23,6 +23,7 @@ from tests.conftest import (
     dangling,
     folder,
     git,
+    narrow_clone,
     not_utf8,
     pull_row,
     ran_without_traceback,
@@ -430,6 +431,32 @@ def test_no_repository_is_status_4(tmp_path):
     done = run("branch", "check", "--root", tmp_path)
     assert done.exit_code == 4
     assert "not a git repository with a main branch" in done.stderr
+
+
+def cut_from_main(remote) -> Path:
+    """Give a `--depth 1` clone on a branch that has no merge base with main."""
+    clone = narrow_clone(remote, "depth-1")
+    git(clone, "switch", "-q", "-c", "spec/claims")
+    commit_files(clone, {"app.py": "1\n"}, "code")
+    seeder = remote.parent / "seeder"
+    commit_files(seeder, {"newer.txt": "newer\n"}, "main moves on")
+    git(seeder, "push", "-q", "origin", "main")
+    git(clone, "fetch", "-q", "--depth", "1", "origin")
+    return clone
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",), ("-q",)])
+def test_branch_check_refuses_when_the_diff_fails(remote, flags):
+    done = run("branch", "check", *flags, "--root", cut_from_main(remote))
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "what 'spec/claims' changes against origin/main" in done.stderr
+    assert "no merge base" in done.stderr
+
+
+def test_branch_check_passes_a_branch_that_changes_nothing(repository):
+    git(repository, "switch", "-q", "-c", "spec/claims")
+    done = run("branch", "check", "--root", repository)
+    assert (done.exit_code, done.stdout, done.stderr) == (0, "", "")
 
 
 def test_branch_new_starts_a_branch_and_prints_its_name(repository):
