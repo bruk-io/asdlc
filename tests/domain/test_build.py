@@ -101,6 +101,23 @@ def test_a_push_that_did_not_make_the_branch_claimed_nothing(flag, summary):
     assert claimed(pushed(flag, summary), BRANCH) is False
 
 
+FLAGS = ["*", " ", "=", "!", "+", ""]
+
+
+def answered(flag: str) -> str:
+    return pushed(flag, "a summary") if flag else "To /somewhere/origin.git\nDone\n"
+
+
+@pytest.mark.parametrize("flag", FLAGS)
+def test_with_no_expected_commit_only_a_new_branch_is_a_claim(flag):
+    assert claimed(answered(flag), BRANCH) is (flag == "*")
+
+
+@pytest.mark.parametrize("flag", FLAGS)
+def test_with_an_expected_commit_only_a_fast_forward_is_a_claim(flag):
+    assert claimed(answered(flag), BRANCH, "abc123") is (flag == " ")
+
+
 def test_a_push_that_printed_no_line_for_the_branch_claimed_nothing():
     assert claimed("", BRANCH) is False
     assert claimed("To /somewhere/origin.git\nDone\n", BRANCH) is False
@@ -164,6 +181,25 @@ def test_a_refused_push_with_no_answer_after_does_not_blame_another_start():
         f"the remote refused the push of '{BRANCH}', so claims/01-endpoint is "
         "not started. The remote could not be asked about the branch, so it "
         "could not be checked whether another start claimed the task"
+    )
+
+
+@pytest.mark.parametrize("expected", ["", "abc123"], ids=["new", "kept"])
+@pytest.mark.parametrize("flag", FLAGS)
+def test_each_answer_to_a_lost_push_has_its_reason(flag, expected):
+    reason = lost_claim("claims/01-endpoint", flag, (), "def456", expected)
+    if flag in ("=", "!"):
+        assert reason.startswith("another start claimed claims/01-endpoint first")
+    else:
+        assert reason.startswith(f"the push did not make '{BRANCH}' on the remote")
+
+
+@pytest.mark.parametrize("held", ["abc123", ""], ids=["unmoved", "gone"])
+def test_a_refused_push_of_a_kept_branch_no_start_moved_is_the_remote_refusing(held):
+    reason = lost_claim("claims/01-endpoint", "!", (), held, "abc123")
+    assert reason == (
+        f"the remote refused the push of '{BRANCH}', so claims/01-endpoint is "
+        "not started"
     )
 
 
@@ -1174,3 +1210,36 @@ def test_an_unreadable_document_is_asked_after_the_remote_and_its_main():
     for changes in ({"remote": False}, {"main": False}):
         with_one = decide_each(unreadable_documents=unread, **changes)
         assert with_one == decide_each(**changes)
+
+
+PLAN_MERGE = (
+    f"Merge pull request #4 from owner/{BRANCH}",
+    ("intent/claims/tasks/01-endpoint/plan.md",),
+)
+
+
+def test_a_start_of_a_kept_branch_expects_it_where_it_was_read():
+    decided = decide(
+        merges=(PLAN_MERGE,),
+        branches=frozenset({"main", BRANCH}),
+        spent=frozenset({"main", BRANCH}),
+        tip="abc123",
+    )
+    assert isinstance(decided, Start)
+    assert decided.expected == "abc123"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        # The old branch is left here alone: the remote's was deleted.
+        {"merges": (PLAN_MERGE,), "spent": frozenset({"main", BRANCH})},
+        {"merges": (PLAN_MERGE,)},
+    ],
+    ids=["never started", "left here", "deleted"],
+)
+def test_a_start_of_a_branch_the_remote_has_not_expects_to_make_it(changes):
+    decided = decide(**changes)
+    assert isinstance(decided, Start)
+    assert decided.expected == ""
