@@ -1363,6 +1363,71 @@ def test_eval_new_writes_a_case_from_a_merged_pull_request(remote, gh):
     assert (again.exit_code, "there already" in again.stderr) == (1, True)
 
 
+UNFETCHED = "could not fetch from the remote, so this is as of the last fetch"
+
+
+def _case_checks(root: Path) -> list[str]:
+    """Read the check lines of the case `eval new` wrote as `fix-a`."""
+    return tomllib.loads((root / ".asdlc/evals/fix-a.toml").read_text())["checks"]
+
+
+def _push_no_checks(remote: Path) -> str:
+    """Remove `.asdlc/checks` from main, push that, and return the commit."""
+    git(remote, "rm", "-q", ".asdlc/checks")
+    git(remote, "commit", "-q", "-m", "no checks")
+    git(remote, "push", "-q", "origin", "main")
+    return git(remote, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("checks_before", ["none", "old"])
+def test_eval_new_fetches_before_it_reads_the_checks(remote, gh, checks_before):
+    if checks_before == "none":
+        stale = _push_no_checks(remote)
+    else:
+        stale = git(remote, "rev-parse", "HEAD").strip()
+    _merged_fix(remote)
+    git(remote, "update-ref", "refs/remotes/origin/main", stale)
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert _case_checks(remote) == ["true"]
+
+
+def test_eval_new_with_no_remote_reads_the_local_main_and_does_not_warn(remote, gh):
+    _merged_fix(remote)
+    git(remote, "remote", "remove", "origin")
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert _case_checks(remote) == ["true"]
+    assert "could not fetch from the remote" not in done.stderr
+
+
+def test_eval_new_goes_on_with_what_was_last_fetched_when_the_fetch_fails(remote, gh):
+    _merged_fix(remote)
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 0, done.output
+    assert _case_checks(remote) == ["true"]
+    assert UNFETCHED in done.stderr
+
+
+def test_eval_new_still_refuses_when_the_fetch_fails_with_no_checks(remote, gh):
+    _push_no_checks(remote)
+    git(remote, "remote", "set-url", "origin", str(remote.parent / "gone.git"))
+
+    done = run("eval", "new", "fix-a", "--pr", 7, "--root", remote)
+
+    assert done.exit_code == 1
+    assert "main has no .asdlc/checks" in done.stderr
+    assert UNFETCHED in done.stderr
+    assert not (remote / ".asdlc/evals/fix-a.toml").exists()
+
+
 def test_eval_new_prints_the_path_as_json(remote, gh):
     _merged_fix(remote)
 
