@@ -12,6 +12,16 @@
 #      first on PATH. An eval run's sandbox cannot read the data folder, and it can
 #      read this one.
 #
+# The session's folder is asdlc-<session id>, with a marker, .asdlc-copy, at its
+# top. The marker is lines of text: the folder's name, `process <id>` for each
+# Claude Code process that uses the copy (`process unknown` where CLAUDE_PID does
+# not say) and, on Linux, `host <name>` and `namespace <PID namespace>`.
+#
+# A start replaces what is at that name only when it is a session's copy, marked or
+# made by an earlier version of this script. Anything else there is left, and the
+# new copy stays in the folder it was built in, asdlc-<session id>.new.XXXXXX. A
+# start removes no other session's copy.
+#
 # The environment is built on uv's own Python and is relocatable, so the copy runs
 # from where it lands. An eval run cannot start the machine's Python, and uv
 # downloads its own into the run's home, which the run can read.
@@ -32,6 +42,54 @@ ref="main"
 fail() {
     echo "asdlc: the command was not installed for this session, so its lint and its guard will not run. $1" >&2
     exit 1
+}
+
+# Whether $1 is a folder a session start made to hold a session's copy.
+is_session_copy() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && [ -r "$1" ] || return 1
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "${entry#"$1"/}" in
+        .asdlc-copy | bin | venv) ;;
+        *) return 1 ;;
+        esac
+    done
+    if [ -e "$1/.asdlc-copy" ] || [ -L "$1/.asdlc-copy" ]; then
+        # Marked: the marker names this folder, or the one it was built to become.
+        [ -f "$1/.asdlc-copy" ] && [ ! -L "$1/.asdlc-copy" ] || return 1
+        named="$(head -n 1 "$1/.asdlc-copy" 2>/dev/null)"
+        case "${1##*/}" in
+        "$named" | "$named".new.??????) return 0 ;;
+        esac
+        return 1
+    fi
+    # Unmarked: the layout of earlier versions, which wrote no marker.
+    [ -d "$1/bin" ] && [ ! -L "$1/bin" ] &&
+        [ "$(ls -A "$1/bin" 2>/dev/null)" = asdlc ] &&
+        [ "$(readlink "$1/bin/asdlc")" = ../venv/bin/asdlc ] &&
+        [ -f "$1/venv/pyvenv.cfg" ]
+}
+
+# The marker of the copy named $1, which may be replacing the one at $2.
+marker() {
+    echo "$1"
+    {
+        if is_session_copy "$2"; then
+            if [ -f "$2/.asdlc-copy" ]; then
+                grep '^process ' "$2/.asdlc-copy"
+            else
+                echo "process unknown"
+            fi
+        fi
+        case "${CLAUDE_PID:-}" in
+        '' | *[!0-9]*) echo "process unknown" ;;
+        *) echo "process $CLAUDE_PID" ;;
+        esac
+    } | sort -u
+    if [ -e /proc/self/ns/pid ]; then
+        echo "host $(uname -n)"
+        echo "namespace $(readlink /proc/self/ns/pid)"
+    fi
 }
 
 mode="${1:-}"
@@ -129,17 +187,27 @@ session="$(printf '%s' "$input" |
     head -n 1)"
 temp="${TMPDIR:-/tmp}"
 temp="${temp%/}"
-copy="$temp/asdlc-${session:-$$}"
+name="asdlc-${session:-$$}"
+copy="$temp/$name"
 
-# Copies that sessions left behind more than a week ago.
-find "$temp" -maxdepth 1 -name 'asdlc-*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+# Built under a name of its own, so that nothing has to be removed to make room.
+# The marker goes in first: a half-built folder then says what it is.
+built="$(mktemp -d "$temp/$name.new.XXXXXX")" &&
+    marker "$name" "$copy" >"$built/.asdlc-copy" &&
+    mkdir "$built/bin" &&
+    cp -R "$venv" "$built/venv" &&
+    ln -s ../venv/bin/asdlc "$built/bin/asdlc" ||
+    fail "Could not copy it to $temp"
 
-rm -rf "$copy" "$copy.new"
-mkdir -p "$copy.new/bin" &&
-    cp -R "$venv" "$copy.new/venv" &&
-    ln -s ../venv/bin/asdlc "$copy.new/bin/asdlc" &&
-    mv "$copy.new" "$copy" ||
-    fail "Could not copy it to $copy"
+if is_session_copy "$copy"; then
+    rm -rf "$copy" 2>/dev/null
+fi
+# Looked at first: `mv` onto a folder, or a link to one, moves the new one inside it.
+if [ -e "$copy" ] || [ -L "$copy" ]; then
+    copy="$built"
+else
+    mv "$built" "$copy" || fail "Could not copy it to $copy"
+fi
 
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
     echo "export PATH=\"$copy/bin:\$PATH\"" >>"$CLAUDE_ENV_FILE"
