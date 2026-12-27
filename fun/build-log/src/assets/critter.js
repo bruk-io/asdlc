@@ -1,10 +1,10 @@
 // One agent run: a round little animal. The species is the model, the prop is the job.
 ASSETS.critter = {
   title: 'Critter',
-  controls: { model: ['sonnet', 'opus', 'fable'], job: ['build', 'review', 'fix', 'verify', 'other'], mode: ['work', 'walk', 'idle', 'sleep'], mood: ['calm', 'grumpy'], action: ['none', 'read', 'write', 'git', 'build', 'shell', 'web', 'delegate', 'skill', 'report', 'wait'] },
+  controls: { model: ['sonnet', 'opus', 'fable', 'haiku'], job: ['build', 'review', 'fix', 'verify', 'other'], mode: ['work', 'walk', 'idle', 'sleep'], mood: ['calm', 'grumpy'], action: ['none', 'read', 'write', 'git', 'build', 'shell', 'web', 'delegate', 'skill', 'report', 'wait'] },
   // The data's one-letter tool kinds, as the actions a critter can act out.
   KIND: { r: 'read', w: 'write', g: 'git', b: 'build', s: 'shell', n: 'web', d: 'delegate', k: 'skill', o: 'report', z: 'wait' },
-  SPECIES: { sonnet: 'beaver', opus: 'owl', fable: 'fox' }, BODY: { sonnet: '--series-b', opus: '--series-a', fable: '--series-c' },
+  SPECIES: { sonnet: 'beaver', opus: 'owl', fable: 'fox', haiku: 'mouse' }, BODY: { sonnet: '--series-b', opus: '--series-a', fable: '--series-c', haiku: '--series-d' },
   build(kit, o) {
     const { sph, cone, tor, cyl, box, hat } = kit.geo, model = o.model || 'sonnet', job = o.job || 'build', body = ASSETS.critter.BODY[model], ink = '@ink', pale = '--w-cream';
     const g = new THREE.Group(), p = (geo, m, sx, sy, sz, x, y, z) => kit.mesh(geo, m, sx, sy, sz, x, y, z);
@@ -18,6 +18,9 @@ ASSETS.critter = {
     } else if (model === 'opus') { // owl: ear tufts, big eye discs, beak
       head.add(p(cone, body, 0.08, 0.2, 0.08, -0.22, 0.3, 0), p(cone, body, 0.08, 0.2, 0.08, 0.22, 0.3, 0), p(sph, pale, 0.12, 0.12, 0.03, -0.13, 0.03, 0.27), p(sph, pale, 0.12, 0.12, 0.03, 0.13, 0.03, 0.27));
       const beak = p(cone, '--w-dome', 0.05, 0.11, 0.05, 0, -0.07, 0.33); beak.rotation.x = Math.PI / 2; head.add(beak);
+    } else if (model === 'haiku') { // mouse: big round ears, small nose, thin tail
+      head.add(p(sph, body, 0.17, 0.17, 0.05, -0.29, 0.27, 0), p(sph, body, 0.17, 0.17, 0.05, 0.29, 0.27, 0), p(sph, '--w-blush', 0.11, 0.11, 0.02, -0.29, 0.27, 0.045), p(sph, '--w-blush', 0.11, 0.11, 0.02, 0.29, 0.27, 0.045), p(sph, pale, 0.09, 0.07, 0.07, 0, -0.08, 0.28), p(sph, '--w-blush', 0.04, 0.032, 0.03, 0, -0.05, 0.345));
+      const tail = p(cyl, '--w-blush', 0.022, 0.55, 0.022, 0, 0.22, -0.46); tail.rotation.x = -Math.PI / 2.6; g.add(tail);
     } else { // fox: pointed ears, snout, bushy tail with a pale tip
       head.add(p(cone, body, 0.11, 0.28, 0.09, -0.2, 0.33, 0), p(cone, body, 0.11, 0.28, 0.09, 0.2, 0.33, 0), p(cone, pale, 0.05, 0.13, 0.04, -0.2, 0.31, 0.03), p(cone, pale, 0.05, 0.13, 0.04, 0.2, 0.31, 0.03));
       const snout = p(cone, pale, 0.11, 0.2, 0.1, 0, -0.07, 0.33); snout.rotation.x = Math.PI / 2; head.add(snout, p(sph, ink, 0.04, 0.032, 0.03, 0, -0.06, 0.43));

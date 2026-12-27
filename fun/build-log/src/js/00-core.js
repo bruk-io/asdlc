@@ -6,10 +6,10 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const PHASE_OF = { Build: 'build', Review: 'review', Fix: 'fix', Verify: 'verify' };
   const PHASE_NAME = { build: 'Build', review: 'Review', fix: 'Fix', verify: 'Verify', other: 'Planning, research, repair' };
-  const MODEL_NAME = { sonnet: 'Sonnet 5 · beaver', opus: 'Opus 5 · owl', fable: 'Fable 5.2 · fox' };
+  const MODEL_NAME = { sonnet: 'Sonnet · beaver', opus: 'Opus · owl', fable: 'Fable · fox', haiku: 'Haiku · mouse' };
   const TOKEN_NAME = { o: 'Output', r: 'Cache read', w: 'Cache write' };
   const SERIES = { build: '--series-a', review: '--series-b', fix: '--series-c', verify: '--series-d', other: '--series-e',
-                   sonnet: '--series-b', opus: '--series-a', fable: '--series-c', o: '--series-c', r: '--series-a', w: '--series-b' };
+                   sonnet: '--series-b', opus: '--series-a', fable: '--series-c', haiku: '--series-d', o: '--series-c', r: '--series-a', w: '--series-b' };
   const HS = 0.12 * BIG, ROW_GAP = FOOT + 4.2, COL_GAP = FOOT + 3.6; // HS: building height per dollar
   const S = { t: 0, playing: false, speed: 420, follow: 'bruk', mode: 'phase', picked: null };
   let D, agents, towers, rows, tMin, tMax, cum, three = null;
