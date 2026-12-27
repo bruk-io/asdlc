@@ -197,21 +197,154 @@ END {
 }'
 }
 
+# Print the folder of the call, its cwd, as the JSON means it, and then a `.`,
+# which keeps a newline at the end of the name from `$(...)`: the caller takes it
+# off. Only a cwd at the top of the input counts, and the last one wins. A fault
+# later in the input does not lose a folder already read. It reads strings as
+# called() does, and it needs awk alone.
+folder_of_call() {
+    printf '%s' "$input" | LC_ALL=C awk '
+# Return how many backslashes a piece of the input ends with.
+function escapes(piece,    part, n, count) {
+    n = split(piece, part, "\\")
+    while (n > 1 && part[n] == "") {
+        n--
+        count++
+    }
+    return count + 0
+}
+
+# Return the number that four hex digits spell, or -1.
+function hex(digits,    k, d, n) {
+    if (length(digits) != 4) return -1
+    for (k = 1; k <= 4; k++) {
+        d = index("0123456789abcdef", tolower(substr(digits, k, 1)))
+        if (!d) return -1
+        n = n * 16 + d - 1
+    }
+    return n
+}
+
+# Return the UTF-8 bytes of a code point. Under LC_ALL=C, %c gives one byte.
+function utf8(code) {
+    if (code < 128) return sprintf("%c", code)
+    if (code < 2048)
+        return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
+    if (code < 65536)
+        return sprintf("%c%c%c", 224 + int(code / 4096),
+            128 + int(code / 64) % 64, 128 + code % 64)
+    return sprintf("%c%c%c%c", 240 + int(code / 262144),
+        128 + int(code / 4096) % 64, 128 + int(code / 64) % 64, 128 + code % 64)
+}
+
+# Return the string without its JSON escapes, read once from left to right.
+function decoded(rest,    out, k, c, code, low) {
+    while ((k = index(rest, "\\")) > 0) {
+        out = out substr(rest, 1, k - 1)
+        c = substr(rest, k + 1, 1)
+        rest = substr(rest, k + 2)
+        if (c == "b") c = "\b"
+        else if (c == "f") c = "\f"
+        else if (c == "n") c = "\n"
+        else if (c == "r") c = "\r"
+        else if (c == "t") c = "\t"
+        else if (c == "u" && (code = hex(substr(rest, 1, 4))) >= 0) {
+            rest = substr(rest, 5)
+            # Two halves of a surrogate pair are one code point.
+            if (code >= 55296 && code < 56320 && substr(rest, 1, 2) == "\\u") {
+                low = hex(substr(rest, 3, 4))
+                if (low >= 56320 && low < 57344) {
+                    code = 65536 + (code - 55296) * 1024 + low - 56320
+                    rest = substr(rest, 7)
+                }
+            }
+            c = utf8(code)
+        } else if (c != "\"" && c != "\\" && c != "/") c = "\\" c
+        out = out c
+    }
+    return out rest
+}
+
+# The input is one record. One that is not JSON may be cut, so it is joined up.
+BEGIN { RS = "\001" }
+{ text = NR > 1 ? text RS $0 : $0 }
+
+END {
+    # Some awks cut at a newline whatever split() is given. Each of these bytes
+    # is set aside, and put back in a folder that holds it as it is.
+    gsub(/\t/, "\002", text)
+    gsub(/\r/, "\003", text)
+    gsub(/\n/, "\004", text)
+    pieces = split(text, piece, "\"")
+    i = 1
+    at = 1
+    for (;;) {
+        # Between two strings: a key is known by the colon after it.
+        outside = piece[i]
+        gsub(/[\002\003\004]/, " ", outside)
+        if (depth == 1 && opened[1] == "{" && size == 3 && outside ~ /^ *:/ &&
+            substr(text, start, size) == "cwd") {
+            folder = ""
+            wanted = outside ~ /^ *: *$/
+        }
+
+        marks = outside
+        gsub(/[^][{}]/, "", marks)
+        for (k = 1; k <= length(marks); k++) {
+            mark = substr(marks, k, 1)
+            if (mark == "{" || mark == "[") opened[++depth] = mark
+            else if (opened[depth] != (mark == "}" ? "{" : "[")) fault = 1
+            else delete opened[depth--]
+            if (fault) break
+        }
+
+        at += length(outside) + 1
+        if (fault || i == pieces) break
+
+        # A string: it ends at the first quote with no escape before it.
+        start = at
+        for (i++; i < pieces; i++) {
+            at += length(piece[i]) + 1
+            if (escapes(piece[i]) % 2 == 0) break
+        }
+        if (i == pieces) break
+        i++
+        size = at - 1 - start
+        if (wanted) {
+            folder = substr(text, start, size)
+            gsub(/\002/, "\t", folder)
+            gsub(/\003/, "\r", folder)
+            gsub(/\004/, "\n", folder)
+            folder = decoded(folder)
+        }
+        wanted = 0
+    }
+    printf "%s.", folder
+}'
+}
+
 # Refuse the call when it pushes from a repository that uses asdlc.
 refuse_a_push() {
     searched=$(called) || searched=$input
-    cwd=$(printf '%s' "$input" | sed -n 's/.*"cwd" *: *"\([^"]*\)".*/\1/p')
+    cwd=$(folder_of_call)
+    cwd=${cwd%.}
     folders=$(pushed "$searched" "${cwd:-.}")
     # Only 1 says there is no push. Any other failure to read is taken for one.
     [ $? -ne 1 ] || return 0
+    # The call's folder is asked of by itself: its name may hold a newline.
+    ! uses_asdlc "${cwd:-.}" || refuse_as_not_current
     while IFS= read -r folder; do
         [ -n "$folder" ] && uses_asdlc "$folder" || continue
-        echo "asdlc: this push was refused because the installed asdlc command is not the current one of this plugin folder. Ask the person to start a new session with uv installed and the network up, or to push by hand in a terminal" >&2
-        exit 2
+        refuse_as_not_current
     done <<EOF
-${cwd:-.}
 $folders
 EOF
+}
+
+# Say why a push is refused while the folder's own command is not installed.
+refuse_as_not_current() {
+    echo "asdlc: this push was refused because the installed asdlc command is not the current one of this plugin folder. Ask the person to start a new session with uv installed and the network up, or to push by hand in a terminal" >&2
+    exit 2
 }
 
 case $1 in
@@ -401,7 +534,8 @@ case $searched in
     ;;
 esac
 
-cwd=$(printf '%s' "$input" | sed -n 's/.*"cwd" *: *"\([^"]*\)".*/\1/p')
+cwd=$(folder_of_call)
+cwd=${cwd%.}
 if uses_asdlc "${cwd:-.}"; then
     echo "$why, so this merge or push was refused. Ask the person to start a new session with uv installed and the network up" >&2
     exit 2

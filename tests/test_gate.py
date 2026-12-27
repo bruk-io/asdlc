@@ -914,3 +914,158 @@ def test_a_push_without_asdlc_is_passed_to_the_earlier_command(
     done = run_gate(f"git -C {tmp_path} push", tmp_path, earlier_only, hook)
 
     assert (done.returncode, done.stdout) == (0, f"hook run {hook}\n")
+
+
+# Folder names that the input's JSON cannot hold as they are, or may not.
+ODD_NAMES = {
+    "quote": 'a"b',
+    "backslash": "a\\b",
+    "tab": "a\tb",
+    "newline": "a\nb",
+    "newline-at-end": "ab\n",
+    "accent": "a\u00e9b",
+    "beyond-the-basic-plane": "a\U0001f600b",
+    "other-controls": "a\b\f\rb",
+    "like-escapes": "a\\n\\u0041b",
+}
+
+
+def odd_folder(tmp_path: Path, name: str, place: str) -> tuple[Path, Path]:
+    """Return a new folder under an odd name, and where in it the call is made."""
+    root = tmp_path / "odd" / ODD_NAMES[name]
+    root.mkdir(parents=True)
+    return root, root if place == "top" else below(root)
+
+
+def written_every_way(call: dict) -> set[str]:
+    """Return the call as JSON, with its strings written in more than one way."""
+    dumped = [
+        json.dumps(call),
+        json.dumps(call, ensure_ascii=False),
+    ]
+    ways = set(dumped)
+    for text in dumped:
+        # The doubled backslash goes first: after it, each backslash starts an
+        # escape, so none of the others is found inside one.
+        for old, new in [
+            ("\\\\", "\\u005c"),
+            ('\\"', "\\u0022"),
+            ("\\t", "\\u0009"),
+            ("\\n", "\\u000A"),
+            ("/", "\\/"),
+        ]:
+            text = text.replace(old, new)
+        assert json.loads(text) == call
+        ways.add(text)
+    return ways
+
+
+def merges_and_pushes(cwd: Path) -> list[dict]:
+    """Return a push, a merge command and a call to each tool that merges."""
+    tools = [
+        {"cwd": str(cwd), "tool_name": tool, "tool_input": {"number": 5}}
+        for tool in MERGE_TOOLS
+    ]
+    return [bash_call("git push", cwd), bash_call("gh pr merge 5", cwd), *tools]
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("place", ["top", "below"])
+@pytest.mark.parametrize("name", ODD_NAMES)
+def test_a_merge_or_push_is_refused_from_a_folder_with_an_odd_name(
+    repository_template, tmp_path, broken, hook, place, name
+):
+    root, cwd = odd_folder(tmp_path, name, place)
+    shutil.copytree(repository_template, root, dirs_exist_ok=True)
+
+    for call in merges_and_pushes(cwd):
+        for given in written_every_way(call):
+            done = run_gate_on(given, broken, hook)
+
+            assert done.returncode == 2, given
+            assert "refused" in done.stderr, given
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("place", ["top", "below"])
+@pytest.mark.parametrize("name", ODD_NAMES)
+def test_a_push_the_current_command_fails_on_is_refused_from_an_odd_folder(
+    repository_template, tmp_path, hook, place, name
+):
+    root, cwd = odd_folder(tmp_path, name, place)
+    shutil.copytree(repository_template, root, dirs_exist_ok=True)
+    data = tmp_path / "data"
+    install(data, "exit 1", own_folder(data))
+    (own_folder(data) / "installed").touch()
+
+    for given in written_every_way(bash_call("git push", cwd)):
+        done = run_gate_on(given, data, hook)
+
+        assert done.returncode == 2, given
+        assert "this merge or push was refused" in done.stderr, given
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("place", ["top", "below"])
+@pytest.mark.parametrize("name", ODD_NAMES)
+def test_an_odd_folder_without_asdlc_is_left_alone(tmp_path, broken, hook, place, name):
+    root, cwd = odd_folder(tmp_path, name, place)
+    git(root, "init", "-q", "-b", "main")
+    commit_files(root, {"notes.md": "a\n"}, "no intent")
+
+    for call in merges_and_pushes(cwd):
+        for given in written_every_way(call):
+            done = run_gate_on(given, broken, hook)
+
+            assert (done.returncode, done.stderr) == (0, ""), given
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("command", ["gh pr merge 5", "git push"])
+def test_only_the_calls_own_cwd_is_its_folder(
+    repository_template, tmp_path, broken, hook, command
+):
+    root, cwd = odd_folder(tmp_path, "quote", "top")
+    shutil.copytree(repository_template, root, dirs_exist_ok=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    def given(top: Path, inner: Path) -> str:
+        inside = {
+            "command": command,
+            "cwd": str(inner),
+            "description": f'{{"cwd": "{inner}"}}',
+        }
+        call = bash_call(command, top, tool_input=inside, after=str(inner))
+        return json.dumps(call, indent=2)
+
+    assert run_gate_on(given(cwd, elsewhere), broken, hook).returncode == 2
+    assert run_gate_on(given(elsewhere, cwd), broken, hook).returncode == 0
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_the_last_cwd_of_the_call_wins(repository, tmp_path, broken, hook):
+    def given(first: Path, last: Path) -> str:
+        call = json.dumps(bash_call("git push", first))
+        return f'{call[:-1]}, "cwd": {json.dumps(str(last))}}}'
+
+    assert run_gate_on(given(tmp_path / "none", repository), broken, hook).returncode
+    other = tmp_path.parent
+    assert run_gate_on(given(repository, other), broken, hook).returncode == 0
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize("command", ["gh pr merge 5", "git push"])
+@pytest.mark.parametrize("name", ODD_NAMES)
+def test_a_cut_off_input_is_refused_from_an_odd_folder(
+    repository_template, tmp_path, broken, hook, command, name
+):
+    root, cwd = odd_folder(tmp_path, name, "top")
+    shutil.copytree(repository_template, root, dirs_exist_ok=True)
+    call = bash_call(command, cwd)
+    assert next(iter(call)) == "cwd"
+
+    done = run_gate_on(cut_off(call), broken, hook)
+
+    assert done.returncode == 2
+    assert "refused" in done.stderr
