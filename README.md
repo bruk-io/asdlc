@@ -1,6 +1,6 @@
 # asdlc
 
-Anthropic's [AI-native SDLC playbook](https://academy.claude.com/courses/ai-native-sdlc-playbook) as a Claude Code plugin. Version 2 is a rebuild around one rule:
+Anthropic's [AI-native SDLC playbook](https://academy.claude.com/courses/ai-native-sdlc-playbook) as a Claude Code plugin. It does not cover all of it: see [what is not built](#what-is-built-and-what-is-not). Version 2 is a rebuild around one rule:
 
 **A document is accepted when it is on `main`.**
 
@@ -62,7 +62,7 @@ policies: [pii-in-logs]
 
 `R` is a requirement, `Q` an open question, `C` an area of concern, `Step` a plan step. A requirement's id is `<slug>.R<n>` and is never reused. A later spec ends an earlier requirement with `- replaces:`; the earlier spec is never edited.
 
-`policies` names the policy skills applied while the spec was written. A policy is what the adopting repository's `.asdlc/policies.md` lists, each with its owner:
+`policies` is for naming the policy skills applied while the spec was written. No skill of this plugin yet reads the policy list, applies a policy or records one: run `asdlc spec set` yourself. A policy is what the adopting repository's `.asdlc/policies.md` lists, each with its owner:
 
 ```markdown
 | Skill | Owner | Retired |
@@ -151,7 +151,7 @@ One checkout holds one task at a time. To build tasks side by side, give each a 
 
 ## The loop workflow
 
-This is not part of the plugin. `.claude/workflows/asdlc-loop.js`, a workflow script for this repository. Given `{root, repo}`, it takes every intent as far as it can go without a person: documents as pull requests, ready tasks built in clones of their own, three at a time, a review of each by another agent, and an intent for each defect found. It never merges, and returns what waits for the owner. `resume` lists started tasks to pick up. `asdlc-workflow-generator.js` rewrites it.
+This is not part of the plugin. `.claude/workflows/asdlc-loop.js`, a workflow script for this repository. Given `{root, repo}`, it takes every intent as far as it can go without a person: documents as pull requests, ready tasks built in clones of their own, three at a time, a review of each by another agent, and an intent for each defect found. It never merges, and returns what waits for the owner. `resume` lists started tasks to pick up. `asdlc-workflow-generator.js` can write it again, which runs models. It has also been edited by hand.
 
 ## Progress in the session
 
@@ -190,7 +190,7 @@ Its limits:
 - Without a working `gh`, no task shows as in review. The review count and missing PR links show as unknown.
 - Measures are not shown.
 
-The module hooks no tool call, so it cannot answer in place of the guard or the merge gate, and a test holds it to that. `claude plugin test plugins/asdlc` runs its tests; `just check` does not.
+The module hooks no tool call, so it cannot answer in place of the guard or the merge gate, and a test holds it to that. `claude plugin test plugins/asdlc` runs its tests; neither `just check` nor CI does.
 
 ## Who may merge
 
@@ -200,7 +200,7 @@ What is refused without it: `gh pr merge`, a `gh api` call to a merge route or a
 
 The three tools are judged by the repository the call names, not the one the session is in: one found to have no `intent/` on its `main` is left alone, and one that cannot be looked up is refused. A call to another branch is not refused. `update_pull_request_branch` is not refused.
 
-This stops accidents, and is no sandbox. It judges the command it is shown, so a script, an alias or `bash -c` gets past it, and it knows nothing of what happens outside Claude Code. Require a pull request on `main` in the repository's settings to cover the rest. It needs Claude Code 2.1.295 or later: an older one lets a command through when the hook fails.
+This stops accidents, and is no sandbox. It judges the command it is shown, so a script, an alias or `bash -c` gets past it, and it knows nothing of what happens outside Claude Code. Require a pull request on `main` in the repository's settings, with no bypass actor, to stop a direct push that gets past it. That alone does not stop an agent merging a pull request. It needs Claude Code 2.1.295 or later: an older one lets a command through when the hook fails.
 
 ## Install
 
@@ -262,7 +262,7 @@ A skill tells Claude how to run one stage. Each lands with eval cases that judge
 
 The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` reads. `just eval` runs them three times each, with the plugin and without it, and writes a report under `plugins/asdlc/evals/results/`. `just eval --tag <skill>` runs one skill's cases. It spends money, so it is not part of `just check`. `just check` does read the cases: it fails when a skill lacks a case where it must act or one where it must stay out, or when a case has no pattern grader.
 
-A second kind of eval replays a real task. A case is `.asdlc/evals/<name>.toml`: a starting commit, a prompt, the checks and the files it may change. `asdlc eval start` runs each in an isolated copy ([how](docs/eval-isolation.md)), with a $15 ceiling unless `--max-cost-usd` says otherwise, and records each run in `.asdlc/eval-results.jsonl`, which `asdlc eval show` and `asdlc measure` read. This repository has no case on `main` yet.
+A second kind of eval replays a real task. A case is `.asdlc/evals/<name>.toml`: a starting commit, a prompt, the checks and the files it may change. `asdlc eval start` runs each in an isolated copy ([how](docs/eval-isolation.md)), with a $15 ceiling unless `--max-cost-usd` says otherwise, and records each run in `.asdlc/eval-results.jsonl`, which `asdlc eval show` and `asdlc measure` read. This repository keeps five under `.asdlc/evals/`.
 
 A run is stopped when `eval start` is ended by SIGINT, SIGTERM or SIGHUP, when it runs past its time limit, or when it prints a line that shows it is not isolated. What a stopped run can still leave running ([what was tried](docs/eval-isolation.md#commands-left-by-a-stopped-run)):
 
@@ -301,7 +301,7 @@ The first full run of this repository's five replayed tasks passed four (80%) on
 
 ## Code
 
-The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the tests. CI runs those, the guard and the manifest checks on each pull request.
+The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the Python tests, and not the hooks module's TypeScript tests, which `claude plugin test plugins/asdlc` runs. CI runs what `just check` does, the guard and the manifest checks on each pull request.
 
 ## What is built, and what is not
 
@@ -311,7 +311,10 @@ Not built yet:
 
 - **Several tasks at once, in the plugin.** It has no worker agent and no command that starts several tasks. Only the loop workflow does that, and only here.
 - **Some measures.** `asdlc measure list` shows no value for one that needs what is not there, such as telemetry, an incident tracker, a deployment or policy skills, and says why.
-- **Requiring a pull request.** A ruleset on `main` requires the CI check to pass, but no pull request or `CODEOWNERS` review.
+- **Approval before a merge.** A ruleset on this repository's `main` requires a pull request and the CI check, and has no bypass actor. It requires no approval and no `CODEOWNERS` review.
 - **Commit order, beyond two rules.** `asdlc task stop` holds a task to [two rules](#starting-a-task). The guard does not check that a plan was committed before the code.
 - **Evals in CI.** Both kinds run by hand. Nothing runs them on a pull request or a schedule.
-- **Review and releases.** Version 1 had both. They are in git history and not carried over.
+- **Pull request review.** No stage reviews a pull request. Only the loop workflow reviews one, and only a task's.
+- **Policy skills.** The list, `asdlc spec set` and their lint are built. No skill reads, applies or records a policy.
+- **Maintain (stage 6).** Nothing is built: no detection, diagnosis, triage or eval from an incident.
+- **Releases.** Version 1 had releases and review. Both are in git history and not carried over.
