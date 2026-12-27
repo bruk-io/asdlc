@@ -3,7 +3,6 @@ from dataclasses import replace
 import pytest
 
 from asdlc.domain.build import (
-    failed_merge,
     Commit,
     Found,
     Outcome,
@@ -17,6 +16,7 @@ from asdlc.domain.build import (
     claimed,
     clipped,
     dropped,
+    failed_merge,
     faults,
     fitted,
     has_start,
