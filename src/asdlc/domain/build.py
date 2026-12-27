@@ -118,16 +118,30 @@ def uncreated(said: str) -> bool:
     return any(f"unable to create {kind}" in said for kind in ("file", "symlink"))
 
 
-def uncreated_merge(branch: str, paths: Sequence[str], said: str | None) -> str:
-    """Say what is left by a resume whose merge could not create a file.
+def failed_merge(
+    branch: str, printed: str, paths: Sequence[str], said: str | None
+) -> str:
+    """Say why a resume's merge failed with none left in progress, and what it left.
 
-    `paths` are those git reports uncommitted afterwards. `said` is None when git
-    reported them, and otherwise what it printed when it could not.
+    `printed` is what git wrote as the merge failed, in the C locale, and it
+    chooses the reason. `paths` are those git reports uncommitted afterwards.
+    `said` is None when git reported them, and otherwise what it printed when it
+    could not.
     """
-    reason = (
-        "git could not create a file as it merged the remote's "
-        f"'{branch}' into the local branch. The pull request is left a draft"
-    )
+    theirs = f"the remote's '{branch}' into the local branch"
+    folders = ("cannot create directory at", "cannot create submodule directory")
+    if uncreated(printed):
+        reason = f"git could not create a file as it merged {theirs}"
+    elif any(words in printed for words in folders):
+        reason = f"git could not create a folder as it merged {theirs}"
+    elif "Committer identity unknown" in printed:
+        reason = (
+            "git does not know who is committing, so it did not merge "
+            f"{theirs}. Set user.name and user.email"
+        )
+    else:
+        reason = f"git would not merge {theirs}. What stopped it is what git said"
+    reason += ". The pull request is left a draft"
     if said is not None:
         return f"{reason}. git could not say what is left uncommitted: {said}"
     if not paths:

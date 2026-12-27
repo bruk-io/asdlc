@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from asdlc.domain.build import (
+    failed_merge,
     Commit,
     Found,
     Outcome,
@@ -35,7 +36,6 @@ from asdlc.domain.build import (
     stop,
     uncovered,
     uncreated,
-    uncreated_merge,
     unmerged,
     unopened,
     untaken,
@@ -1279,8 +1279,28 @@ def test_git_could_not_create_a_file_or_a_link_when_it_says_so(said, expected):
     ids=["no path", "several", "unreadable"],
 )
 def test_the_reason_for_a_merge_that_could_not_create_a_file(paths, said, ending):
-    reason = uncreated_merge(BRANCH, paths, said)
+    reason = failed_merge(BRANCH, "error: unable to create file a", paths, said)
 
     assert reason.startswith("git could not create a file as it merged")
     assert BRANCH in reason
     assert reason.endswith(ending)
+
+
+@pytest.mark.parametrize(
+    ("printed", "opening"),
+    [
+        ("error: unable to create symlink a", "git could not create a file"),
+        ("fatal: cannot create directory at 'a'", "git could not create a folder"),
+        ("error: cannot create submodule directory a", "git could not create a folder"),
+        ("Committer identity unknown\n", "git does not know who is committing"),
+        ("error: would be overwritten by merge", "git would not merge"),
+        ("", "git would not merge"),
+    ],
+    ids=["link", "folder", "submodule", "identity", "other", "silent"],
+)
+def test_what_git_printed_chooses_the_reason_for_a_failed_merge(printed, opening):
+    reason = failed_merge(BRANCH, printed, ("a",), None)
+
+    assert reason.startswith(opening)
+    assert ("user.name" in reason) == ("identity" in printed)
+    assert reason.endswith("left a draft, and these are left uncommitted:\n  a")
