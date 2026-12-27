@@ -419,6 +419,16 @@ def _switching(root: Path, *args: str) -> Ran:
     return Ran(done.returncode == 0, "", done.stderr.decode(errors="replace"))
 
 
+def create_branch_strictly(root: Path, name: str, ref: str) -> bool:
+    """Make a branch at `ref` and switch to it; False when git refuses.
+
+    This is `asdlc branch new`'s. A message from git that is not UTF-8 raises
+    `UnicodeDecodeError`, even when git exits 0, so a command that does not read
+    the message cannot report success over a file git could not create.
+    """
+    return _git(root, "switch", "--quiet", "--create", name, ref) is not None
+
+
 def create_branch(root: Path, name: str, ref: str) -> Ran:
     """Make a branch at `ref` and switch to it; not ok when git refuses."""
     return _switching(root, "--create", name, ref)

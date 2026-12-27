@@ -2258,7 +2258,7 @@ def branch_new(options: Options, name: str) -> None:
     reason = waiting(name, git.documents_on(root, ref))
     if reason is not None:
         raise _fail(f"cannot start '{name}': {reason}", FAILED)
-    if not git.create_branch(root, name, ref).ok:
+    if not git.create_branch_strictly(root, name, ref):
         raise _fail(f"git would not create '{name}'. Does it already exist?", FAILED)
     _note(options, f"created '{name}' from {ref}")
     click.echo(json.dumps(name) if options.json else name)

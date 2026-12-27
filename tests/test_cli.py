@@ -3036,3 +3036,14 @@ def test_a_new_refuses_when_git_cannot_create_a_file(
     assert f"git could not create a file as it switched to '{branch}'" in done.stderr
     assert "unable to create file api/caf\ufffd.py" in done.stderr
     assert refs_and_changes(remote) == before
+
+
+def test_branch_new_still_fails_on_gits_message_that_is_not_utf8(remote, unwritable):
+    known_to_git(remote)
+    unwritable()
+    git(remote, "fetch", "-q", "origin")
+
+    done = run("branch", "new", "intent/slower", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert isinstance(done.exception, UnicodeDecodeError)

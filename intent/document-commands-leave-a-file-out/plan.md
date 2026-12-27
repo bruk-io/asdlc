@@ -14,6 +14,8 @@ kind: plan
 
 ### Step 1: Refuse a document command whose switch left a file out
 
+- delivers: R1, R2, R3, R4
+
 `_on_branch` judges its switch, to a branch that exists or to a new one, with
 the check `asdlc task start` already uses. `create_branch` gives back what git
 said, so that the check can read it. `intent close` puts the checkout back as
@@ -24,7 +26,8 @@ the other commands that make a document do.
 A refusal where there was none before. It needs git's own message that it could
 not create a file, so a switch that leaves nothing out refuses nothing.
 
-`asdlc branch new` makes no document and is left as it is.
+`asdlc branch new` makes no document and is left as it is: it makes its branch
+with `create_branch_strictly`, which reads git's message as it always has.
 
 ## Proof
 
