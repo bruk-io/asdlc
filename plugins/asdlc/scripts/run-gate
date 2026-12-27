@@ -16,8 +16,17 @@
 #
 # What is searched for a merge or a push is the Bash command, or the name of
 # another tool. It is the whole input when they cannot be read out of it.
+#
+# The one exception to all of this: an input that is a single 0x01 byte is
+# refused by every hook, in any folder, whether or not asdlc is installed.
 
 input=$(cat)
+
+# The awk programs below never end on that byte alone, their record separator.
+if [ "$input" = "$(printf '\001')" ]; then
+    echo "asdlc: this call was refused because the hook's input is a single control byte, which cannot be judged" >&2
+    exit 2
+fi
 
 # Print the Bash command of the call in the input, or the name of another tool.
 # Fail when the input, read as JSON, does not give it. It needs awk alone,

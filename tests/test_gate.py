@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +39,33 @@ def run_gate_on(
         capture_output=True,
         text=True,
     )
+
+
+def run_gate_within(
+    given: str, data: Path, hook: str, cwd: Path, seconds: float = 10
+) -> tuple[int, str]:
+    """Run the gate with a time limit, and give its status and stderr.
+
+    The gate gets a process group of its own, all of which is killed when the
+    time is up: a program it started would otherwise go on running.
+    """
+    gate = subprocess.Popen(
+        [str(GATE), hook],
+        cwd=cwd,
+        env=environment(data),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        _, said = gate.communicate(given, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(gate.pid, signal.SIGKILL)
+        gate.communicate()
+        raise
+    return gate.returncode, said
 
 
 def environment(data: Path, plugin: Path = PLUGIN) -> dict[str, str]:
@@ -1085,3 +1113,46 @@ def test_an_empty_input_is_answered(tmp_path, broken, hook):
 
     assert done.returncode == 0
     assert "not checked" in json.loads(done.stdout)["systemMessage"]
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard", "write"])
+@pytest.mark.parametrize(
+    "given", ["\x01", "\x01\n", "\x00\x01"], ids=["alone", "newline", "nul"]
+)
+@pytest.mark.parametrize("installed", [None, "exit 1", "exit 0"])
+@pytest.mark.parametrize("uses", [True, False], ids=["asdlc", "no-repository"])
+def test_the_one_control_byte_is_refused_without_waiting(
+    repository, tmp_path_factory, hook, given, installed, uses
+):
+    data = tmp_path_factory.mktemp("data")
+    if installed:
+        install(data, installed, own_folder(data))
+        (own_folder(data) / "installed").touch()
+    cwd = repository if uses else tmp_path_factory.mktemp("plain")
+
+    status, said = run_gate_within(given, data, hook, cwd)
+
+    assert status == 2
+    assert "single control byte" in said
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("\x01git push", 2),
+        ("git push\x01", 2),
+        ("\x01\x01", 0),
+        ("x\x01", 0),
+        ("\x01x", 0),
+    ],
+)
+def test_an_input_near_the_one_control_byte_is_judged_whole(
+    repository, tmp_path_factory, hook, given, expected
+):
+    data = tmp_path_factory.mktemp("data")
+
+    status, said = run_gate_within(given, data, hook, repository)
+
+    assert status == expected
+    assert "single control byte" not in said
