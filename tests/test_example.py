@@ -10,7 +10,9 @@ from asdlc.io.files import document_texts
 
 @pytest.fixture
 def documents(example):
-    found, findings = library(document_texts(example))
+    texts, unreadable = document_texts(example)
+    assert unreadable == ()
+    found, findings = library(texts)
     assert (len(found), findings) == (11, ())
     return found
 

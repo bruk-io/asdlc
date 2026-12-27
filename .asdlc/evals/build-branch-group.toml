@@ -1,0 +1,28 @@
+from = "fc08b1a082659fdfc22d339d265bc301de572475"
+prompt = """
+Make the change described below in this folder, and add tests for it. It is not made yet.
+
+Do not count a branch named build/... as a build
+
+Found by hand-checking review time against GitHub: the tool said 11.6m over 48 builds, the count is 7.5m over 36. Twelve old `build/*` branches were taken for builds, because the group for `task/` and `change/` is also called build. Also moves first pass (66% to 58%), rework cycles, first-pass CI and gate waiting.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)"""
+checks = [
+    "uv run pytest tests/domain/test_measures.py",
+    "uv run ruff check .",
+]
+may_change = [
+    "README.md",
+    "CLAUDE.md",
+    "src/asdlc/domain/measures.py",
+    "tests/test_*.py",
+    "tests/*/test_*.py",
+]
+graded_at = "202700b5ec84080b75a365a8376cbc6c6265e675"
+grading = [
+    "tests/domain/test_measures.py",
+]
+allow = [
+    "uv run pytest",
+    "uv run ruff",
+]

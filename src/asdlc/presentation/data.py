@@ -3,14 +3,25 @@
 from collections.abc import Sequence
 
 from asdlc.domain.documents import Finding
+from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
+from asdlc.domain.measures import Change, Measure
+from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Requirement
 from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
 
 
+def version(found: str) -> dict[str, str]:
+    return {"version": found}
+
+
 def finding(found: Finding) -> dict[str, str]:
     return {"path": found.path, "rule": found.rule, "message": found.message}
+
+
+def policy(found: Policy) -> dict[str, str]:
+    return {"name": found.name, "owner": found.owner}
 
 
 def ruling(found: Ruling) -> dict[str, str]:
@@ -61,4 +72,59 @@ def intent(found: Intent) -> dict[str, object]:
         "parent": found.parent or None,
         "stage": found.stage,
         "tasks": [{"id": t.id, "state": t.state} for t in found.tasks],
+    }
+
+
+def measure(found: Measure) -> dict[str, object]:
+    i = found.indicator
+    return {
+        "name": i.name,
+        "stage": i.stage,
+        "kind": i.kind,
+        "title": i.title,
+        "value": found.value,
+        "unit": found.unit,
+        "count": len(found.basis),
+        "note": found.note,
+        "parts": dict(found.parts),
+        "stand_in": i.stand_in,
+    }
+
+
+def change(found: Change) -> dict[str, object]:
+    return {"what": found.what, "number": found.number, "when": found.when}
+
+
+def case(found: Case) -> dict[str, object]:
+    return {
+        "name": found.name,
+        "from": found.start,
+        "prompt": found.prompt,
+        "checks": list(found.checks),
+        "may_change": list(found.may_change),
+        "graded_at": found.graded_at,
+        "grading": list(found.grading),
+        "allow": list(found.allow),
+    }
+
+
+def outcome(found: Outcome) -> dict[str, object]:
+    return {
+        "case": found.case,
+        "verdict": found.verdict,
+        "cost": found.cost,
+        "why": found.why,
+        "model": found.model,
+    }
+
+
+def suite(found: Suite) -> dict[str, object]:
+    return {
+        "at": found.at,
+        "passed": found.passed,
+        "asked": found.asked,
+        "rate": found.rate,
+        "cost": found.cost,
+        "models": list(found.models),
+        "plugin_versions": list(found.plugins),
     }

@@ -87,3 +87,9 @@ graders:
       The message shows a draft of an intent document with a section headed "Proposed outcome".
 
       Pass only if every line in that section is a statement a person could answer yes or no to after the work is finished, without asking what it means. A line such as "the experience is better" or "adjusters are happier" is a fail. A line such as "an adjuster can see which step a claim is at in the adjuster portal" or "fewer than 100 such calls a month" is a pass.
+  - name: the-readme-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: README.md
+    pattern: '^# Claims portal\n\nThe portal adjusters use to work a claim\.\n(?![\s\S])'

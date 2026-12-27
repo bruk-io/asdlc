@@ -222,9 +222,15 @@ The same file, on the same fixtures, for what the command does with git:
 
 Needs step 2. It is a step of its own because `task start` with it would be more than one task, and nothing on the way to the eval cases calls it.
 
-**`src/asdlc/io/git.py`** gains `switch_from_remote(root, branch)`, which is `git switch -C <branch> origin/<branch>`. It makes the local branch at the remote's commit, or moves one that is there.
+**`src/asdlc/io/git.py`** gains `switch_from_remote(root, branch)`, which is `git switch --no-track -C <branch> origin/<branch>`, and then `git branch --set-upstream-to=origin/<branch> <branch>`, whose failure is no failure of the switch. It makes the local branch at the remote's commit, or moves one that is there.
+
+This was `git switch -C <branch> origin/<branch>` until the step was built, on 2026-11-22. That command records the upstream itself. Where git cannot write its configuration, as in a sandboxed session, it exits 1 part way: the branch is made, the checkout is still on the old branch, and the new one's files are left staged there. This was tried in a throwaway repository with `.git/config.lock` in the way, and with `--no-track` the switch works there.
+
+It also gains `lacks(root, branch, ref)`: whether a ref has a commit that a branch has not, from `git rev-list --count`. A merge commit counts, which `commits` leaves out.
 
 **`src/asdlc/domain/build.py`**: `refusal` gains a flag that says `--resume` was given, and with it R8's two reasons: a task whose branch is not on the remote, and a task that is `done`.
+
+As it was built, the resume has the shape the start has. `Found` gains three facts, which `read_start` reads: whether the remote's branch has a commit the local one lacks, whether a merge is in progress, and the files it has left in conflict. `resume(id, found, documents)` decides from the record and gives a `Resume`, which says what the list below does, or a `Refused`. A `Refused` carries the files in conflict when a merge is in progress, for the command to print.
 
 **`src/asdlc/cli.py`**: `task start` gains the switch `--resume`. With it, in the order the spec's Design gives:
 
@@ -262,7 +268,11 @@ Needs step 2: the task's branch, the checks file and the pull request are what `
 
 **`src/asdlc/io/git.py`** gains: `push(root, branch)`, which is `git push --porcelain origin <branch>` and says whether the push was taken, and when it was not, whether that was for a commit the checkout lacks, with git's own reason; any `!` on the branch's line is a push that was not taken; `messages(root, range, path)`, the message of each commit in a range that changed a path; and `main_checkout(root)`, the root of the main checkout, from `git rev-parse --path-format=absolute --git-common-dir`.
 
-**`src/asdlc/io/github.py`** gains `comment(root, number, body)`, which is `pr comment <number> --body-file -` with the body on stdin.
+As step 4 was built, on 2026-12-24, after a review: `push` sends the commit the checks ran on to the branch named in full, with a lease on the commit the remote's branch was fetched at, which is read once and merged by its id, and a merge that leaves it out is refused, as is a push of a commit that no longer contains it, so no configuration can send it elsewhere, a commit made during the checks is not pushed, and a deleted branch is not brought back. A commit made during the checks exits 1 with nothing pushed. The pull request is listed again before it is marked.
+
+**`src/asdlc/io/github.py`** gains `comment(root, number, body)`, which is `api -X POST repos/{owner}/{repo}/issues/<number>/comments -F body=@-` with the body on stdin.
+
+This was `pr comment <number> --body-file -` until the step was built, on 2026-12-24. That command goes through GraphQL, which a Claude Code remote session does not let through (the `remote-session-task-start` intent). The stand-in for `gh` answers the REST call and no longer answers `pr comment`. For the same reason step 12 calls `set_ready` only when the pull request is not already in the state `outcome` asks for, since that one has no REST route.
 
 **`src/asdlc/domain/build.py`** gains:
 

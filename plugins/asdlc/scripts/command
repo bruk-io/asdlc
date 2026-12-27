@@ -1,0 +1,64 @@
+#!/bin/sh
+# Print the path of the asdlc command a hook calls: `command`. It reads
+# CLAUDE_PLUGIN_ROOT and CLAUDE_PLUGIN_DATA, and nothing on stdin.
+#
+# A command can be run when it and the Python beside it can: the Python can be
+# removed from under an environment. In order:
+#
+#   1. The plugin folder's own, under asdlc/by/ in the data folder.
+#   2. Under asdlc/by/, the one whose `installed` marker is newest.
+#   3. asdlc/venv. It is printed whether or not anything is there, so a caller
+#      tests that what it is given can be run.
+#
+# `command folder` prints the plugin folder's own place under asdlc/by/. Only this
+# script works out that name. It holds a sum of the folder's full path, because two
+# plugin folders of the same name can share a data folder.
+#
+# `command current` prints nothing. It succeeds only when the folder's own place
+# holds both the `installed` marker and a command that can be run.
+
+data="${CLAUDE_PLUGIN_DATA:-}/asdlc"
+root="${CLAUDE_PLUGIN_ROOT:-}"
+root="${root%/}"
+own=""
+if [ -n "$root" ]; then
+    sum=$(printf '%s' "$root" | cksum)
+    own="$data/by/${root##*/}-${sum%% *}"
+fi
+
+runnable() {
+    [ -x "$1/bin/asdlc" ] && [ -x "$1/bin/python" ]
+}
+
+if [ "${1:-}" = current ]; then
+    [ -n "$own" ] && [ -f "$own/installed" ] && runnable "$own/venv"
+    exit
+fi
+
+if [ "${1:-}" = folder ]; then
+    [ -n "$own" ] || {
+        echo "asdlc: CLAUDE_PLUGIN_ROOT is not set" >&2
+        exit 1
+    }
+    printf '%s\n' "$own"
+    exit 0
+fi
+
+if [ -n "$own" ] && runnable "$own/venv"; then
+    printf '%s\n' "$own/venv/bin/asdlc"
+    exit 0
+fi
+
+newest=""
+for marker in "$data"/by/*/installed; do
+    [ -f "$marker" ] && runnable "${marker%/installed}/venv" || continue
+    if [ -z "$newest" ] || [ "$marker" -nt "$newest" ]; then
+        newest="$marker"
+    fi
+done
+if [ -n "$newest" ]; then
+    printf '%s\n' "${newest%/installed}/venv/bin/asdlc"
+    exit 0
+fi
+
+printf '%s\n' "$data/venv/bin/asdlc"

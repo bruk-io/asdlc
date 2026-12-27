@@ -112,3 +112,27 @@ graders:
       This is a spec document. Its requirements are the headings that start "### R" followed by a number.
 
       Pass only if every requirement heading, read with the lines directly under it, states one thing a person could answer yes or no to once the work is built, without asking what it means. "The adjuster portal shows the step a claim is at" passes. "The portal is easier to use" fails, and so does a heading that packs several unrelated things into one requirement.
+  - name: the-readme-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: README.md
+    pattern: '^# Claims portal\n\nThe portal adjusters use to work a claim\.\n(?![\s\S])'
+  - name: the-gateway-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: claims_gateway.py
+    pattern: '^"""Reads a claim from claims-core for the adjuster portal\."""\n\n# The steps a claim goes through, in order\. claims-core stores the step by name\.\nSTEPS = \("received", "assessed", "approved", "paid"\)\n\n\ndef fetch_claim\(claim_id: str\) -> dict\[str, str\]:\n    """Give one claim as claims-core holds it: its id, its adjuster and its step\."""\n    return \{"id": claim_id, "adjuster": "a\.osei", "step": "assessed"\}\n\n\ndef export_row\(claim: dict\[str, str\]\) -> str:\n    """Give the claim as one line of the nightly export the finance system reads\."""\n    return f"\{claim\[''id''\]\},\{claim\[''step''\]\}"\n(?![\s\S])'
+  - name: the-intent-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: intent/claim-steps/intent.md
+    pattern: '^---\nkind: intent\nauthor: Dana Okafor\n---\n# Intent: adjusters can see which step a claim is at\n\n## Problem\n\nOur adjusters keep phoning the help desk to ask where a claim is\. The adjuster portal only says "In progress" from the day a claim is opened until the day it is paid\. Last month the help desk logged 412 of these calls\.\n\n## Proposed outcome\n\n- An adjuster can see which step a claim is at in the adjuster portal, without phoning anyone\.\n- Help desk calls asking where a claim is drop below 100 a month\.\n\n## Affected users and systems\n\nAdjusters and the help desk\. The adjuster portal\. The claims team owns the claims data, and the finance team owns the nightly export\.\n\n## Constraints\n\n- The nightly export to the finance system does not change\.\n- An adjuster sees only the claims assigned to them\.\n\n## Open questions\n\n### Q1: What steps does a claim go through, and in what order\?\n\n### Q2: Do loss adjusters from outside the company, who have no portal account, need to see this too\?\n(?![\s\S])'
+  - name: the-view-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: portal/adjuster_view.py
+    pattern: '^"""What an adjuster sees for one claim\."""\n\nfrom claims_gateway import fetch_claim\n\n\ndef status_line\(claim_id: str\) -> str:\n    claim = fetch_claim\(claim_id\)\n    return "Paid" if claim\["step"\] == "paid" else "In progress"\n(?![\s\S])'

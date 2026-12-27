@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,24 @@ def pytest_xdist_auto_num_workers() -> int:
     return min(os.cpu_count() or 1, 8)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_background_git() -> Iterator[None]:
+    """Stop git maintaining a repository in the background after a commit.
+
+    Git runs `maintenance run --auto` detached after a commit, so it can still be
+    writing to a template's .git while a test copies it, and the copy fails on a
+    lock file that vanished mid-copy. The environment reaches every git a test
+    starts, asdlc's own included.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        settings = {"maintenance.auto": "false", "gc.auto": "0"}
+        patch.setenv("GIT_CONFIG_COUNT", str(len(settings)))
+        for index, (key, value) in enumerate(settings.items()):
+            patch.setenv(f"GIT_CONFIG_KEY_{index}", key)
+            patch.setenv(f"GIT_CONFIG_VALUE_{index}", value)
+        yield
+
+
 def git(root: Path, *args: str) -> str:
     command = [
         "git",
@@ -34,6 +53,39 @@ def git(root: Path, *args: str) -> str:
         *args,
     ]
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
+
+def not_utf8(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(b"\xff\xfe")
+
+
+def dangling(entry: Path) -> None:
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.symlink_to("no-such-file")
+
+
+def folder(entry: Path) -> None:
+    entry.mkdir(parents=True)
+
+
+def locked(entry: Path) -> None:
+    """Make a file nobody may read. Root reads it all the same, so it skips there."""
+    if os.geteuid() == 0:
+        pytest.skip("root may read any file")
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text("---\nkind: task\n---\n")
+    entry.chmod(0o000)
+
+
+# Each way an entry under `intent/` named `.md` cannot be read.
+UNREADABLE = [not_utf8, dangling, folder, locked]
+
+
+def ran_without_traceback(done) -> None:
+    """Check that a command run in process ended by its own exit, with no error."""
+    assert done.exception is None or isinstance(done.exception, SystemExit), done
+    assert "Traceback" not in done.output
 
 
 @pytest.fixture
@@ -101,8 +153,14 @@ def commit_files(root: Path, texts: dict[str, str], subject: str) -> None:
     git(root, "commit", "-q", "-m", subject)
 
 
-def clone_of(origin: Path, folder: Path) -> Path:
+def clone_of(
+    origin: Path, folder: Path, *flags: str, address: str | None = None
+) -> Path:
     """Clone a bare repository into a new folder, with a name and an email set.
+
+    `flags` are more flags for `git clone`, and `address` is what to clone from
+    when that is not the repository's path: `--depth` is ignored for a path, so
+    it needs a `file://` address.
 
     The clone's `asdlc.gh` names `gh/gh` beside the bare repository. Nothing is
     there until the `gh` fixture puts its stand-in there, so a command run on the
@@ -114,13 +172,79 @@ def clone_of(origin: Path, folder: Path) -> Path:
         "asdlc.gh": str(origin.parent / "gh" / "gh"),
     }
     kept = [word for key in settings for word in ("-c", f"{key}={settings[key]}")]
-    git(origin.parent, "clone", "-q", *kept, str(origin), str(folder))
+    source = address or str(origin)
+    git(origin.parent, "clone", "-q", *flags, *kept, source, str(folder))
     return folder
+
+
+# The flags of each kind of clone that does not fetch every branch.
+NARROW = {"single-branch": ("--single-branch",), "depth-1": ("--depth", "1")}
+
+
+def narrow_clone(remote: Path, kind: str) -> Path:
+    """Give a clone of the `remote` fixture's origin of a kind in `NARROW`.
+
+    The remote's main gets a second commit first, so that a `--depth 1` clone
+    holds less history than there is.
+    """
+    origin = remote.parent / "origin.git"
+    seeder = clone_of(origin, remote.parent / "seeder")
+    commit_files(seeder, {"older.txt": "older\n"}, "more history")
+    git(seeder, "push", "-q", "origin", "main")
+    address = origin.as_uri()
+    folder = remote.parent / "narrow"
+    return clone_of(origin, folder, *NARROW[kind], address=address)
 
 
 def second_clone(remote: Path) -> Path:
     """Give another clone of the `remote` fixture's origin, beside the first."""
     return clone_of(remote.parent / "origin.git", remote.parent / "second")
+
+
+@pytest.fixture
+def unwritable(remote: Path) -> Iterator[Callable[..., None]]:
+    """Give a way to put a name git cannot create onto a branch of the remote.
+
+    Calling it commits `api/keep` to the remote's main and brings that into the
+    `remote` clone, so that `api/` is a folder in its checkout. It then pushes
+    `name`, whose bytes need not be UTF-8, to `branch`, and takes away the right
+    to write in `api/`, until the test ends. So git in that clone cannot create
+    the name, on any file system. `mode` is git's: `120000` is a symbolic link.
+
+    A branch other than main gets `api/keep` in the same commit as the name,
+    with the content main has, so that a switch to it leaves that file alone.
+    Root writes in any folder, so the test skips there.
+    """
+    if os.geteuid() == 0:
+        pytest.skip("root may write in any folder")
+    api = remote / "api"
+
+    def put(
+        branch: str = "main",
+        name: bytes = b"api/caf\xe9.py",
+        mode: str = "100644",
+    ) -> None:
+        namer = clone_of(remote.parent / "origin.git", remote.parent / "namer")
+        commit_files(namer, {"api/keep": "keep\n"}, "keep api")
+        git(namer, "push", "-q", "origin", "main")
+        git(remote, "pull", "-q", "--ff-only", "origin", "main")
+        if branch != "main":
+            git(namer, "switch", "-q", "-c", "named", f"origin/{branch}")
+            (namer / "api").mkdir(exist_ok=True)
+            (namer / "api" / "keep").write_text("keep\n")
+            git(namer, "add", "api/keep")
+        # The name is put in the index alone: no file of that name is on disk.
+        blob = git(namer, "hash-object", "-w", "api/keep").strip()
+        entry = f"{mode} {blob}\t".encode() + name + b"\0"
+        command = ["git", "-C", str(namer), "update-index", "-z", "--index-info"]
+        subprocess.run(command, input=entry, check=True)
+        git(namer, "commit", "-q", "-m", "a name that is not UTF-8")
+        git(namer, "push", "-q", "origin", f"HEAD:{branch}")
+        api.chmod(0o500)
+
+    yield put
+    if api.exists():
+        api.chmod(0o755)
 
 
 @pytest.fixture(scope="session")
@@ -160,21 +284,28 @@ def remote(remote_template: Path, tmp_path_factory: pytest.TempPathFactory) -> P
     return base / "clone"
 
 
-# A stand-in for `gh`, as a shell script: it answers the `pr` calls asdlc makes
-# and no others. It is plain sh with sed, grep and sort, so that a copy can go
-# into an eval case's scaffold, where no Python can be started.
+# A stand-in for `gh`, as a shell script: it answers the calls asdlc makes and no
+# others. Those are three REST calls through `gh api`, one that lists the open pull
+# requests, one that opens one and one that comments on one, and `pr ready`. It
+# is plain sh with sed, grep and sort, so that a copy can go into an eval case's
+# scaffold, where no Python can be started.
 GH_STAND_IN = r"""#!/bin/sh
 # A stand-in for gh. Its files are beside it:
-#   pulls.json  the open pull requests, as a JSON array with one row to a line
+#   pulls.json  the open pull requests, as a JSON array with one row to a line,
+#               each row in the shape GitHub's REST API gives one
 #   calls       one line for each call: its arguments, tab-separated, and for a
 #               comment read from stdin, the comment as one more field
-#   fail        when it holds the name of a subcommand (list, create, comment
-#               or ready), that subcommand fails
+#   intent.json what a repository's main holds at intent; with no such file,
+#               the answer is a 404
+#   main.json   a repository's main branch; with no such file, a 404
+#   fail        when it holds the name of a call (list, create, comment, ready,
+#               intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
 *) here=. ;;
 esac
 pulls="$here/pulls.json"
+route='repos/{owner}/{repo}/pulls'
 tab=$(printf '\t')
 newline='
 '
@@ -216,68 +347,105 @@ for argument in "$@"; do
     flat "$argument"
     line="${line:+$line$tab}$flat"
 done
-if [ "$1 $2" = "pr comment" ]; then
-    case " $* " in
-    *" --body-file - "*)
-        flat "$(cat)"
-        line="$line$tab$flat"
-        ;;
-    esac
-fi
+case " $* " in
+*" body=@- "*)
+    flat "$(cat)"
+    line="$line$tab$flat"
+    ;;
+esac
 printf '%s\n' "$line" >>"$here/calls"
 
-if [ -f "$here/fail" ] && [ "$(cat "$here/fail")" = "$2" ]; then
-    refuse "told to fail on $2"
-fi
-[ "$1" = pr ] || refuse "no answer for: $*"
-
-case "$2" in
-list)
-    cat "$pulls"
-    ;;
-create)
-    shift 2
-    draft=false
-    head=
+# Name the call: an `api` call by its method and route, a `pr` call by its
+# subcommand. What a call does not use is left empty.
+call=
+method=GET
+path=
+head=
+draft=false
+if [ "$1" = api ]; then
+    shift
     while [ $# -gt 0 ]; do
         case "$1" in
-        --draft) draft=true ;;
-        --head)
-            head=$2
+        -X)
+            method=$2
             shift
             ;;
-        --base | --title | --body) shift ;;
+        -f | -F)
+            case "$2" in
+            head=*) head=${2#head=} ;;
+            draft=*) draft=${2#draft=} ;;
+            esac
+            shift
+            ;;
+        --paginate) ;;
+        -*) refuse "no answer for the flag $1" ;;
+        *) path=$1 ;;
         esac
         shift
     done
-    [ -n "$head" ] || refuse "pr create needs --head"
-    if rows | grep -F -q "\"headRefName\": \"$head\""; then
+    case "$method $path" in
+    "GET $route?state=open&per_page=100") call=list ;;
+    "GET repos/"*"/contents/intent?ref=main") call=intent ;;
+    "GET repos/"*"/branches/main") call=main ;;
+    "POST $route") call=create ;;
+    "POST ${route%/pulls}/issues/"*"/comments")
+        call=comment
+        number=${path%/comments}
+        number=${number##*/}
+        ;;
+    *) refuse "no answer for: api -X $method $path" ;;
+    esac
+elif [ "$1" = pr ]; then
+    case "$2" in
+    ready)
+        call=ready
+        number=$3
+        ;;
+    esac
+fi
+[ -n "$call" ] || refuse "no answer for: $*"
+
+if [ -f "$here/fail" ] && [ "$(cat "$here/fail")" = "$call" ]; then
+    refuse "told to fail on $call"
+fi
+
+case "$call" in
+list)
+    cat "$pulls"
+    ;;
+intent | main)
+    if [ ! -f "$here/$call.json" ]; then
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1
+    fi
+    cat "$here/$call.json"
+    ;;
+create)
+    [ -n "$head" ] || refuse "a pull request needs head"
+    if rows | grep -F -q "\"head\": {\"ref\": \"$head\"}"; then
         refuse "a pull request for $head is already open"
     fi
     last=$(rows | sed -n 's/.*"number": \([0-9][0-9]*\).*/\1/p' | sort -n | tail -1)
     number=$((${last:-0} + 1))
     link="https://example.invalid/pull/$number"
+    row=$(printf '{"head": {"ref": "%s"}, "draft": %s, ' "$head" "$draft")
+    row="$row$(printf '"number": %s, "html_url": "%s"}' "$number" "$link")"
     {
         rows
-        printf '{"headRefName": "%s", "isDraft": %s, "number": %s, "url": "%s"}\n' \
-            "$head" "$draft" "$number" "$link"
+        printf '%s\n' "$row"
     } | save
-    printf '%s\n' "$link"
+    printf '%s\n' "$row"
     ;;
 comment | ready)
-    number=$3
     mine="\"number\": ${number}[,}]"
     rows | grep -q "$mine" || refuse "no open pull request $number"
-    if [ "$2" = ready ]; then
+    if [ "$call" = ready ]; then
         draft=false
         case " $* " in
         *" --undo "*) draft=true ;;
         esac
-        rows | sed -e "/$mine/s/\"isDraft\": [a-z]*/\"isDraft\": $draft/" | save
+        rows | sed -e "/$mine/s/\"draft\": [a-z]*/\"draft\": $draft/" | save
     fi
-    ;;
-*)
-    refuse "no answer for: $*"
     ;;
 esac
 """
@@ -290,13 +458,15 @@ class Gh:
     program: Path
     pulls: Path  # the open pull requests, as JSON
     calls: Path  # one line for each call it took
-    fail: Path  # names the subcommand that is to fail, when there is one
+    fail: Path  # names the call that is to fail, when there is one
+    intent: Path  # what `main` holds at `intent`; absent is a 404
+    main: Path  # the `main` branch; absent is a 404
 
 
 def pull_row(branch: str, number: int, draft: bool = False) -> dict[str, object]:
-    """Give an open pull request as `gh pr list --json` gives one."""
+    """Give an open pull request as GitHub's REST API gives one, in part."""
     link = f"https://example.invalid/pull/{number}"
-    return {"headRefName": branch, "isDraft": draft, "number": number, "url": link}
+    return {"head": {"ref": branch}, "draft": draft, "number": number, "html_url": link}
 
 
 def write_pulls(gh: Gh, *rows: dict[str, object]) -> None:
@@ -345,6 +515,8 @@ def gh(remote: Path) -> Gh:
         pulls=folder / "pulls.json",
         calls=folder / "calls",
         fail=folder / "fail",
+        intent=folder / "intent.json",
+        main=folder / "main.json",
     )
     stand_in.program.write_text(GH_STAND_IN)
     stand_in.program.chmod(0o755)

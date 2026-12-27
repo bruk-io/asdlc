@@ -12,6 +12,7 @@ _KINDS = {
     Kind.SPEC: "Spec",
     Kind.PLAN: "Plan",
     Kind.TASK: "Task",
+    Kind.CLOSED: "Closed",
 }
 
 
@@ -42,8 +43,33 @@ def document(
         *(f"{key}: {_value(value)}" for key, value in fields.items()),
     ]
     if title:
-        body = _HEADING.sub(f"# {_KINDS[kind]}: {title}", body, count=1)
+        heading = f"# {_KINDS[kind]}: {title}"
+        # A function's result goes in as it is; a string's backslashes are read.
+        body = _HEADING.sub(lambda _: heading, body, count=1)
     return "---\n" + "\n".join(lines) + "\n---\n" + body
+
+
+def with_policies(text: str, names: Sequence[str]) -> str | None:
+    """Write the `policies` line into a document's frontmatter.
+
+    An existing line is replaced where it is, and a missing one is added under
+    `kind:`. Every other byte stays, line endings among them. Give None when the
+    frontmatter has neither line, or is not closed, so there is no place for it.
+    """
+    lines = text.split("\n")
+    bare = [line.removesuffix("\r") for line in lines]
+    end = next((i for i in range(1, len(bare)) if bare[i] == "---"), None)
+    if bare[0] != "---" or end is None:
+        return None
+    keys = {bare[i].partition(":")[0]: i for i in range(1, end)}
+    at = keys.get("policies", keys.get("kind"))
+    if at is None:
+        return None
+    ending = lines[at][len(bare[at]) :]
+    written = f"policies: {_value(names)}{ending}"
+    replaced = 1 if "policies" in keys else 0
+    lines[at + 1 - replaced : at + 1] = [written]
+    return "\n".join(lines)
 
 
 def path(kind: Kind, slug: str, task: str | None = None) -> str:
