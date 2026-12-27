@@ -675,18 +675,17 @@ def _as_draft(root: Path, resume: build.Resume) -> str:
     return theirs.link
 
 
-def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool, bool]:
+def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool, str | None]:
     """Do what a resume decided: the switch, the pull request, then the merge.
 
     Give the pull request's link, whether the branch is left with no merge to
-    finish, and whether the merge stopped at a file git could not create. When
-    the switch or the pull request fails, or git will not make the merge at
-    all, this raises, and the caller puts the checkout back. The merge is last,
-    so a task whose merge is left in conflict has its draft by then and reads
-    as claimed. A merge left in conflict is not a failure here: the caller says
-    what is in conflict, and leaves the checkout as git left it. Nor does a
-    merge that stopped at such a file raise: the caller puts the checkout back
-    first, and then says what is left.
+    finish, and what git wrote when the merge failed with none in progress.
+    When the switch or the pull request fails this raises, and the caller puts
+    the checkout back. The merge is last, so a task whose merge is left in
+    conflict has its draft by then and reads as claimed. A merge left in
+    conflict is not a failure here: the caller says what is in conflict, and
+    leaves the checkout as git left it. Nor does any other failed merge raise:
+    the caller puts the checkout back first, and then says what is left.
     """
     task = resume.task
     if resume.replace:
@@ -696,21 +695,14 @@ def _carry_on(root: Path, resume: build.Resume) -> tuple[str, bool, bool]:
     _switched(task.branch, moved)
     link = _as_draft(root, resume)
     if not resume.merge:
-        return link, True, False
+        return link, True, None
     merged = git.merge(root, f"origin/{task.branch}")
     if merged.ok:
-        return link, True, False
+        return link, True, None
     if git.merging(root):
-        return link, False, False
+        return link, False, None
     _say(merged.err)
-    if build.uncreated(merged.err):
-        return link, False, True
-    raise _fail(
-        f"git would not merge the remote's '{task.branch}' into the local branch. "
-        "What stopped it is what git said. A merge makes a commit, so when git "
-        "does not know who is committing, set user.name and user.email",
-        FAILED,
-    )
+    return link, False, merged.err
 
 
 def _put_back(
@@ -1754,10 +1746,11 @@ def task_start(options: Options, id: str, resume: bool) -> None:
     A local branch with work on it is kept, and the remote's branch is merged
     into it. When that merge conflicts it is left for you to finish: the files
     in conflict are printed and the command exits 1. Resolve them, commit the
-    merge, and run it again. When git cannot create a file as it merges, the
-    command exits 1 and the pull request is left a draft. Files the merge wrote
-    can be left uncommitted: they are named and none is removed. The checkout
-    goes back where it was unless git will not switch with those files there.
+    merge, and run it again. When the merge fails and none is left to finish,
+    the command exits 1 and the pull request is left a draft. What git changed
+    before it stopped can be left uncommitted: each path is named, and none is
+    removed or restored. The checkout goes back where it was unless git will
+    not switch with those changes there.
     """
     _, name = _split(id)
     if name is None:
@@ -1782,16 +1775,16 @@ def task_start(options: Options, id: str, resume: bool) -> None:
         was = git.commit_at(root, f"refs/heads/{branch}")
     try:
         if isinstance(decided, build.Start):
-            link, merged, stopped = _carry_out(root, decided), True, False
+            link, merged, failure = _carry_out(root, decided), True, None
         else:
-            link, merged, stopped = _carry_on(root, decided)
+            link, merged, failure = _carry_on(root, decided)
     except BaseException:
         _put_back(root, position, branch, made=not decided.reuse, commit=was)
         raise
-    if stopped:
+    if failure is not None:
         _put_back(root, position, branch, made=not decided.reuse, commit=was)
         paths, said = git.uncommitted(root)
-        raise _fail(build.uncreated_merge(branch, paths, said), FAILED)
+        raise _fail(build.failed_merge(branch, failure, paths, said), FAILED)
     if not merged:
         left = git.conflicts(root)
         _conflicts(options, left)
