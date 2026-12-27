@@ -2172,6 +2172,61 @@ def test_a_grant_lets_the_main_agent_write_to_main_and_no_subagent(remote, gh, d
     assert "subagent" in _denial(_write_hook(_write(remote, agent_id="a")))
 
 
+def _merge_tool(cwd: Path, **more: str) -> str:
+    return json.dumps(
+        {
+            "tool_name": "mcp__github__merge_pull_request",
+            "tool_input": {"owner": "someone", "repo": "thing", "pullNumber": 5},
+            "cwd": str(cwd),
+            "session_id": "s1",
+            **more,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "fail", "unknown"),
+    [('[{"name": "claims"}]', None, False), (None, "intent", True)],
+    ids=["uses-asdlc", "cannot-be-looked-up"],
+)
+def test_a_merge_is_judged_by_the_repository_the_tool_names(
+    gh, data, tmp_path_factory, remote, answer, fail, unknown
+):
+    if answer:
+        gh.intent.write_text(answer)
+    if fail:
+        gh.fail.write_text(fail)
+    # A folder that does not use asdlc, which names the same stand-in for gh.
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    git(elsewhere, "init", "-q", "-b", "main")
+    git(elsewhere, "config", "asdlc.gh", git(remote, "config", "asdlc.gh").strip())
+
+    reason = _denial(_merge_hook(_merge_tool(elsewhere)))
+
+    assert "merges a pull request" in reason
+    assert ("could not find out" in reason) is unknown
+    assert "repos/someone/thing/contents/intent?ref=main" in calls(gh)[0]
+
+
+def test_a_merge_tool_is_let_through_where_neither_repository_uses_asdlc(
+    gh, data, tmp_path_factory, remote
+):
+    gh.main.write_text('{"name": "main"}')
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    git(elsewhere, "init", "-q", "-b", "main")
+    git(elsewhere, "config", "asdlc.gh", git(remote, "config", "asdlc.gh").strip())
+
+    assert _merge_hook(_merge_tool(elsewhere)) == ""
+    assert calls(gh)
+
+
+def test_a_merge_tool_is_still_refused_in_a_folder_that_uses_asdlc(remote, gh, data):
+    gh.main.write_text('{"name": "main"}')
+
+    assert "merges a pull request" in _denial(_merge_hook(_merge_tool(remote)))
+    assert calls(gh) == []
+
+
 def test_eval_list_gives_each_case_and_says_which_file_is_not_one(repository):
     cases = repository / ".asdlc" / "evals"
     cases.mkdir(parents=True)

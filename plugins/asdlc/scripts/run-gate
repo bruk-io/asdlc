@@ -7,7 +7,9 @@
 #
 # When asdlc is missing or fails, a merge or a push is refused in a repository
 # that uses asdlc, one with intent/ on its main. Every other command is let
-# through, so that a broken install can still be repaired from the session.
+# through, so that a broken install can still be repaired from the session. A
+# push is also refused when a folder that a `git -C` names uses asdlc, and a
+# tool that merges when the repository it names does, or cannot be looked up.
 #
 # For the hook 'write', a call to a GitHub tool that commits to a branch, the
 # branch and the repository are the ones the call names. Only a write to main,
@@ -371,6 +373,8 @@ why="asdlc: the hook '$1' could not run"
 # the call's cwd, one to a line. A line is empty when the value is not known: it
 # is missing, not a string, given twice or written with a backslash. Nothing is
 # known of the three when tool_input or one of its keys cannot be told for sure.
+# A fifth line says `named` when there are both an owner and a repo key, known or
+# not, or when a key cannot be told.
 # It reads strings as called() does, so that no text inside one is taken for a
 # key, and it copies out only keys and the values asked for.
 written() {
@@ -455,6 +459,7 @@ END {
     v = value["cwd"]
     gsub(/\\\//, "/", v)
     print (v ~ /\\/ ? "" : v)
+    print (unsure || (times["owner"] && times["repo"]) ? "named" : "")
 }'
 }
 
@@ -543,10 +548,47 @@ case $searched in
     ;;
 esac
 
-cwd=$(folder_of_call)
-cwd=${cwd%.}
-if uses_asdlc "${cwd:-.}"; then
+refuse_unjudged() {
     echo "$why, so this merge or push was refused. Ask the person to start a new session with uv installed and the network up" >&2
     exit 2
+}
+
+# Refuse a tool that merges when the repository its input names uses asdlc, or
+# cannot be looked up. One that names none is left to the call's folder.
+judge_named_merge() {
+    {
+        IFS= read -r owner
+        IFS= read -r repo
+        IFS= read -r _
+        IFS= read -r _
+        IFS= read -r given
+    } <<EOF
+$(written)
+EOF
+    [ "$given" = named ] || return 0
+    case $(holds_intent) in
+    no) return 0 ;;
+    yes) refuse_unjudged ;;
+    esac
+    echo "$why, and the repository could not be looked up to see whether it uses asdlc, so this merge was refused. Ask the person to start a new session with uv installed and the network up" >&2
+    exit 2
+}
+
+cwd=$(folder_of_call)
+cwd=${cwd%.}
+! uses_asdlc "${cwd:-.}" || refuse_unjudged
+folders=$(pushed "$searched" "${cwd:-.}")
+# Only 1 says there is no push, as in refuse_a_push.
+if [ $? -ne 1 ]; then
+    while IFS= read -r folder; do
+        [ -n "$folder" ] && uses_asdlc "$folder" || continue
+        refuse_unjudged
+    done <<EOF
+$folders
+EOF
 fi
+# What was searched for a tool other than Bash is its name.
+case $searched in
+mcp__*) judge_named_merge ;;
+esac
 exit 0
