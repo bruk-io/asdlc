@@ -2445,8 +2445,8 @@ def _merge_hook() -> None:
         return
     found = parts(call.command) if call.command else ()
     where = _where(call.cwd, {part.folder for part in found} or {""})
-    if not where:
-        return  # no repository here uses asdlc, so nothing is refused
+    if not where and not call.named:
+        return  # no repository here or named uses asdlc, so nothing is refused
     if call.command:
         done = acts(found, where)
     else:
@@ -2455,8 +2455,15 @@ def _merge_hook() -> None:
         return
     granted = grants.held(_grants(), call.session)
     refused = refusal(done, granted, call.agent)
-    if refused:
-        click.echo(hook_text.merge_denial(refused))
+    if not refused:
+        return
+    holds: bool | None = True
+    if not where and call.named:
+        # Only a tool that merges names a repository: ask about that one.
+        holds = github.holds_intent(call.cwd, *call.named)
+    if holds is False:
+        return
+    click.echo(hook_text.merge_denial(refused, unknown=holds is None))
 
 
 def _write_hook() -> None:

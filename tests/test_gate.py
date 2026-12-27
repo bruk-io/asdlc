@@ -299,6 +299,7 @@ def test_an_input_that_cannot_be_read_is_judged_whole(
     assert done.returncode == status
 
 
+A_LISTING = '[{"name": "slug", "type": "dir"}]'
 MERGE_TOOLS = [
     "mcp__github__merge_pull_request",
     "mcp__github__enable_pr_auto_merge",
@@ -348,6 +349,89 @@ def test_an_intent_folder_below_the_top_does_not_make_a_repository_use_asdlc(
     done = run_gate(command, root / folder, broken, hook)
 
     assert (done.returncode, done.stderr) == (0, "")
+
+
+def merge_call(cwd: Path, **arguments: object) -> str:
+    given = {"owner": "o", "repo": "r", "pullNumber": 5, **arguments}
+    tool = {"tool_name": MERGE_TOOLS[0], "tool_input": given, "cwd": str(cwd)}
+    return json.dumps(tool)
+
+
+@pytest.fixture
+def elsewhere(tmp_path_factory, remote) -> Path:
+    """A repository that does not use asdlc, naming the stand-in for gh."""
+    folder = tmp_path_factory.mktemp("elsewhere")
+    git(folder, "init", "-q", "-b", "main")
+    git(folder, "config", "asdlc.gh", git(remote, "config", "asdlc.gh").strip())
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("intent", "said"),
+    [(A_LISTING, "this merge or push was refused"), (None, "could not be looked up")],
+    ids=["uses-asdlc", "cannot-be-looked-up"],
+)
+def test_a_tool_that_merges_is_judged_by_the_repository_it_names(
+    gh, broken, elsewhere, intent, said
+):
+    if intent:
+        gh.intent.write_text(intent)
+
+    done = run_gate_on(merge_call(elsewhere), broken)
+
+    assert done.returncode == 2
+    assert said in done.stderr
+    assert calls(gh)[0] == ["api", "repos/o/r/contents/intent?ref=main"]
+
+
+def test_a_tool_that_merges_in_a_repository_without_asdlc_is_let_through(
+    gh, broken, elsewhere
+):
+    gh.main.write_text('{"name": "main"}')
+
+    done = run_gate_on(merge_call(elsewhere), broken)
+
+    assert (done.returncode, done.stderr) == (0, "")
+    assert len(calls(gh)) == 2
+
+
+@pytest.mark.parametrize("name", [5, "a/b", "o\\u0077"], ids=["number", "two", "esc"])
+def test_a_tool_that_merges_is_refused_for_a_name_that_cannot_be_asked_about(
+    gh, broken, elsewhere, name
+):
+    done = run_gate_on(merge_call(elsewhere, owner=name), broken)
+
+    assert done.returncode == 2
+    assert calls(gh) == []
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+@pytest.mark.parametrize(
+    "command",
+    ["git -C {repository} push origin main", "git -C '{repository}' push"],
+)
+def test_a_push_the_current_command_fails_on_is_judged_in_the_folder_git_names(
+    repository, tmp_path_factory, hook, command
+):
+    outside = tmp_path_factory.mktemp("outside")
+    data = tmp_path_factory.mktemp("data")
+    install(data, "exit 1", own_folder(data))
+    (own_folder(data) / "installed").touch()
+
+    done = run_gate(command.format(repository=repository), outside, data, hook)
+
+    assert done.returncode == 2
+    assert "this merge or push was refused" in done.stderr
+
+
+def test_a_command_that_pushes_nothing_is_not_judged_by_the_folder_git_names(
+    repository, tmp_path_factory, broken
+):
+    outside = tmp_path_factory.mktemp("outside")
+
+    done = run_gate(f"git -C {repository} merge x", outside, broken)
+
+    assert done.returncode == 0
 
 
 def hooks_before_bash() -> list[dict]:
@@ -511,7 +595,6 @@ def test_the_gate_calls_the_command_that_is_chosen(repository, tmp_path, hook):
 
 
 WRITE_TOOLS = ["push_files", "create_or_update_file", "delete_file"]
-A_LISTING = '[{"name": "slug", "type": "dir"}]'
 
 
 def write_call(cwd: Path, tool: str = "push_files", **given: object) -> str:

@@ -200,6 +200,8 @@ What is refused without it: `gh pr merge`, a `gh api` call to a merge route or a
 
 The three tools are judged by the repository the call names, not the one the session is in: one found to have no `intent/` on its `main` is left alone, and one that cannot be looked up is refused. A call to another branch is not refused. `update_pull_request_branch` is not refused.
 
+A tool that merges or turns on auto-merge is refused when the session's folder uses asdlc. When its input names an owner and a repository, it is also refused when that repository uses asdlc or cannot be looked up, wherever the session is.
+
 This stops accidents, and is no sandbox. It judges the command it is shown, so a script, an alias or `bash -c` gets past it, and it knows nothing of what happens outside Claude Code. Require a pull request on `main` in the repository's settings, with no bypass actor, to stop a direct push that gets past it. That alone does not stop an agent merging a pull request. It needs Claude Code 2.1.295 or later: an older one lets a command through when the hook fails.
 
 ## Install

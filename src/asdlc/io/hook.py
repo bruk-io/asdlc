@@ -82,13 +82,25 @@ def read_shell_command(stream: TextIO) -> ShellCommand | None:
 class GatedCall:
     """A tool call that may merge: a shell command, or a tool that merges.
 
-    `command` is empty for the tool.
+    `command` is empty for the tool. `named` is the owner and repository its
+    input gives, and None when it does not give both. A name that is not a
+    string is given as empty.
     """
 
     command: str
     cwd: Path
     session: str
     agent: str
+    named: tuple[str, str] | None = None
+
+
+def _named_repository(tool_input: dict) -> tuple[str, str] | None:
+    """Give the owner and repository a tool's input names, when it names both."""
+    given = (tool_input.get("owner"), tool_input.get("repo"))
+    if not all(given):
+        return None
+    owner, repo = (name if isinstance(name, str) else "" for name in given)
+    return owner, repo
 
 
 def read_gated_call(stream: TextIO) -> GatedCall | None:
@@ -99,7 +111,8 @@ def read_gated_call(stream: TextIO) -> GatedCall | None:
     """
     payload = json.load(stream)
     name = payload.get("tool_name") or ""
-    command = (payload.get("tool_input") or {}).get("command") or ""
+    tool_input = payload.get("tool_input") or {}
+    command = tool_input.get("command") or ""
     merges = name.startswith("mcp__") and bool(_MERGING_TOOL.search(name))
     if not (merges or name == "Bash" and command):
         return None
@@ -108,6 +121,7 @@ def read_gated_call(stream: TextIO) -> GatedCall | None:
         Path(payload.get("cwd") or "."),
         payload.get("session_id") or "",
         payload.get("agent_id") or "",
+        _named_repository(tool_input) if merges else None,
     )
 
 
