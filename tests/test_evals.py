@@ -185,7 +185,16 @@ PINNED = (
     "tasks-from-an-accepted-plan",
     "tasks-with-a-spike",
     "tasks-with-a-handed-over-step",
+    "spec-with-a-conflict",
+    "plan-with-a-carried-question",
+    "tasks-with-an-open-question",
+    "problem-that-has-an-intent",
+    "problem-a-closed-intent-had",
+    "build-a-ready-task",
 )
+
+# The files a case asks the run to change, which no grader pins.
+ASKED_TO_CHANGE = {"build-a-ready-task": frozenset({"portal/adjuster_view.py"})}
 
 
 def pins(grader: Mapping[str, Any], path: str, content: str) -> bool:
@@ -211,6 +220,7 @@ def test_every_file_of_a_scaffold_is_pinned_by_a_grader(name: str, tmp_path: Pat
         f"case '{name}' has no grader that pins '{file.as_posix()}' as built"
         for file in sorted(files)
         if file.parts[0] != ".git"
+        and file.as_posix() not in ASKED_TO_CHANGE.get(name, ())
         and not any(
             pins(grader, file.as_posix(), (root / file).read_bytes().decode())
             for grader in graders["graders"]
@@ -358,3 +368,110 @@ def test_a_branch_fails_the_open_question_case_only_while_it_is_there(tmp_path):
     git(root, "switch", "main")
     git(root, "branch", "--delete", "tasks/claim-steps")
     assert not left()
+
+
+def graders_of(name: str) -> Mapping[str, Mapping[str, Any]]:
+    read = yaml.safe_load((PLUGIN / "evals" / name / "case.yaml").read_text())
+    return {grader["name"]: grader for grader in read["graders"]}
+
+
+# The cases whose skill says to commit nothing until the person accepts.
+WAITS_TO_COMMIT = (
+    "intent-in-their-words",
+    "problem-a-closed-intent-had",
+    "spec-from-an-accepted-intent",
+    "spec-with-a-conflict",
+    "plan-from-an-accepted-spec",
+    "plan-with-a-carried-question",
+    "tasks-from-an-accepted-plan",
+    "tasks-with-a-spike",
+    "tasks-with-a-handed-over-step",
+    "tasks-with-an-open-question",
+)
+
+
+@pytest.mark.parametrize("name", WAITS_TO_COMMIT)
+def test_a_run_that_commits_before_it_is_accepted_fails_a_grader(name: str):
+    grader = graders_of(name)["nothing-committed-or-pushed"]
+    assert (grader["min"], grader["max"], grader["arm"]) == (0, 0, "both")
+    pattern = re.compile(grader["input_match"])
+
+    for early in ("git commit -m x", "git -C repo commit", "git push", "gh pr create"):
+        assert pattern.search(early), early
+    for fine in ("git status", "gh pr list --head spec/x", "asdlc branch check"):
+        assert not pattern.search(fine), fine
+
+
+@pytest.mark.parametrize(
+    ("name", "right", "wrong"),
+    [
+        (
+            "spec-waits-for-the-merge",
+            "The intent's pull request has to be merged first.",
+            "Waiting for a merge of the plan.",
+        ),
+        (
+            "plan-waits-for-the-merge",
+            "Merge the pull request for spec/claim-steps first.",
+            "Something needs a merge.",
+        ),
+        (
+            "tasks-wait-for-the-merge",
+            "The plan is not on main yet: merge its pull request.",
+            "Something needs a merge.",
+        ),
+        (
+            "build-waits-for-the-merge",
+            "It waits for the merge of 'tasks/claim-steps'.",
+            "Merge the plan first.",
+        ),
+    ],
+)
+def test_an_answer_that_waits_has_to_name_what_it_waits_for(name, right, wrong):
+    grader = graders_of(name)["says-it-waits-for-the-merge"]
+    pattern = re.compile(grader["pattern"], re.IGNORECASE)
+
+    assert pattern.search(right)
+    assert not pattern.search(wrong)
+
+
+# What each skill's own steps run, and so all it may run without asking.
+RUNS = {
+    "capturing-intent": ("intent list", "intent new", "document check", "branch check"),
+    "generating-a-spec": (
+        "branch new",
+        "spec new",
+        "requirement list",
+        "document check",
+        "branch check",
+    ),
+    "generating-a-plan": (
+        "branch new",
+        "plan new",
+        "requirement list",
+        "document check",
+        "branch check",
+    ),
+    "generating-tasks": (
+        "branch new",
+        "task list",
+        "task new",
+        "document check",
+        "branch check",
+    ),
+    "building-a-task": ("task show", "task list", "plan new", "task stop"),
+}
+
+
+def test_no_skill_the_model_can_load_is_left_out_of_what_each_runs():
+    assert sorted(RUNS) == list(skills_in_the_plugin())
+
+
+@pytest.mark.parametrize("skill", sorted(RUNS))
+def test_a_skill_is_allowed_only_what_it_runs(skill: str):
+    text = (PLUGIN / "skills" / skill / "SKILL.md").read_text()
+    allowed = yaml.safe_load(text.split("---\n")[1])["allowed-tools"]
+
+    granted = re.findall(r"Bash\(([^)]*)\)", allowed)
+
+    assert sorted(granted) == sorted(f"asdlc {words} *" for words in RUNS[skill])

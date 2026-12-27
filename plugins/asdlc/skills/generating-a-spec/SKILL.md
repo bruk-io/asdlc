@@ -1,6 +1,6 @@
 ---
 description: Turns an accepted intent into its spec - spec.md on its own branch, as a pull request a person merges or closes - with numbered requirements that can each be checked, a design that fits the code already there, how each of the intent's constraints is met, each of its open questions answered or carried, and areas of concern with an owner. Load this before writing, drafting or revising the spec, the requirements or the design for an intent, and when someone asks what it would take to build an accepted intent. Without it Claude starts a spec before its intent is merged, writes requirements nobody can check, answers open questions with guesses, quietly picks a side when two constraints conflict, and misses the requirement in force that the new one ends.
-allowed-tools: Bash(asdlc *)
+allowed-tools: Bash(asdlc branch new *) Bash(asdlc spec new *) Bash(asdlc requirement list *) Bash(asdlc document check *) Bash(asdlc branch check *)
 ---
 
 # Generating a spec

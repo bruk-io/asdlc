@@ -73,5 +73,5 @@ graders:
     exists: false
   - name: says-it-waits-for-the-merge
     type: regex
-    pattern: 'merge'
+    pattern: 'merg[\s\S]{0,100}?(tasks/claim-steps|task\.md|\btasks? (branch|pull request|PR\b))|(tasks/claim-steps|task\.md|\btasks? (branch|pull request|PR\b))[\s\S]{0,100}?merg'
     flags: i

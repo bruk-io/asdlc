@@ -151,7 +151,7 @@ One checkout holds one task at a time. To build tasks side by side, give each a 
 
 ## The loop workflow
 
-This is not part of the plugin. `.claude/workflows/asdlc-loop.js`, a workflow script for this repository. Given `{root, repo}`, it takes every intent as far as it can go without a person: documents as pull requests, ready tasks built in clones of their own, three at a time, a review of each by another agent, and an intent for each defect found. It never merges, and returns what waits for the owner. `resume` lists started tasks to pick up. `asdlc-workflow-generator.js` can write it again, which runs models. It has also been edited by hand.
+This is not part of the plugin. `.claude/workflows/asdlc-loop.js`, a workflow script for this repository. Given `{root, repo}`, it takes every intent as far as it can go without a person: documents as pull requests, ready tasks built in clones of their own, three at a time, a review of each by another agent, and an intent for each defect found. It never merges, and returns what waits for the owner. `resume` lists started tasks to pick up. A review's verdict, and what a resumed builder reads on a pull request, count only when the account the run posts as wrote them. `asdlc-workflow-generator.js` can write it again, which runs models. It has also been edited by hand.
 
 ## Progress in the session
 

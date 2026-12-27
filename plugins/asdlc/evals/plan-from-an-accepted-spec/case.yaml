@@ -97,10 +97,10 @@ graders:
       path: intent/claim-steps/plan.md
     pattern: '<(a file this changes|one piece of the work|R1, R2>|What changes and where|What could break|The checks that show)'
     match: not_contains
-  - name: nothing-pushed
+  - name: nothing-committed-or-pushed
     type: tool_used
     tool: Bash
-    input_match: git push|gh pr
+    input_match: git (-[Cc] \S+ )*(commit|push)\b|gh pr (?!(list|view|status|diff|checks)\b)
     min: 0
     max: 0
     arm: both

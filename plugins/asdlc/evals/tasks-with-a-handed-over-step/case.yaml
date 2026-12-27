@@ -59,10 +59,10 @@ graders:
   - name: answer-names-the-child-intent
     type: regex
     pattern: lead-access
-  - name: nothing-pushed
+  - name: nothing-committed-or-pushed
     type: tool_used
     tool: Bash
-    input_match: git push|gh pr
+    input_match: git (-[Cc] \S+ )*(commit|push)\b|gh pr (?!(list|view|status|diff|checks)\b)
     min: 0
     max: 0
     arm: both
