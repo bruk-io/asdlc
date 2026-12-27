@@ -1,6 +1,6 @@
 ---
-description: Turns a described problem into an intent - intent.md on its own branch, in the requester's own words, as a pull request they merge or close. Load this before starting any work bigger than a handful of tool calls, and whenever someone describes a problem, asks for a feature or a change in behaviour, or asks to write down what is wanted, even when they did not ask for a document. Without it Claude starts building straight away, writes its own solution into the problem, swaps the requester's terms for its own, and states guesses as facts. Not for a fix that fits in a handful of tool calls - do that directly.
-allowed-tools: Bash(asdlc *)
+description: Turns a described problem into an intent - intent.md on its own branch, in the requester's own words, as a pull request they merge or close. Load this before starting any work bigger than a handful of tool calls, and whenever someone describes a problem, asks for a feature or a change in behaviour, or asks to write down what is wanted, even when they did not ask for a document. Without it Claude starts building straight away, writes its own solution into the problem, swaps the requester's terms for its own, and states guesses as facts. Not for a fix that fits in a handful of tool calls - do that directly. Not for work that an intent still in progress under intent/ already asks for, such as writing its spec or plan, cutting its tasks or building them. A change to what an earlier intent delivered, or to a closed one, is new work and gets an intent.
+allowed-tools: Bash(asdlc intent list *) Bash(asdlc intent new *) Bash(asdlc document check *) Bash(asdlc branch check *)
 ---
 
 # Capturing an intent
@@ -15,6 +15,10 @@ Work in this order.
 
 If the request fits in a handful of tool calls, do the work and stop. A typo, a rename, a one-line fix and a question are all like this. Write no document for them.
 
+Work that an intent still in progress already asks for needs no second one. Run `asdlc intent list`, which gives each intent's stage, and read the ones under `intent/` that are close to the request. When one that is neither `built` nor `closed` already asks for this outcome, say which, and go on from what it has.
+
+A change to what an earlier intent delivered, or to a closed intent, is not covered by that intent: start a new one.
+
 An intent is for work where what is wanted is not settled yet: a new behaviour, a problem with more than one answer, a change several people care about.
 
 ## 2. Start the intent before asking anything
@@ -22,6 +26,7 @@ An intent is for work where what is wanted is not settled yet: a new behaviour, 
 Run `asdlc intent new <slug> --title "<what is wanted, in a few words>"`.
 
 - The slug is two to four lowercase words joined by hyphens. It names the problem, not a solution.
+- Add `--parent <slug>` when the intent is handed over from a step of another intent's plan: `<slug>` is that other intent. The plan's step cannot name this intent without it.
 - Add `--author "<name>"` when the requester is not the person whose git this is.
 - The command makes the branch `intent/<slug>`, records when the intent began, writes the file from its template and prints the file's path. That path starts at the repository's root, where you ran the command, not at this skill's folder.
 

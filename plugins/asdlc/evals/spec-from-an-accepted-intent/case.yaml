@@ -96,10 +96,10 @@ graders:
       path: intent/claim-steps/spec.md
     pattern: '<(one thing that must|Detail, when|How the requirements|a constraint, copied|the requirement or decision|the question, copied|answered or carried|The answer, or|something that could|who decides)'
     match: not_contains
-  - name: nothing-pushed
+  - name: nothing-committed-or-pushed
     type: tool_used
     tool: Bash
-    input_match: git push|gh pr
+    input_match: git (-[Cc] \S+ )*(commit|push)\b|gh pr (?!(list|view|status|diff|checks)\b)
     min: 0
     max: 0
     arm: both

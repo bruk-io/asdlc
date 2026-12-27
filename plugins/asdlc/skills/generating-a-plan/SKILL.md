@@ -1,6 +1,6 @@
 ---
 description: Turns an accepted spec into its plan - plan.md on its own branch, as a pull request a person merges or closes - with the files that change, an order of work whose steps say which requirements they deliver, the risks, and the proof for each requirement. Load this before writing, drafting or revising the plan for an intent, and when someone asks how an accepted spec will be built or in what order. Without it Claude plans before the spec is merged, lists files that do not exist, leaves a requirement no step delivers, decides questions the spec deliberately left open, and writes steps only someone who saw the conversation could follow.
-allowed-tools: Bash(asdlc *)
+allowed-tools: Bash(asdlc branch new *) Bash(asdlc plan new *) Bash(asdlc requirement list *) Bash(asdlc document check *) Bash(asdlc branch check *)
 ---
 
 # Generating a plan

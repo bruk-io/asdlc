@@ -1,6 +1,6 @@
 ---
 description: Cuts an accepted plan into its tasks - a task.md for each step on the branch tasks/<slug>, as a pull request a person merges or closes - each with a size, what it depends on, and enough to build from alone. Load this before cutting, splitting, sizing or resizing the tasks of a plan, and when someone asks for the tasks of an intent. Without it Claude cuts tasks before the plan is merged, folds steps together or splits them for no reason, sizes in days, makes one task wait for another because they share a file, types the frontmatter by hand, and cuts tasks for a plan that still has a step with an open product question.
-allowed-tools: Bash(asdlc *)
+allowed-tools: Bash(asdlc branch new *) Bash(asdlc task list *) Bash(asdlc task new *) Bash(asdlc document check *) Bash(asdlc branch check *)
 ---
 
 # Generating tasks
@@ -18,7 +18,9 @@ Otherwise, work in this order.
 
 ## 1. Start the branch with the command
 
-Run `asdlc branch new tasks/<slug>`. It makes the branch from `main`, so what you read next is what was accepted.
+First, when there is a remote, run `git fetch --prune`. When `git branch -r` then lists `origin/tasks/<slug>`, run `git log --oneline origin/main..origin/tasks/<slug>`. If that prints anything, stop: the branch on the remote holds tasks `main` does not, perhaps cut on another machine. Say so, and that the tasks can be asked for again once its pull request is merged, or it is closed and the branch deleted.
+
+Then run `asdlc branch new tasks/<slug>`. It makes the branch from `main`, so what you read next is what was accepted.
 
 - **It says the plan is not on `main` yet.** Stop. Tell the person which pull request has to be merged first, and do nothing else. Never make a file or the branch by hand, and never merge the plan yourself.
 - **It says the branch already exists.** The branch is left from an earlier pass. Run `git rev-list --count main..tasks/<slug>`.
