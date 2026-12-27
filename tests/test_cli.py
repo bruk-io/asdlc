@@ -3005,3 +3005,45 @@ def test_eval_new_names_a_task_at_the_start_that_is_not_utf8(remote, gh):
     assert (done.exit_code, done.stdout) == (1, ""), done.output
     assert f"{task} at {start[:7]} is not UTF-8 text" in done.stderr
     assert not (remote / ".asdlc" / "evals" / "fix-a.toml").exists()
+
+
+# Each command that makes a document, and the branch it gets onto.
+NEW_ON_A_BRANCH = {
+    "intent new": (("intent", "new", "slower"), "intent/slower"),
+    "intent close": (("intent", "close", "claims"), "close/claims"),
+    "spec new": (("spec", "new", "claims"), "spec/claims"),
+    "plan new": (("plan", "new", "claims"), "plan/claims"),
+    "task new": (("task", "new", "claims/09-more", "--step", "1"), "tasks/claims"),
+}
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["no branch", "branch there"])
+@pytest.mark.parametrize("name", NEW_ON_A_BRANCH)
+def test_a_new_refuses_when_git_cannot_create_a_file(
+    remote, gh, unwritable, name: str, there: bool
+):
+    command, branch = NEW_ON_A_BRANCH[name]
+    known_to_git(remote)
+    unwritable()
+    git(remote, "fetch", "-q", "origin")
+    if there:
+        git(remote, "branch", "--no-track", branch, "origin/main")
+    before = refs_and_changes(remote)
+
+    done = run(*command, "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert f"git could not create a file as it switched to '{branch}'" in done.stderr
+    assert "unable to create file api/caf\ufffd.py" in done.stderr
+    assert refs_and_changes(remote) == before
+
+
+def test_branch_new_still_fails_on_gits_message_that_is_not_utf8(remote, unwritable):
+    known_to_git(remote)
+    unwritable()
+    git(remote, "fetch", "-q", "origin")
+
+    done = run("branch", "new", "intent/slower", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (1, ""), done.output
+    assert isinstance(done.exception, UnicodeDecodeError)
