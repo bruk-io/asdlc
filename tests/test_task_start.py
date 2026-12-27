@@ -1065,8 +1065,8 @@ def test_when_git_will_not_make_the_merge_the_checkout_is_put_back(
     done = resume(remote)
 
     # git's own message comes first, and then the reason.
-    failed(done, "auto-detection is disabled", "git would not merge")
-    failed(done, "What stopped it is what git said", "user.name and user.email")
+    failed(done, "auto-detection is disabled", "does not know who is committing")
+    failed(done, "user.name and user.email", "nothing is left uncommitted")
 
     # No merge is left to finish, so this is a failure like any other.
     assert everything(remote, gh) == before
@@ -1355,7 +1355,9 @@ def test_a_merge_git_will_not_make_for_an_untracked_file_says_what_git_said(remo
     done = resume(remote)
 
     failed(done, "would be overwritten by merge", "git would not merge")
-    failed(done, "What stopped it is what git said")
+    failed(done, "What stopped it is what git said", "left a draft")
+    failed(done, "left uncommitted:\n  api/")
+    assert "user.name" not in done.stderr
     assert on(remote) == "main"
 
 
@@ -1396,6 +1398,40 @@ def test_a_merge_that_cannot_create_a_file_is_refused_and_says_what_is_left(
     assert on(remote) == "main"
     assert "could not put" not in done.stderr
     assert git(remote, "status", "--porcelain") == "?? other.py\n"
+
+
+# Each kind of folder git cannot create: its name in the tree, git's mode for it,
+# and what git says.
+FOLDERS = {
+    "folder": (b"api/caf\xe9/menu.py", "100644", "cannot create directory at"),
+    "UTF-8 folder": (b"api/cafe/menu.py", "100644", "cannot create directory at"),
+    "submodule": (b"api/caf\xe9", "160000", "cannot create submodule directory"),
+}
+
+
+@pytest.mark.parametrize("name", FOLDERS)
+def test_a_merge_that_cannot_create_a_folder_is_refused_and_says_what_is_left(
+    remote, gh, unwritable, name: str
+):
+    path, mode, said = FOLDERS[name]
+    other = both_sides(remote, gh, {"api/keep": "keep\n"}, {"about.py": "theirs\n"})
+    git(other, "rm", "-q", "intent/claims/spec.md")
+    git(other, "commit", "-q", "-m", "remove the spec")
+    git(other, "push", "-q", "origin", BRANCH)
+    unwritable(BRANCH, path, mode)
+    mine = commit(remote, BRANCH)
+
+    done = resume(remote)
+
+    ran_without_traceback(done)
+    failed(done, said, "git could not create a folder as it merged", "left a draft")
+    assert "user.name" not in done.stderr
+    assert (on(remote), commit(remote, BRANCH)) == ("main", mine)
+    assert not (remote / ".git" / "MERGE_HEAD").exists()
+    left = git(remote, "status", "--porcelain").splitlines()
+    assert "?? about.py" in left
+    for line in left:
+        assert f"\n  {line[3:]}" in done.stderr
 
 
 def test_when_the_checkout_cannot_go_back_after_such_a_merge_it_stays_on_the_task(
