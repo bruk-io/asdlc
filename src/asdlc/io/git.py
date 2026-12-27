@@ -403,11 +403,6 @@ def paths_held(root: Path) -> frozenset[str] | None:
     return frozenset(name.lstrip("\n") for name in names) - {""}
 
 
-def create_branch(root: Path, name: str, ref: str) -> bool:
-    """Make a branch at `ref` and switch to it; False when git refuses."""
-    return _git(root, "switch", "--quiet", "--create", name, ref) is not None
-
-
 def _switching(root: Path, *args: str) -> Ran:
     """Run `git switch`, and give whether it exited 0 and what it said on stderr.
 
@@ -422,6 +417,11 @@ def _switching(root: Path, *args: str) -> Ran:
     env = {**os.environ, "LC_ALL": "C"}
     done = subprocess.run(command, capture_output=True, env=env)
     return Ran(done.returncode == 0, "", done.stderr.decode(errors="replace"))
+
+
+def create_branch(root: Path, name: str, ref: str) -> Ran:
+    """Make a branch at `ref` and switch to it; not ok when git refuses."""
+    return _switching(root, "--create", name, ref)
 
 
 def switch(root: Path, name: str) -> Ran:

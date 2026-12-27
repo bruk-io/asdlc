@@ -452,16 +452,16 @@ def _on_branch(root: Path, ref: str, branch: str) -> None:
     if git.current_branch(root) == branch:
         return
     if git.has_branch(root, branch):
-        moved = git.switch(root, branch)
-        if not moved.ok:
-            _say(moved.err)
-            raise _fail(f"git would not switch to '{branch}'", FAILED)
+        _switched(branch, git.switch(root, branch))
         return
     reason = waiting(branch, git.documents_on(root, ref))
     if reason is not None:
         raise _fail(f"cannot start '{branch}': {reason}", FAILED)
-    if not git.create_branch(root, branch, ref):
+    made = git.create_branch(root, branch, ref)
+    if not made.ok:
+        _say(made.err)
         raise _fail(f"git would not create '{branch}'", FAILED)
+    _switched(branch, made)
 
 
 def _record_start(root: Path, ref: str, slug: str, branch: str) -> None:
@@ -589,7 +589,7 @@ def _say(message: str) -> None:
 
 
 def _switched(branch: str, moved: git.Ran) -> None:
-    """Refuse a task whose switch git refused, or could not create a file in."""
+    """Refuse a switch that git refused, or could not create a file in."""
     missing = build.uncreated(moved.err)
     if moved.ok and not missing:
         return
@@ -1553,14 +1553,10 @@ def intent_close(options: Options, slug: str, author: str | None) -> None:
     author = author or git.user_name(root)
     if not author:
         raise click.UsageError("no --author given, and git has no user.name")
-    position, made = git.position(root), not git.has_branch(root, branch)
-    _on_branch(root, ref, branch)
-    documents, found = _read_checkout(root)
-    try:
+    with _putting_back(root, branch):
+        _on_branch(root, ref, branch)
+        documents, found = _read_checkout(root)
         _refuse_unreadable(found, slug, f"close intent '{slug}'")
-    except click.exceptions.Exit:
-        _put_back(root, position, branch, made)
-        raise
     title = _title_in(documents, slug)
     fields = {"author": author}
     relative = _write(root, ref, Kind.CLOSED, slug, None, branch, fields, title)
@@ -2262,7 +2258,7 @@ def branch_new(options: Options, name: str) -> None:
     reason = waiting(name, git.documents_on(root, ref))
     if reason is not None:
         raise _fail(f"cannot start '{name}': {reason}", FAILED)
-    if not git.create_branch(root, name, ref):
+    if not git.create_branch(root, name, ref).ok:
         raise _fail(f"git would not create '{name}'. Does it already exist?", FAILED)
     _note(options, f"created '{name}' from {ref}")
     click.echo(json.dumps(name) if options.json else name)

@@ -61,10 +61,10 @@ def test_where_a_path_sits(repository, tmp_path):
 
 
 def test_a_branch_is_made_from_main_and_switched_to(repository):
-    assert git.create_branch(repository, "spec/claims", "main") is True
+    assert git.create_branch(repository, "spec/claims", "main").ok
     assert git.current_branch(repository) == "spec/claims"
     assert git.has_branch(repository, "spec/claims") is True
-    assert git.create_branch(repository, "spec/claims", "main") is False
+    assert not git.create_branch(repository, "spec/claims", "main").ok
 
 
 def test_changes_are_read_from_a_named_branch_not_only_the_current_one(repository):
@@ -533,7 +533,7 @@ def test_a_new_branch_takes_no_upstream_and_one_from_create_branch_takes_main(re
     assert git.setting(remote, "branch.task/claims/01-endpoint.merge") == ""
     assert not git.switch_new(remote, "task/claims/01-endpoint", "origin/main").ok
 
-    assert git.create_branch(remote, "spec/other", "origin/main") is True
+    assert git.create_branch(remote, "spec/other", "origin/main").ok
     assert git.setting(remote, "branch.spec/other.merge") == "refs/heads/main"
 
 
