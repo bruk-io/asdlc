@@ -18,13 +18,18 @@ kind: spec
 ### R3: With a broken install, any other call whose tool name, or whose Bash command, cannot be read out of the hook's input is judged on the whole input
 - replaces: broken-install-refuses-only-pushes.R4
 
-This is about `merge` and `guard`. "Any other" means any input but the one byte, which R1 covers. Such a call is refused when its input holds `merge`, `push`, `git/refs` or `AutoMerge`, in those letter cases, in a repository that uses asdlc.
+This is about `merge` and `guard`. "Any other" means any input but the one byte, a single 0x01 byte and nothing else, which R1 covers. Such a call is refused when its input holds `merge`, `push`, `git/refs` or `AutoMerge`, in those letter cases, in a repository that uses asdlc.
+
+### R4: In a repository with no `intent/` on its `main`, nothing is refused, except an input that is a single 0x01 byte and nothing else
+- replaces: unaccepted-work-on-main.R12
+
+R1 and R2 refuse that input.
 
 ## Design
 
 `called()` and `written()` in `plugins/asdlc/scripts/run-gate` each run an awk program whose record separator is 0x01. The one byte is one empty record. `split` then gives no pieces, and the loop that waits for the last piece never reaches it.
 
-`run-gate` compares the input it has read with the one byte before anything else, and when they are the same it says that the input is a single control byte that cannot be judged, and exits 2 (R1, R2). Neither awk program is then given that input, so neither changes. The check comes before the folder's command is asked, so the answer does not depend on the install.
+`run-gate` compares the input it has read with the one byte before anything else, and when they are the same it says that the input is a single control byte that cannot be judged, and exits 2 (R1, R2). Neither awk program is then given that input, so neither changes. The check comes before the folder's command is asked, so the answer does not depend on the install. The comment at the head of `run-gate`, which says when a call is refused, gains this exception (R4).
 
 Every other input takes the path it takes today, so an input that cannot be read is still judged on the whole input by `merge` and `guard` (R3).
 
@@ -58,7 +63,7 @@ The proof is in `tests/test_gate.py`: each of the three gates is given the one b
 
 `broken-install-refuses-only-pushes.R4` has an input that cannot be read judged on the whole input, and the one byte holds no merge and no push, so under R4 `merge` and `guard` would let it through. The constraint says that a call refused today is still refused.
 
-**Decided 2026-12-26 by the owner's delegate:** the constraint stands. `merge`, `guard` and `write` refuse the one byte, promptly and with a reason (R1, R2), and R3 replaces R4 with the same rule and this one exception.
+**Decided 2026-12-26 by the owner's delegate:** the constraint stands. `merge`, `guard` and `write` refuse the one byte, promptly and with a reason (R1, R2), and R3 replaces R4 with the same rule and this one exception. R4 does the same for `unaccepted-work-on-main.R12`.
 
 The refusal is in any repository, as today's time limit is. `broken-install-guards-from-subfolders.R3` is about a merge or a push, which the one byte is not, and stays in force. Claude Code sends JSON, so this is not an input it is known to send.
 
