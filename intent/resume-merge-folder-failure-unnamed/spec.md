@@ -7,7 +7,15 @@ kind: spec
 
 ### R1: When the merge of `task start --resume` fails and leaves no merge in progress, the command names every path git reports uncommitted afterwards
 
-This holds whatever stopped the merge. The checkout goes back to where it was when git will switch there with those files in place, and otherwise the command says that it could not put it back. The names are read after that. When nothing is left uncommitted the command says so. It says that the pull request is left a draft. The local task branch is at the commit it was at and the remote's branch is unchanged.
+- replaces: task-start-crashes-on-non-utf8-names.R6
+
+This holds whatever stopped the merge, and the command refuses. This refusal need not leave everything as it was, and `task-start-crashes-on-non-utf8-names.R4` does not cover it. What can be left is this, and no more:
+
+- The pull request is a draft, so the task reads as claimed. One that was ready for review was made a draft, and one that was missing was opened. Neither is undone.
+- What git changed in the checkout before it stopped can be left uncommitted: files changed, removed, or new and untracked.
+- The checkout goes back to where it was when git will switch there with those changes in place. Otherwise it stays on the task's branch, and the command says that it could not put the checkout back.
+
+The local task branch is at the commit it was at, no merge is in progress, and the remote's branch is unchanged. On stderr the command says that the pull request is left a draft, and names each path that git reports uncommitted once the checkout has been put back or left. When nothing is left uncommitted it says so.
 
 ### R2: When the merge of `--resume` cannot create a folder, the reason says that git could not create a folder
 
@@ -15,7 +23,9 @@ This holds for an ordinary folder and for a submodule's folder, and for a name t
 
 ### R3: A refused merge of `--resume` tells the person to set user.name and user.email only when git said it does not know who is committing
 
-### R4: A refused merge of `--resume` removes no file from the checkout
+### R4: When the merge of `--resume` is refused, the command neither removes nor restores what git left in the checkout
+
+It runs no cleanup. The paths git left uncommitted, deletions included, are named under R1.
 
 ## Design
 
@@ -27,9 +37,13 @@ Tried with git 2.56.0 on macOS and git alone, on a branch that adds `a.txt`, a f
 | merge, with a merge commit | the same | the same words, exit 2, `a.txt` and `z.txt` left untracked |
 | switch | the same as a merge, and the branch does not move | the same words, exit **0**, the branch moves and the folder reads as deleted |
 
-No merge was left in progress in any case. So the spec for `task-start-crashes-on-non-utf8-names` is wrong that git writes nothing for a folder.
+No merge was left in progress in any case.
 
-In `src/asdlc/cli.py`, `_carry_on` today raises for a merge that git would not make unless `build.uncreated` matches what git said, and `task_start` then puts the checkout back and names nothing. Instead, every merge that fails and leaves no merge in progress goes the way a file that could not be created goes now: `task_start` puts the checkout back with `_put_back`, reads `git.uncommitted`, and refuses with a reason that lists what is left (R1). Nothing is cleaned up (R4).
+A failed merge can also leave a file deleted. With git 2.56.0, on a branch that also deletes `old.txt`, a fast-forward and a merge with a merge commit that stopped at an ordinary folder, and a fast-forward that stopped at a submodule's folder, each left no merge in progress and left ` D old.txt`.
+
+So the spec for `task-start-crashes-on-non-utf8-names` is wrong that git writes nothing for a folder.
+
+In `src/asdlc/cli.py`, `_carry_on` today raises for a merge that git would not make unless `build.uncreated` matches what git said, and `task_start` then puts the checkout back and names nothing. Instead, every merge that fails and leaves no merge in progress goes the way a file that could not be created goes now: `task_start` puts the checkout back with `_put_back`, reads `git.uncommitted`, and refuses with a reason that lists what is left (R1). Nothing is cleaned up or restored (R4), so a file git deleted before it stopped stays deleted and is named.
 
 In `src/asdlc/domain/build.py`, the function that words that refusal (`uncreated_merge` today) takes what git said and chooses the reason:
 
@@ -46,7 +60,7 @@ Each is followed by the draft pull request and the paths, as the file's reason i
 
 | Constraint | Met by |
 |---|---|
-| The command removes no file from the checkout. | R4. The design adds no cleanup: a failed merge's files are named and left. |
+| The command removes no file from the checkout. | R4. The design adds no cleanup: what a failed merge left is named and left as it is. A file that git itself deleted before it stopped is named under R1. |
 
 ## Open questions from intent
 
