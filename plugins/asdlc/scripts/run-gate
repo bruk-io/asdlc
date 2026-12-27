@@ -299,7 +299,7 @@ END {
         }
 
         at += length(outside) + 1
-        if (fault || i == pieces) break
+        if (fault || i >= pieces) break
 
         # A string: it ends at the first quote with no escape before it.
         start = at
@@ -307,7 +307,7 @@ END {
             at += length(piece[i]) + 1
             if (escapes(piece[i]) % 2 == 0) break
         }
-        if (i == pieces) break
+        if (i >= pieces) break
         i++
         size = at - 1 - start
         if (wanted) {

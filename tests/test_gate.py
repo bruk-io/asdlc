@@ -1069,3 +1069,19 @@ def test_a_cut_off_input_is_refused_from_an_odd_folder(
 
     assert done.returncode == 2
     assert "refused" in done.stderr
+
+
+@pytest.mark.parametrize("hook", ["merge", "guard"])
+def test_an_empty_input_is_answered(tmp_path, broken, hook):
+    done = subprocess.run(
+        [str(GATE), hook],
+        input="",
+        env=environment(broken),
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert done.returncode == 0
+    assert "not checked" in json.loads(done.stdout)["systemMessage"]
