@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "knowhere": {
+      "source": {
+        "source": "github",
+        "repo": "bruk-io/knowhere"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "claudecode-authoring@knowhere": true
+  }
+}
