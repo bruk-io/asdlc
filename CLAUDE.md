@@ -1,6 +1,6 @@
 # asdlc
 
-A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. This is version 2, rebuilt on one rule: a document is accepted when it is on `main`.
+A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. It is built on one rule: a document is accepted when it is on `main`.
 
 ## Commands
 
