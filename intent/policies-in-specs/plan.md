@@ -26,9 +26,7 @@ kind: plan
 - plugins/asdlc/evals/spec-with-a-policy-conflict/case.yaml (new)
 - plugins/asdlc/evals/spec-with-a-policy-conflict/scaffold.sh (new)
 - plugins/asdlc/evals/spec-from-an-accepted-intent/case.yaml
-- plugins/asdlc/.claude-plugin/plugin.json
-- pyproject.toml
-- uv.lock
+- tests/test_evals.py
 - .asdlc/policies.md (new)
 - .claude/settings.json (new)
 - README.md
@@ -80,7 +78,7 @@ Needs steps 2 and 3. Change `plugins/asdlc/skills/generating-a-spec/SKILL.md`:
 
 Add the case `plugins/asdlc/evals/spec-with-a-policy-conflict`, tagged `generating-a-spec` and `acts`. Its `scaffold.sh` writes by hand an accepted intent, `.asdlc/policies.md`, a repository skill that conflicts with the intent, and a second, plugin policy that the run does not have. It must lint clean, which `tests/test_evals.py` checks. Patterns check that `asdlc spec set` ran, that `policies` names the first and not the second, and that an area of concern names each with its owner. In `plugins/asdlc/evals/spec-from-an-accepted-intent/case.yaml`, add a grader that `asdlc spec set` did not run.
 
-Release a new version so installed copies take the commands and the skill: `plugins/asdlc/.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock` and the version asserted in `tests/test_cli.py` move together.
+No version is released. Since `merged-changes-reach-installs`, `plugin.json` names none, a test fails when it does, and an installed copy takes each merge to `main` by its commit. `tests/test_evals.py` also holds what the skill may run without asking, and checks the new case's scaffold and graders. Correct the two sentences of `README.md` that say no skill reads, applies or records a policy.
 
 ### Step 6: This repository declares its policies
 - delivers: R16, R17
@@ -96,7 +94,7 @@ Needs step 2. Add `.asdlc/policies.md` with the eight rows of R16, each owned by
 - A misspelt or renamed plugin skill passes lint (C2). The list is kept by hand, so a policy nobody lists is silently not one (C1).
 - Step 6: enabling the plugin in settings does not install it (C3), and until a contributor installs it their specs name the policies as unread. The settings also reach a replayed eval, which loads the project's settings, and what they do to a run has not been tried (C3). C3 also asks the owner to confirm that `bruk-io/knowhere` is meant to stay public.
 - The list in R16 leaves out `reviewing-extensions` on the spec's judgement (C8). Adding it changes `.asdlc/policies.md` alone.
-- Other open work touches `src/asdlc/cli.py`, `tests/test_cli.py`, `README.md` and the version, pull request #145 among them. Expect conflicts, and take the next free version at the time of step 5.
+- Other open work touches `src/asdlc/cli.py`, `tests/test_cli.py` and `README.md`, pull request #145 among them. Expect conflicts.
 
 ## Proof
 
