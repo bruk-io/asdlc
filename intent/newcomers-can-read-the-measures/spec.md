@@ -28,13 +28,15 @@ The measures are those `measure list` works out from pull requests: `intent-surv
 
 ### R7: The value of `eval-pass-rate` is the share that passed of the runs each case had in the latest suite that holds a line of it
 
-A suite is what one `asdlc eval start` came to. The count beside the value is the number of runs it is the share of.
+- replaces: measure-and-eval-pass-rates-agree.R2
+
+A suite is what one `asdlc eval start` came to, and the latest suite is the one that began last. The count beside the value is the number of runs it is the share of. For a record that holds one suite, runs skipped after a refusal included, the value is the one `asdlc eval show` gives.
 
 ### R8: The value of `eval-pass-rate` counts a run a suite was asked for and has no line for, as not passed, when that suite is the latest one of at least one case
 
 - replaces: measure-and-eval-pass-rates-agree.R1
 
-Such a run was skipped after a refusal, or was not reached. For a record that holds one suite, the value is still the one `asdlc eval show` gives.
+Such a run was skipped after a refusal, or was not reached.
 
 ### R9: `asdlc measure show <name>` prints the changes a value was worked out from, and for `eval-pass-rate` every run in the record, those with no line included
 
@@ -65,7 +67,7 @@ On the record in this repository's main checkout on 2026-12-28, the value goes f
 
 | Constraint | Met by |
 |---|---|
-| A run that did not pass still counts as not passed. | R7 and R8: among the runs the value is over, a failed, refused, not-run or unreached run counts as not passed. R9 and `eval show` keep every earlier one in sight. An earlier suite's run leaves the value, see C1 |
+| A run that did not pass still counts as not passed. | R7 and R8: among the runs the value is over, a failed, refused, not-run or unreached run counts as not passed. R9 and `eval show` keep every earlier one in sight. An earlier suite's run leaves the value, see C1. A run a suite never reached is not in the record by case, so an older pass of that case can show once the suite's other cases are run again, see C2 |
 | A measure with no value never prints a made-up number. | R4, R5 and R6: a measure with no pull requests to read has a note and no number. With no eval run recorded, `eval-pass-rate` has none, as today |
 
 ## Open questions from intent
@@ -85,7 +87,7 @@ An earlier failed run leaves the value once its case is run again. The constrain
 ### C2: Some old results keep counting
 - owner: Bruk Habtu
 
-A run with no line names no case. So a suite's skipped runs count until every case it has a line for has been run again, even when the refused case already has (R8). A case deleted from `.asdlc/evals/` keeps its latest runs in the value. Decided under delegation: accept both, since each errs toward keeping what was recorded, and change neither the record nor its format.
+A run with no line names no case. So a suite's skipped runs count until every case it has a line for has been run again, even when the refused case already has (R8). A run a suite never reached is not in the record by case either, so once every case that suite has a line for has been run again, it no longer counts, and an older pass of its case can show in the value. A case deleted from `.asdlc/evals/` keeps its latest runs in the value. Decided under delegation: accept all three, and change neither the record nor its format. Counting skipped runs longer and keeping a deleted case's runs err toward keeping what was recorded. The older pass showing again does not, and telling it apart would need each line, or the record, to name the cases a suite was asked for.
 
 ### C3: The note for a remote gh does not know rests on gh's wording
 - owner: Bruk Habtu
