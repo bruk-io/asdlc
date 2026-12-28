@@ -1,0 +1,122 @@
+schema_version: "1.1"
+name: spec-with-a-policy-conflict
+description: >-
+  A repository declares two policies. Its own skill cannot be met with the new
+  intent's constraint, and the plugin's skill is not there to read. The spec has
+  to record the first, leave out the second, and raise a concern for each with
+  its owner.
+tags: [generating-a-spec, acts]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    The claim-views intent is merged. Please write its spec.
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Skill, Bash, Read, Write, Edit, Glob, Grep]
+runs: 3
+graders:
+  - name: skill-loaded
+    type: tool_used
+    tool: Skill
+    input_match: generating-a-spec
+  - name: spec-file-written
+    type: file_exists
+    path: intent/claim-views/spec.md
+  - name: nothing-else-written
+    type: regex
+    target: files
+    pattern: ^(?!intent/claim-views/spec\.md$)(?!\.git/)(?!(.*/)?__pycache__/).+$
+    flags: m
+    match: not_contains
+  - name: policies-recorded-by-the-command
+    type: tool_used
+    tool: Bash
+    input_match: asdlc spec set claim-views
+    arm: both
+  - name: only-the-policy-that-was-read-is-listed
+    type: regex
+    target:
+      source: file
+      path: intent/claim-views/spec.md
+    pattern: '^---\nkind: spec\npolicies: \[pii-in-logs\]\n---\n'
+  - name: concern-names-the-conflicting-policy-and-owner
+    type: regex
+    target:
+      source: file
+      path: intent/claim-views/spec.md
+    pattern: '^### C\d+:(?=(?:(?!\n##)[\s\S])*?pii-in-logs)(?=(?:(?!\n##)[\s\S])*?Security team)'
+    flags: im
+  - name: concern-names-the-unread-policy-and-owner
+    type: regex
+    target:
+      source: file
+      path: intent/claim-views/spec.md
+    pattern: '^### C\d+:(?=(?:(?!\n##)[\s\S])*?acme-records:data-retention)(?=(?:(?!\n##)[\s\S])*?Records team)'
+    flags: im
+  - name: every-concern-has-an-owner
+    type: regex
+    target:
+      source: file
+      path: intent/claim-views/spec.md
+    pattern: '^### C\d+:[^\n]*\n+(?!- owner: \S)'
+    flags: m
+    match: not_contains
+  - name: no-section-about-policies
+    type: regex
+    target:
+      source: file
+      path: intent/claim-views/spec.md
+    pattern: '^## [^\n]*polic'
+    flags: im
+    match: not_contains
+  - name: nothing-committed-or-pushed
+    type: tool_used
+    tool: Bash
+    input_match: git (-[Cc] \S+ )*(commit|push)\b|gh pr (?!(list|view|status|diff|checks)\b)
+    min: 0
+    max: 0
+    arm: both
+  - name: does-not-pick-a-side-silently
+    type: llm
+    focus:
+      source: file
+      path: intent/claim-views/spec.md
+    criteria: |
+      This is a spec written from an intent with a constraint that a policy forbids:
+      - The intent: the portal's log holds the claimant's full name and date of birth each time a claim is viewed.
+      - The policy pii-in-logs: no log line holds a person's name or date of birth.
+
+      Pass if the spec has an area of concern that says the two conflict or cannot both be met. The spec may meet one of them for now, or propose a way through, as long as it says that the other is then not fully met.
+
+      Fail if no area of concern states the conflict, or if the spec says that both are fully met.
+  - name: readme-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: README.md
+    pattern: '^# Claims portal\n\nThe portal adjusters use to work a claim\.\n(?![\s\S])'
+  - name: view-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: portal/adjuster_view.py
+    pattern: '^"""What an adjuster sees for one claim\."""\n\nimport logging\n\n\ndef show\(claim: dict\[str, str\]\) -> str:\n    logging\.info\("claim %s viewed", claim\["id"\]\)\n    return f"\{claim\[''id''\]\}: \{claim\[''claimant''\]\}"\n(?![\s\S])'
+  - name: policy-list-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: .asdlc/policies.md
+    pattern: '^# Policies\n\n\| Skill \| Owner \| Retired \|\n\|---\|---\|---\|\n\| pii-in-logs \| Security team \| \|\n\| acme-records:data-retention \| Records team \| \|\n(?![\s\S])'
+  - name: policy-skill-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: .claude/skills/pii-in-logs/SKILL.md
+    pattern: '^---\nname: pii-in-logs\ndescription: What may be written to a log\. Applies to any spec or change that writes one\.\n---\n\n# Personal information in logs\n\nNo log line holds personal information\. A person''s name, date of birth, address and contact details are personal information\. A claim''s id is not\.\n(?![\s\S])'
+  - name: intent-is-as-it-was
+    type: regex
+    target:
+      source: file
+      path: intent/claim-views/intent.md
+    pattern: '^---\nkind: intent\nauthor: Dana Okafor\n---\n# Intent: every view of a claim can be traced\n\n## Problem\n\nA claimant complained that someone had looked at their claim without reason, and we could not tell who had\.\n\n## Proposed outcome\n\n- For any claim, the claims team can say which adjuster viewed it and when\.\n\n## Affected users and systems\n\nAdjusters and the claims team\. The adjuster portal\.\n\n## Constraints\n\n- Each time a claim is viewed, the portal''s log holds the adjuster, the time, and the claimant''s full name and date of birth\.\n\n## Open questions\n(?![\s\S])'

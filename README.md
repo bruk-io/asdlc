@@ -62,7 +62,7 @@ policies: [pii-in-logs]
 
 `R` is a requirement, `Q` an open question, `C` an area of concern, `Step` a plan step. A requirement's id is `<slug>.R<n>` and is never reused. A later spec ends an earlier requirement with `- replaces:`; the earlier spec is never edited.
 
-`policies` is for naming the policy skills applied while the spec was written. No skill of this plugin yet reads the policy list, applies a policy or records one: run `asdlc spec set` yourself. A policy is what the adopting repository's `.asdlc/policies.md` lists, each with its owner:
+`policies` is for naming the policy skills applied while the spec was written. In a repository with a policy in use, the spec skill reads each one before it writes the requirements, records those it applied with `asdlc spec set`, and says of each whether it was applied, did not apply or could not be read. A policy is what the adopting repository's `.asdlc/policies.md` lists, each with its owner:
 
 ```markdown
 | Skill | Owner | Retired |
@@ -317,6 +317,6 @@ Not built yet:
 - **Commit order, beyond two rules.** `asdlc task stop` holds a task to [two rules](#starting-a-task). The guard does not check that a plan was committed before the code.
 - **Evals in CI.** Both kinds run by hand. Nothing runs them on a pull request or a schedule.
 - **Pull request review.** No stage reviews a pull request. Only the loop workflow reviews one, and only a task's.
-- **Policy skills.** The list, `asdlc spec set` and their lint are built. No skill reads, applies or records a policy.
+- **Policy skills.** Only the spec skill reads, applies and records a policy. No other skill does, and nothing checks that what a spec says conforms to one.
 - **Maintain (stage 6).** Nothing is built: no detection, diagnosis, triage or eval from an incident.
 - **Releases.** Version 1 had releases and review. Both are in git history and not carried over.
