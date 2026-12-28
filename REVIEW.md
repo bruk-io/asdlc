@@ -29,7 +29,7 @@ Every finding is one of two.
 
 **Nit** is anything else worth saying. It does not have to be dealt with before the merge.
 
-For example, these run the review. This is not the whole list:
+For example, these run the review, or will: some are coming with later tasks of `intent/pull-request-review` and do not exist yet. This is not the whole list:
 
 - `src/asdlc/domain/review.py`
 - `src/asdlc/io/review.py`
