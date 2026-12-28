@@ -214,24 +214,30 @@ def _field(row: object, *path: str) -> str:
 type ClosedRow = tuple[int, str, str, int, int | None, str, bool, str, str]
 
 
-def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | None:
-    """List every closed pull request, merged or not; None as `open_pulls` is."""
-    answer = _answer(root, "api", "--paginate", f"{_PULLS}?state=closed&per_page=100")
-    rows = None if answer is None else _pages(answer)
+def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | str:
+    """List every closed pull request, merged or not.
+
+    When the list was not given, give what the program said on stderr instead,
+    which is empty when it ran and what it printed is not the list.
+    """
+    ran = _run(root, "api", "--paginate", f"{_PULLS}?state=closed&per_page=100")
+    if not ran.ok:
+        return ran.err
+    rows = _pages(ran.out)
     if rows is None:
-        return None
+        return ""
     found = []
     for row in rows:
         if not isinstance(row, dict):
-            return None
+            return ""
         opened = _time(_field(row, "created_at"))
         branch = _field(row, "head", "ref")
         base = _field(row, "base", "ref")
         head = _field(row, "head", "sha")
         if opened is None or not branch or not isinstance(row.get("number"), int):
-            return None
+            return ""
         if not base or not head:
-            return None
+            return ""
         merged = _time(row.get("merged_at"))
         found.append(
             (

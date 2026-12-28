@@ -17,6 +17,7 @@ from asdlc.domain.measures import (
     planned,
     planned_path,
     since,
+    why_unread,
 )
 from asdlc.domain.tasks import State, Task
 
@@ -578,3 +579,81 @@ def test_a_plans_files_are_given_once_every_task_of_it_is_done(states, found):
     ]
 
     assert planned([plan], tasks) == found
+
+
+NO_REMOTE = "there is no GitHub remote named origin"
+NO_HOST = (
+    "unable to expand placeholder in path: none of the git remotes configured for "
+    "this repository point to a known GitHub host. To tell gh about a new GitHub "
+    "host, please use `gh auth login`"
+)
+FROM_PULLS = (
+    "intent-survival",
+    "first-pass-merges",
+    "plan-to-merge",
+    "rework-cycles",
+    "diff-matches-plan",
+    "time-to-first-merge",
+    "merged-per-week",
+    "first-pass-ci",
+    "review-time",
+    "first-review",
+    "gate-waiting",
+)
+
+
+@pytest.mark.parametrize(
+    ("origin", "said", "note"),
+    [
+        (False, "", NO_REMOTE),
+        (True, NO_HOST, NO_REMOTE),
+        (True, "gh: Bad credentials (HTTP 401)", "GitHub did not answer"),
+        (True, "", "GitHub did not answer"),
+    ],
+)
+def test_the_note_says_why_the_pull_requests_were_not_read(origin, said, note):
+    assert why_unread(origin, said) == note
+
+
+def test_every_measure_from_pull_requests_gives_that_note_and_no_number():
+    of_all = {m.indicator.name: m for m in measures(HISTORY, unread=NO_REMOTE)}
+
+    noted = [name for name, m in of_all.items() if m.note == NO_REMOTE]
+    assert sorted(noted) == sorted(FROM_PULLS)
+    assert {of_all[name].value for name in noted} == {None}
+
+
+def test_a_shallow_clone_still_says_so_of_the_diff_and_the_plan():
+    of_all = measures(HISTORY, shallow=True, unread=NO_REMOTE)
+
+    [found_] = [m for m in of_all if m.indicator.name == "diff-matches-plan"]
+    assert found_.note == SHALLOW
+
+
+def test_the_first_merged_intent_gives_a_value_to_what_the_quickstart_names():
+    history = (
+        commit(100, subject="Start intent claims"),
+        commit(160, "intent/claims/intent.md"),
+    )
+    merged = pull(1, "intent/claims")
+    of_all = {m.indicator.name: m for m in measures(history, [merged], {}, {})}
+
+    for name in (
+        "time-to-intent",
+        "intent-survival",
+        "gate-waiting",
+        "time-to-first-merge",
+        "merged-per-week",
+    ):
+        assert of_all[name].value is not None, name
+
+
+def test_since_keeps_those_of_every_run_and_of_the_values_runs_alike():
+    old, new = Change("a", 0, 100), Change("a", 1, 200)
+    both = measures(HISTORY, evaluated=[new], recorded=[old, new])
+    [rate] = [m for m in both if m.indicator.name == "eval-pass-rate"]
+
+    assert (rate.value, len(rate.basis), rate.shown) == (1, 1, (old, new))
+    assert since(rate, 150).shown == (new,)
+    assert since(rate, 50).shown == (old, new)
+    assert (since(rate, 300).value, since(rate, 300).shown) == (None, ())

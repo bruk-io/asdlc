@@ -19,6 +19,12 @@ LEADING, LAGGING = "leading", "lagging"
 _START = "Start intent "
 _LATER = "not computed yet"
 _NO_ANSWER = "GitHub did not answer"
+_NO_REMOTE = "there is no GitHub remote named origin"
+# What gh 2.102.0 prints when no remote of the repository is on a host it knows.
+_NO_HOST = (
+    "none of the git remotes configured for this repository point to a known "
+    "GitHub host"
+)
 SHALLOW = "the clone is shallow"
 # The indicators worked out from commits a shallow clone may not hold.
 _NEEDS_HISTORY = frozenset(
@@ -147,6 +153,8 @@ class Measure:
     unit: Unit = Unit.CHANGES
     basis: tuple[Change, ...] = ()
     missing: str = ""
+    # Every change to show, where that is more than those behind the value.
+    every: tuple[Change, ...] = ()
     # The period asked about, in Unix seconds; no start when no date was given.
     start: int | None = None
     end: int = 0
@@ -162,6 +170,11 @@ class Measure:
         if self.missing:
             return self.missing
         return "" if self.how in (How.SHARE, How.COUNT) else self.how.value
+
+    @property
+    def shown(self) -> tuple[Change, ...]:
+        """Give the changes to list for this value."""
+        return self.every or self.basis
 
     @property
     def parts(self) -> tuple[tuple[str, float], ...]:
@@ -224,7 +237,8 @@ def since(measure: Measure, when: int) -> Measure:
         return measure
     kept = tuple(change for change in measure.basis if change.when >= when)
     none = "" if kept or measure.how is How.COUNT else "no change since then"
-    return replace(measure, basis=kept, missing=none, start=when)
+    every = tuple(change for change in measure.every if change.when >= when)
+    return replace(measure, basis=kept, missing=none, start=when, every=every)
 
 
 _TELEMETRY = "needs telemetry"
@@ -648,6 +662,15 @@ def _reached_main(pulls: Sequence[PullRequest], held: Set[str]) -> list[PullRequ
     ]
 
 
+def why_unread(origin: bool, said: str) -> str:
+    """Give why there are no pull requests to work a value out from.
+
+    `origin` says whether the repository has a remote of that name, and `said`
+    is what the program for GitHub printed when it failed.
+    """
+    return _NO_REMOTE if not origin or _NO_HOST in said else _NO_ANSWER
+
+
 def measures(
     history: Sequence[Commit],
     pulls: Sequence[PullRequest] | None = None,
@@ -657,21 +680,25 @@ def measures(
     end: int = 0,
     shallow: bool = False,
     held: Set[str] = frozenset(),
+    unread: str = _NO_ANSWER,
+    recorded: Sequence[Change] = (),
 ) -> tuple[Measure, ...]:
     """Give one measure for each indicator.
 
     `history` is main's commits, oldest first. `pulls` is the closed pull
-    requests, None when GitHub did not give them, and then every value that needs
-    them is missing, not zero. `checks` holds the check runs of the commits
-    `first_ready_commit` names. `planned` is, for each intent with every task
-    done, the files its plan lists. `evaluated` is one change for each eval run
-    recorded: 1 when it passed and 0 when not. `end` is the time the command is
-    run, in Unix seconds, where the period that `since` starts comes to an end.
-    `shallow` says the clone's history is cut off, and then every value that
-    depends on it is missing. `held` is the id of every commit main holds: a pull
-    request merged into another branch is merged only when main holds its work.
-    In a shallow clone that holds too little to say so, and then every value
-    that reads when a pull request was merged is missing as well.
+    requests, None when they were not read, and then every value that needs them
+    is missing, not zero, for the reason `unread` gives. `checks` holds the
+    check runs of the commits `first_ready_commit` names. `planned` is, for each
+    intent with every task done, the files its plan lists. `evaluated` is one
+    change for each eval run the pass rate is over: 1 when it passed and 0 when
+    not. `recorded` is the same for every run in the record, which is listed
+    beside that value. `end` is the time the command is run, in Unix seconds,
+    where the period that `since` starts comes to an end. `shallow` says the
+    clone's history is cut off, and then every value that depends on it is
+    missing. `held` is the id of every commit main holds: a pull request merged
+    into another branch is merged only when main holds its work. In a shallow
+    clone that holds too little to say so, and then every value that reads when
+    a pull request was merged is missing as well.
     """
     reached = None if pulls is None else _reached_main(pulls, held)
     # A pull request left out of a shallow clone may have reached main after all.
@@ -682,8 +709,9 @@ def measures(
         "intent-to-spec": lambda i: _between(i, history, "intent.md", "spec.md"),
         "spec-rework": lambda i: _changes_after(i, history, "spec.md", "plan.md"),
         "repeated-mistakes": lambda i: _claude_changes(i, history),
-        "eval-pass-rate": lambda i: _share(
-            i, list(evaluated), "no eval run is recorded"
+        "eval-pass-rate": lambda i: replace(
+            _share(i, list(evaluated), "no eval run is recorded"),
+            every=tuple(recorded),
         ),
     }
     from_pulls: dict[str, Callable[[Indicator, Sequence[PullRequest]], Measure]] = {
@@ -709,7 +737,7 @@ def measures(
             return from_commits[i.name](i)
         if i.name in from_pulls:
             if reached is None:
-                return Measure(i, missing=_NO_ANSWER)
+                return Measure(i, missing=unread)
             # Each of these dates its changes by when a pull request was merged.
             if cut_off:
                 return Measure(i, missing=SHALLOW)

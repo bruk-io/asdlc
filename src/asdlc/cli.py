@@ -74,6 +74,7 @@ from asdlc.domain.measures import (
     measures,
     planned,
     since,
+    why_unread,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, is_main, refusal
 from asdlc.domain.requirements import (
@@ -800,16 +801,18 @@ def show_version(options: Options) -> None:
     )
 
 
-def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
-    """Read the closed pull requests; None when GitHub did not or cannot give them."""
+def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | str:
+    """Read the closed pull requests; give why not when they cannot be read."""
     if not git.has_remote(root):
-        return None
+        return why_unread(False, "")
     _note(options, "asking GitHub for the closed pull requests and their timelines")
     rows = github.closed_pulls(root)
-    events = None if rows is None else github.timelines(root, [r[0] for r in rows])
-    if rows is None or events is None:
+    events = None
+    if not isinstance(rows, str):
+        events = github.timelines(root, [r[0] for r in rows])
+    if isinstance(rows, str) or events is None:
         _note(options, f"{github.program(root)} did not give the pull requests")
-        return None
+        return why_unread(True, rows if isinstance(rows, str) else "")
     files = git.merged_files(root, ref)
     return [
         PullRequest(
@@ -849,16 +852,21 @@ def _measures(options: Options) -> tuple[Measure, ...]:
     history = [Commit(*row) for row in git.history(root, ref)]
     documents, broken, read_at = _remote_library(options)
     _warn_of(broken, read_at)
-    pulls = _closed(options, root, ref)
+    found = _closed(options, root, ref)
+    pulls, unread = (None, found) if isinstance(found, str) else (found, "")
     check_runs = {}
     if pulls is not None:
         judged = filter(None, map(first_ready_commit, pulls))
         check_runs = github.check_runs(root, judged)
     listed = planned(documents, _tasks(options, documents))
-    evaluated = [
-        Change(run.case, float(run.verdict == evals.Result.PASSED), int(run.at))
-        for run in evals.counted(_recorded(root))
-    ]
+    record = _recorded(root)
+    evaluated, every_run = (
+        [
+            Change(run.case, float(run.verdict == evals.Result.PASSED), int(run.at))
+            for run in runs
+        ]
+        for runs in (evals.current(record), evals.counted(record))
+    )
     return measures(
         history,
         pulls,
@@ -868,6 +876,8 @@ def _measures(options: Options) -> tuple[Measure, ...]:
         end=int(time.time()),
         shallow=git.is_shallow(root),
         held=git.commit_ids(root, ref),
+        unread=unread,
+        recorded=every_run,
     )
 
 
@@ -920,7 +930,11 @@ def measure_list(options: Options, date: datetime | None) -> None:
 @_SINCE
 @universal
 def measure_show(options: Options, name: str, date: datetime | None) -> None:
-    """Show the changes behind one value: what, its number, and the day it ended."""
+    """Show the changes behind one value: what, its number, and the day it ended.
+
+    For eval-pass-rate it shows every run in the record, so it can show more
+    than the value is over.
+    """
     names = [i.name for i in INDICATORS]
     if name not in names:
         raise _fail(
@@ -937,7 +951,7 @@ def measure_show(options: Options, name: str, date: datetime | None) -> None:
     unit = measure.unit
     _emit(
         output.listing(
-            measure.basis,
+            measure.shown,
             line=lambda change: text.change_line(change, unit),
             identifier=lambda change: change.what,
             document=data.change,

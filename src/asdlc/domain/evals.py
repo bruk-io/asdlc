@@ -672,6 +672,25 @@ def counted(held: Sequence[Run]) -> tuple[Run, ...]:
     return tuple(every)
 
 
+def current(held: Sequence[Run]) -> tuple[Run, ...]:
+    """Give the runs that say how the agent does now, oldest suite first.
+
+    They are each case's runs in the latest suite that holds a line of it, and
+    the runs such a suite was asked for and has no line for. A suite is later
+    than another when it began later.
+    """
+    latest: dict[str, float] = {}
+    for run in held:
+        latest[run.case] = max(run.suite, latest.get(run.case, run.suite))
+    suites_kept = set(latest.values())
+    # A run with no line has a case no line names, so only its suite decides.
+    return tuple(
+        run
+        for run in counted(held)
+        if run.suite in suites_kept and latest.get(run.case, run.suite) == run.suite
+    )
+
+
 def plugin_version(folder: str, commit: str) -> str:
     """Give what a run records of its plugin: the commit, else the folder's name."""
     return commit or folder
