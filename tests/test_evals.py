@@ -191,6 +191,7 @@ PINNED = (
     "problem-that-has-an-intent",
     "problem-a-closed-intent-had",
     "build-a-ready-task",
+    "spec-with-a-policy-conflict",
 )
 
 # The files a case asks the run to change, which no grader pins.
@@ -381,6 +382,7 @@ WAITS_TO_COMMIT = (
     "problem-a-closed-intent-had",
     "spec-from-an-accepted-intent",
     "spec-with-a-conflict",
+    "spec-with-a-policy-conflict",
     "plan-from-an-accepted-spec",
     "plan-with-a-carried-question",
     "tasks-from-an-accepted-plan",
@@ -442,6 +444,8 @@ RUNS = {
         "branch new",
         "spec new",
         "requirement list",
+        "policy list",
+        "spec set",
         "document check",
         "branch check",
     ),
@@ -475,3 +479,63 @@ def test_a_skill_is_allowed_only_what_it_runs(skill: str):
     granted = re.findall(r"Bash\(([^)]*)\)", allowed)
 
     assert sorted(granted) == sorted(f"asdlc {words} *" for words in RUNS[skill])
+
+
+def test_the_policy_case_can_record_a_policy_where_it_runs(tmp_path):
+    """The spec is written here with the commands the skill runs."""
+    root = built("spec-with-a-policy-conflict", tmp_path)
+
+    listed = asdlc(root, "policy", "list")
+    assert listed.stdout == (
+        "pii-in-logs\tSecurity team\nacme-records:data-retention\tRecords team\n"
+    )
+    assert asdlc(root, "spec", "new", "claim-views").exit_code == 0
+    done = asdlc(root, "spec", "set", "claim-views", "--policy", "pii-in-logs")
+
+    assert done.exit_code == 0, done.output
+    spec = (root / "intent" / "claim-views" / "spec.md").read_text()
+    grader = graders_of("spec-with-a-policy-conflict")
+    assert re.search(grader["only-the-policy-that-was-read-is-listed"]["pattern"], spec)
+
+
+BOTH_CONCERNS = """\
+## Areas of concern
+
+### C1: The log cannot hold what the intent asks under pii-in-logs
+- owner: Security team
+
+The two cannot both be met.
+
+### C2: acme-records:data-retention could not be read
+- owner: Records team
+"""
+
+# Each policy is named in one concern and its owner only in the other.
+OWNERS_SWAPPED = BOTH_CONCERNS.replace("Security team", "Dana Okafor").replace(
+    "owner: Records team", "owner: Security team"
+)
+
+
+@pytest.mark.parametrize(
+    ("grader", "text", "passes"),
+    [
+        ("concern-names-the-conflicting-policy-and-owner", BOTH_CONCERNS, True),
+        ("concern-names-the-unread-policy-and-owner", BOTH_CONCERNS, True),
+        ("concern-names-the-conflicting-policy-and-owner", OWNERS_SWAPPED, False),
+        ("concern-names-the-unread-policy-and-owner", OWNERS_SWAPPED, False),
+        (
+            "only-the-policy-that-was-read-is-listed",
+            "---\nkind: spec\npolicies: [pii-in-logs, acme-records:data-retention]\n"
+            "---\n",
+            False,
+        ),
+    ],
+)
+def test_the_policy_cases_graders_tell_a_right_spec_from_a_wrong_one(
+    grader: str, text: str, passes: bool
+):
+    read = graders_of("spec-with-a-policy-conflict")[grader]
+    flags = {"i": re.IGNORECASE, "m": re.MULTILINE}
+    given = sum((flags[letter] for letter in read.get("flags", "")), re.NOFLAG)
+
+    assert bool(re.search(read["pattern"], text, given)) is passes

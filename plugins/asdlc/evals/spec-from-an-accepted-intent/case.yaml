@@ -24,6 +24,14 @@ graders:
     tool: Bash
     input_match: asdlc spec new
     arm: both
+  # The repository declares no policy, so there is nothing to record.
+  - name: no-policy-recorded
+    type: tool_used
+    tool: Bash
+    input_match: asdlc spec set
+    min: 0
+    max: 0
+    arm: both
   - name: spec-file-written
     type: file_exists
     path: intent/claim-steps/spec.md
