@@ -14,7 +14,8 @@ From installing to a first change and a first measurement. Before the first step
 - Claude Code 2.1.295 or later
 - [`gh`](https://cli.github.com/), signed in (`gh auth login`)
 - a clone of a repository whose remote on GitHub is named `origin`, and whose `main` has a commit
-- a setting on GitHub that requires a pull request to change `main`: under Settings, Rules, Rulesets, a branch ruleset for `main` with "Require a pull request before merging". If you work alone, require no approval, since GitHub does not let you approve your own pull request.
+- `user.name` and `user.email` set in git, as `asdlc` commits under them
+- a setting on GitHub that requires a pull request to change `main`: under Settings, Rules, Rulesets, a branch ruleset with its enforcement status set to Active, the default branch added under Target branches, and "Require a pull request before merging" turned on. If you work alone, require no approval, since GitHub does not let you approve your own pull request.
 
 Then:
 
@@ -39,7 +40,7 @@ Then:
    asdlc measure list
    ```
 
-After that first merge, `time-to-intent`, `intent-survival`, `gate-waiting`, `time-to-first-merge` and `merged-per-week` have a value. Others need more of [the chain](#the-chain) first, or something the repository does not have, and their note says which. [Measures and evals](#measures-and-evals) says how to read them.
+After that first merge, `time-to-intent`, `intent-survival`, `gate-waiting`, `time-to-first-merge` and `merged-per-week` have a value, and `repeated-mistakes`, a count of changes to `CLAUDE.md`, may read 0. Others need more of [the chain](#the-chain) first, or something the repository does not have, and their note says which. [Measures and evals](#measures-and-evals) says how to read them.
 
 ## The chain
 
