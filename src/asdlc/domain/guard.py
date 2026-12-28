@@ -84,6 +84,17 @@ class PushFacts:
     branch_remote: Mapping[str, str] = field(default_factory=dict)
     branch_merge: Mapping[str, str] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        """Copy each mapping, so that a record that was read cannot be changed."""
+        for name in (
+            "remote_branches",
+            "remote_push",
+            "branch_push_remote",
+            "branch_remote",
+            "branch_merge",
+        ):
+            object.__setattr__(self, name, frozendict(getattr(self, name)))
+
 
 @dataclass(frozen=True)
 class Judged:
@@ -621,3 +632,114 @@ def undiffed(branch: str, ref: str, said: str) -> str:
     """Say that what a branch changed could not be worked out, with git's words."""
     reason = f"could not work out what '{branch}' changes against {ref}"
     return f"{reason}: {said}" if said else f"{reason}: git printed nothing"
+
+
+@dataclass(frozen=True)
+class Diffed:
+    """One ref of a push, with what its diff since main gave."""
+
+    name: str  # the name it is judged under
+    diff: str  # what the diff was taken of
+    changed: tuple[str, ...]
+    said: str | None  # what git printed when the diff failed, and None when not
+
+
+@dataclass(frozen=True)
+class Pushed:
+    """What was read of one push of a line.
+
+    `cause` is why its words do not say what it sends. `ref` is what stands for
+    main in its repository, and `on_main` the documents there.
+    """
+
+    ref: str = ""
+    on_main: frozenset[str] = frozenset()
+    cause: Cause | None = None
+    diffs: tuple[Diffed, ...] = ()
+
+
+class Lost(NamedTuple):
+    """A push whose folder could not be worked out."""
+
+    written: str  # the folder as the line has it
+    cause: Cause | None  # why its words do not say what it sends either
+
+
+@dataclass(frozen=True)
+class Refusals:
+    """What a line that pushes is refused for; false when it is not refused.
+
+    `folder` is the folder as written when it could not be worked out, and None
+    when every folder could.
+    """
+
+    folder: str | None = None
+    denied: tuple[tuple[str, tuple[Ruling, ...]], ...] = ()
+    unread: tuple[tuple[str, str], ...] = ()
+    causes: tuple[Cause, ...] = ()
+
+    def __bool__(self) -> bool:
+        return self.folder is not None or bool(
+            self.denied or self.unread or self.causes
+        )
+
+
+def refusals(lost: Sequence[Lost], pushed: Iterable[Pushed]) -> Refusals:
+    """Gather everything a line is refused for: a hook writes one answer at most.
+
+    A folder that could not be worked out refuses the whole line, and `pushed` is
+    then not read. A push with a cause is refused for it and not judged. Two
+    readings of a push give one refusal, and the order is the line's.
+    """
+    if lost:
+        # A switch before such a push is named too: both have to be put right.
+        why = dict.fromkeys(one.cause for one in lost if one.cause)
+        return Refusals(folder=lost[0].written, causes=tuple(why))
+    denied: dict[tuple[str, tuple[Ruling, ...]], None] = {}
+    unread: dict[tuple[str, str], None] = {}
+    causes: dict[Cause, None] = {}
+    for push in pushed:
+        if push.cause:
+            causes[push.cause] = None
+            continue
+        for one in push.diffs:
+            if one.said is not None:
+                unread[one.diff, undiffed(one.name, push.ref, one.said)] = None
+                continue
+            found = guard(one.name, one.changed, push.on_main)
+            rulings = tuple(r for r in found if r.verdict is Verdict.DENY)
+            if rulings:
+                denied[one.name, rulings] = None
+    return Refusals(denied=tuple(denied), unread=tuple(unread), causes=tuple(causes))
+
+
+@dataclass(frozen=True)
+class Stopping:
+    """What `task stop` may push: why not, or the files the guard marks."""
+
+    refused: str = ""
+    denied: tuple[Ruling, ...] = ()
+    marks: tuple[str, ...] = ()
+
+
+def stopping(
+    branch: str,
+    ref: str,
+    changed: Sequence[str],
+    said: str | None,
+    on_main: frozenset[str],
+) -> Stopping:
+    """Refuse a branch that changes nothing, a file the guard denies, or no diff.
+
+    `said` is what git printed when the diff against `ref` failed.
+    """
+    if said is not None:
+        return Stopping(undiffed(branch, ref, said))
+    if not changed:
+        return Stopping(f"'{branch}' changes no file, so there is nothing to stop")
+    found = guard(branch, changed, on_main)
+    denied = tuple(ruling for ruling in found if ruling.verdict is Verdict.DENY)
+    if denied:
+        why = f"the guard denies what '{branch}' changes, so it is not pushed"
+        return Stopping(why, denied)
+    return Stopping(marks=tuple(r.path for r in found if r.verdict is Verdict.MARK))

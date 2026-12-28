@@ -696,3 +696,25 @@ def test_the_unreadable_documents_of_an_intent_are_its_own_and_documents():
         "intent/a/spec.md",
         "intent/a/tasks/01-x/task.md",
     )
+
+
+def test_a_dotted_folders_requirements_are_judged_as_any_others_are():
+    dotted = {
+        "intent/v2.1/intent.md": INTENT,
+        "intent/v2.1/spec.md": SPEC + "### R1: one\n",
+        "intent/v2.1/plan.md": PLAN,
+    }
+    uncovered = library(dotted.items())[1]
+    assert [(f.rule, f.message) for f in uncovered] == [
+        ("coverage", "no step delivers v2.1.R1")
+    ]
+    twice = dotted | {
+        "intent/v2.1/plan.md": PLAN + "### Step 1: x\n- delivers: v2.1.R2, v2.1.R3\n",
+        "intent/v2.1/spec.md": SPEC
+        + "### R1: one\n"
+        + "### R2: two\n- replaces: v2.1.R1\n"
+        + "### R3: three\n- replaces: v2.1.R1\n",
+    }
+    replaced = library(twice.items())[1]
+    assert [(f.path, f.rule) for f in replaced] == [("intent/v2.1/spec.md", "replaces")]
+    assert "is replaced 2 times" in replaced[0].message

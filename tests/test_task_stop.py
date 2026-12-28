@@ -651,14 +651,15 @@ def test_a_home_that_is_a_symlink_is_replaced_under_both_names(
 
 
 def test_a_comment_too_long_from_the_files_left_is_still_posted(started, gh):
-    checks_on_main(
-        started,
-        "i=0; while [ $i -lt 2000 ]; do touch a-long-name-$i; i=$((i+1)); done\n",
-    )
+    # 400 names of over 200 characters are more than a comment has room for.
+    pad = "a" * 200
+    checks_on_main(started, f"seq 1 400 | sed 's/^/{pad}-/' | xargs touch\n")
     build(started, status="ok = True\n")
 
     assert stop(started).exit_code == 1
-    assert len(comments(gh)[0]) < 65_536
+    [comment] = comments(gh)
+    assert "the middle of this comment is cut" in comment
+    assert len(comment) <= COMMENT_ROOM
 
 
 PANEL = "claims/02-panel"

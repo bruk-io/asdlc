@@ -10,8 +10,10 @@ import posixpath
 import tomllib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from enum import StrEnum
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
+from typing import Any
 
 from asdlc.domain import shell
 
@@ -23,6 +25,8 @@ RUN_LIMIT = 4.0
 # Held back from the ceiling: `claude` looks at its budget between turns only.
 RESERVE = 1.0
 LEAST = 0.5
+# How much of the end of what a program printed is kept to say why it failed.
+TAIL = 300
 TOOLS = "Bash,Read,Edit,Write,Glob,Grep,Skill"
 _PASSED_ON = ("HOME", "USER", "PATH", "TMPDIR", "LANG")
 # Keys of a project's settings that would give a run more than it is meant to have.
@@ -261,7 +265,7 @@ def settings_problem(text: str | None) -> str | None:
     )
 
 
-def _events(lines: Sequence[str]) -> list[dict]:
+def _events(lines: Sequence[str]) -> list[dict[str, Any]]:
     events = []
     for line in lines:
         try:
@@ -341,7 +345,66 @@ def interrupted(case: str, cost: float | None, limit: float, model: str) -> Outc
     than was spent.
     """
     known = limit if cost is None else cost
-    return Outcome(case, "failed", known, "interrupted", model)
+    return Outcome(case, Result.FAILED, known, "interrupted", model)
+
+
+def finished(case: str, how: Ended, limit: float, why: str = "") -> Outcome:
+    """Give the outcome of a run whose program ran: failed for `why`, else passed.
+
+    When the program printed no cost, it is the run's limit, which is never less
+    than was spent.
+    """
+    cost = limit if how.cost is None else how.cost
+    verdict = Result.FAILED if why else Result.PASSED
+    return Outcome(case, verdict, cost, why, how.model)
+
+
+def cut_short(
+    case: str, status: int | None, stopped: str, lines: Sequence[str], limit: float
+) -> Outcome | None:
+    """Give the outcome of a run that ends it unjudged; None to judge its files.
+
+    One whose program did not run is refused. One that was stopped, or did not
+    say how it was set up, failed.
+    """
+    if status is None:
+        return Outcome(case, Result.REFUSED, 0.0, stopped)
+    how = ended(lines)
+    if stopped:
+        return finished(case, how, limit, stopped)
+    if not how.started:
+        why = f"the run did not start: {' '.join(lines)[-TAIL:]}"
+        return finished(case, how, limit, why)
+    return None
+
+
+def added(before: Mapping[str, str], after: Mapping[str, str]) -> tuple[str, ...]:
+    """Give the files a run added: the ones git may be told to ignore."""
+    return tuple(path for path in after if path not in before)
+
+
+def changed_files(
+    before: Mapping[str, str], after: Mapping[str, str], ignored: Collection[str]
+) -> tuple[str, ...]:
+    """Give the files a run added, removed or changed, without the ignored ones."""
+    return tuple(
+        path
+        for path in sorted({*before, *after} - set(ignored))
+        if before.get(path) != after.get(path)
+    )
+
+
+def disallowed(changed: Sequence[str], may_change: Sequence[str]) -> str:
+    """Say why the files a run changed fail its case, or nothing."""
+    out = outside(changed, may_change)
+    if not out:
+        return ""
+    return f"it changed {', '.join(out)}, which the case does not allow"
+
+
+def with_error(why: str, error: str) -> str:
+    """Add to why a run's checks failed how the run itself ended, if badly."""
+    return f"{why}; {error}" if error else why
 
 
 def outside(changed: Sequence[str], may_change: Sequence[str]) -> tuple[str, ...]:
@@ -373,6 +436,14 @@ class Checked:
     status: int | None
     stopped: str
     tail: str
+
+
+def check_failure(check: Checked) -> str:
+    """Say why a check line failed a run, or nothing when it passed."""
+    if not check.stopped and check.status == 0:
+        return ""
+    why = check.stopped or f"exited {check.status}"
+    return f"`{check.line}` {why}: {check.tail}"
 
 
 def untouched_refusal(checked: Sequence[Checked]) -> str:
@@ -430,7 +501,8 @@ def installed_plugin(text: str | None) -> str | None:
         plugins = json.loads(text or "")["plugins"]
         for key, installs in plugins.items():
             if key.partition("@")[0] == "asdlc":
-                return installs[0]["installPath"]
+                folder: str = installs[0]["installPath"]
+                return folder
     except ValueError, KeyError, TypeError, IndexError, AttributeError:
         return None
     return None
@@ -462,20 +534,33 @@ def incomplete_copy(
     return ""
 
 
+class Result(StrEnum):
+    """How a run of a case can come out."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    REFUSED = "refused"
+    NOT_RUN = "not run"
+
+
 @dataclass(frozen=True)
 class Outcome:
-    """How one run of a case came out: `passed`, `failed` or `refused`."""
+    """How one run of a case came out."""
 
     case: str
-    verdict: str
+    verdict: Result
     cost: float = 0.0
     why: str = ""
     model: str = ""
 
+    def __post_init__(self) -> None:
+        """Take the verdict's word for its `Result`, and refuse any other word."""
+        object.__setattr__(self, "verdict", Result(self.verdict))
+
 
 def rate(outcomes: Sequence[Outcome], asked: int) -> float:
     """Give the share of the runs asked for that passed: one not run did not."""
-    passed = sum(outcome.verdict == "passed" for outcome in outcomes)
+    passed = sum(outcome.verdict is Result.PASSED for outcome in outcomes)
     return passed / asked if asked else 0.0
 
 
@@ -558,7 +643,7 @@ def suites(held: Sequence[Run]) -> tuple[Suite, ...]:
     return tuple(
         Suite(
             at,
-            sum(run.verdict == "passed" for run in found),
+            sum(run.verdict == Result.PASSED for run in found),
             found[0].asked,
             sum(run.cost for run in found),
             tuple(sorted({run.model for run in found if run.model})),
@@ -580,7 +665,9 @@ def counted(held: Sequence[Run]) -> tuple[Run, ...]:
     every: list[Run] = []
     for suite, found in sorted(grouped.items()):
         asked, at = found[0].asked, found[-1].at
-        unrecorded = Run(suite, asked, at, "not recorded", "not run", 0, "", "", "")
+        unrecorded = Run(
+            suite, asked, at, "not recorded", Result.NOT_RUN, 0, "", "", ""
+        )
         every += [*found, *[unrecorded] * (asked - len(found))]
     return tuple(every)
 

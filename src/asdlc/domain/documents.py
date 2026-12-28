@@ -160,6 +160,22 @@ def qualify(slug: str, ref: str) -> str:
     return ref if "." in ref else f"{slug}.{ref}"
 
 
+def intent_of(id: str) -> str:
+    """Give the intent a requirement id names: `v2.1.R3` is in `v2.1`.
+
+    A folder name may hold a dot, and a label never does, so split at the last one.
+    """
+    return id.rpartition(".")[0]
+
+
+def split_cells(inner: str) -> tuple[str, ...]:
+    """Split what is between a table line's outer pipes into its cells.
+
+    A pipe after a backslash is part of its cell.
+    """
+    return tuple(cell.strip().replace("\\|", "|") for cell in _CELL.split(inner))
+
+
 def place(path: str) -> tuple[Kind, str, str | None] | None:
     """Say what a path makes a document: its kind, intent slug and task folder.
 
@@ -375,9 +391,7 @@ def table_rows(lines: Sequence[str]) -> tuple[tuple[str, ...], ...]:
         text = line.strip()
         if not text.startswith("|"):
             continue
-        cells = tuple(
-            cell.strip().replace("\\|", "|") for cell in _CELL.split(text.strip("|"))
-        )
+        cells = split_cells(text.strip("|"))
         if all(_RULE.fullmatch(cell) for cell in cells):
             del rows[-1:]
             continue
@@ -524,6 +538,24 @@ def step_delivers(plan: Document, step: Item) -> tuple[str, ...]:
     """Give the requirement ids a plan step delivers, each naming its intent."""
     refs = step.props.get("delivers", "").split(",")
     return tuple(qualify(plan.slug, ref.strip()) for ref in refs if ref.strip())
+
+
+def step_of(
+    documents: Iterable[Document], slug: str, number: str
+) -> tuple[Document, Item] | None:
+    """Give an intent's plan and its step of a number; None when it has no such."""
+    return next(
+        (
+            (document, item)
+            for document in documents
+            if document.slug == slug
+            and document.kind is Kind.PLAN
+            and not document.task
+            for item in document.items
+            if item.mark is Mark.STEP and str(item.number) == number
+        ),
+        None,
+    )
 
 
 def of_kind(

@@ -76,18 +76,24 @@ def _pull(row: object) -> PullRow | None:
     )
 
 
+def _past_space(answer: str, at: int) -> int:
+    """Give where the white space that starts at `at` ends."""
+    found = _SPACE.match(answer, at)
+    return found.end() if found else at
+
+
 def _values(answer: str) -> tuple[object, ...] | None:
     """Read JSON values printed one after another; None when anything else is there."""
     reader = json.JSONDecoder()
     values: list[object] = []
-    at = _SPACE.match(answer).end()
+    at = _past_space(answer, 0)
     while at < len(answer):
         try:
             value, at = reader.raw_decode(answer, at)
         except ValueError:
             return None
         values.append(value)
-        at = _SPACE.match(answer, at).end()
+        at = _past_space(answer, at)
     return tuple(values)
 
 
@@ -216,6 +222,8 @@ def closed_pulls(root: Path) -> tuple[ClosedRow, ...] | None:
         return None
     found = []
     for row in rows:
+        if not isinstance(row, dict):
+            return None
         opened = _time(_field(row, "created_at"))
         branch = _field(row, "head", "ref")
         base = _field(row, "base", "ref")
@@ -275,6 +283,8 @@ def _timeline(root: Path, number: int) -> tuple[EventRow, ...] | None:
         return None
     found = []
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         # A commit is dated by its committer, a review by when it was sent.
         when = _time(
             _field(row, "created_at")
@@ -307,9 +317,10 @@ def timelines(
     asked = list(numbers)
     with ThreadPoolExecutor(_AT_ONCE) as pool:
         read = list(pool.map(lambda number: _timeline(root, number), asked))
-    if None in read:
+    found = [timeline for timeline in read if timeline is not None]
+    if len(found) != len(read):
         return None
-    return dict(zip(asked, read, strict=True))
+    return dict(zip(asked, found, strict=True))
 
 
 def _listed_runs(answer: str) -> tuple[object, ...] | None:

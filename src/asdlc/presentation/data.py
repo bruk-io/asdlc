@@ -16,6 +16,14 @@ def version(found: str) -> dict[str, str]:
     return {"version": found}
 
 
+def started(branch: str, link: str) -> dict[str, str]:
+    return {"branch": branch, "pull_request": link}
+
+
+def stopped(link: str, word: str) -> dict[str, str]:
+    return {"pull_request": link, "outcome": word}
+
+
 def finding(found: Finding) -> dict[str, str]:
     return {"path": found.path, "rule": found.rule, "message": found.message}
 

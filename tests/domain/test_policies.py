@@ -138,3 +138,18 @@ def test_spec_set_refuses_an_undecodable_spec_on_main_for_being_on_main():
     refused = spec_set("claims", None, True, LISTED, [], spec_undecodable=True)
     assert isinstance(refused, Refusal)
     assert "is on main" in refused.reason
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        "~~~\n" + HEADER + ROW + "~~~\n",
+        "````\n```\n" + HEADER + ROW + "```\n````\n",
+        "  ~~~\n" + HEADER + ROW + "  ~~~\n",
+    ],
+    ids=["tildes", "a longer fence", "indented"],
+)
+def test_a_table_inside_any_code_fence_is_an_example(example):
+    declared, found = policies(HEADER + ROW + "\n" + example)
+    assert found == ()
+    assert [p.name for p in declared] == ["pii-in-logs"]

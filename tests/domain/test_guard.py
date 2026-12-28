@@ -2,9 +2,14 @@ import pytest
 
 from asdlc.domain.guard import (
     Cause,
+    Diffed,
     Judged,
+    Lost,
+    Pushed,
     PushedRef,
     PushFacts,
+    Refusals,
+    Stopping,
     Verdict,
     closed,
     guard,
@@ -13,9 +18,11 @@ from asdlc.domain.guard import (
     named_by_git,
     plan_branch,
     prerequisite,
+    refusals,
     reports_missing,
     rule,
     sent,
+    stopping,
     undiffed,
     unsaid,
     uses_asdlc,
@@ -895,3 +902,81 @@ def test_a_push_with_a_word_the_shell_expands_is_refused():
 )
 def test_a_push_that_says_what_it_sends_is_left_to_be_judged(line, switches):
     assert unsaid(line.split(), "", "/repo", switches) is None
+
+
+def test_what_was_read_for_a_push_cannot_be_changed_afterwards():
+    merges = {"work": "refs/heads/up"}
+    facts = PushFacts("work", branch_merge=merges)
+    merges["work"] = "refs/heads/other"
+
+    assert facts.branch_merge == {"work": "refs/heads/up"}
+    assert hash(facts) == hash(
+        PushFacts("work", branch_merge={"work": "refs/heads/up"})
+    )
+
+
+SPEC_DIFF = Diffed("spec/a", "spec/a", ("api/x.py",), None)
+NO_DIFF = Diffed("plan/a", "plan/a", (), "bad revision")
+SWITCHED = Cause("switch", True)
+INTENT = frozenset({"intent/a/intent.md"})
+
+
+def never_read():
+    raise AssertionError("a line refused for its folder is not judged")
+    yield
+
+
+def test_a_lost_folder_refuses_the_whole_line_and_nothing_else_is_read():
+    lost = [Lost("$A", None), Lost("$B", SWITCHED), Lost("$C", SWITCHED)]
+
+    found = refusals(lost, never_read())
+
+    assert found == Refusals(folder="$A", causes=(SWITCHED,))
+    assert found
+
+
+def test_a_folder_written_as_nothing_still_refuses():
+    assert refusals([Lost("", None)], never_read())
+
+
+def test_a_push_with_a_cause_is_refused_for_it_and_not_judged():
+    push = Pushed("main", INTENT, SWITCHED, (SPEC_DIFF, NO_DIFF))
+
+    assert refusals([], [push]) == Refusals(causes=(SWITCHED,))
+
+
+def test_two_readings_of_a_push_give_one_refusal_of_each_kind():
+    push = Pushed("main", INTENT, diffs=(SPEC_DIFF, NO_DIFF))
+
+    found = refusals([], [push, push])
+
+    assert [name for name, _ in found.denied] == ["spec/a"]
+    assert found.unread == (("plan/a", undiffed("plan/a", "main", "bad revision")),)
+    assert (found.folder, found.causes) == (None, ())
+
+
+def test_a_line_with_nothing_wrong_is_not_refused():
+    push = Pushed("main", INTENT, diffs=(Diffed("x", "x", ("api/x.py",), None),))
+
+    assert not refusals([], [push])
+
+
+@pytest.mark.parametrize(
+    ("changed", "said", "words"),
+    [
+        ((), "boom", "could not work out what 'spec/a' changes against main: boom"),
+        ((), None, "'spec/a' changes no file, so there is nothing to stop"),
+        (("api/x.py",), None, "the guard denies what 'spec/a' changes"),
+    ],
+)
+def test_a_branch_task_stop_may_not_push_is_refused(changed, said, words):
+    assert words in stopping("spec/a", "main", changed, said, INTENT).refused
+
+
+def test_a_branch_task_stop_may_push_gives_the_marked_files():
+    on_main = frozenset({"intent/a/plan.md", "intent/a/tasks/t/task.md"})
+    changed = ("api/x.py", "intent/a/plan.md")
+
+    found = stopping("task/a/t", "main", changed, None, on_main)
+
+    assert found == Stopping(marks=("intent/a/plan.md",))

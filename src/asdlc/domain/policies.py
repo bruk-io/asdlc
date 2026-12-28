@@ -15,13 +15,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from asdlc.domain import scaffold
-from asdlc.domain.documents import Finding, Kind, frontmatter
+from asdlc.domain.documents import (
+    Finding,
+    Kind,
+    fences,
+    frontmatter,
+    split_cells,
+)
 
 PATH = ".asdlc/policies.md"
 
 _RULE_NAME = "policy-list"
 _HEADER = ("Skill", "Owner", "Retired")
-_CELL = re.compile(r"(?<!\\)\|")
 _DASHES = re.compile(r":?-+:?")
 _PART = r"[A-Za-z0-9][A-Za-z0-9_-]*"
 _NAME = re.compile(rf"{_PART}(?::{_PART})?")
@@ -41,7 +46,7 @@ def _cells(line: str) -> tuple[str, ...]:
     inner = line.removeprefix("|")
     if inner.endswith("|") and not inner.endswith("\\|"):
         inner = inner[:-1]
-    return tuple(cell.strip().replace("\\|", "|") for cell in _CELL.split(inner))
+    return split_cells(inner)
 
 
 def _tables(text: str) -> tuple[tuple[str, ...], ...]:
@@ -49,17 +54,16 @@ def _tables(text: str) -> tuple[tuple[str, ...], ...]:
 
     A table starts at a line that starts with '|' and runs to a blank line, a
     heading or a code fence, so a row that lost its first '|' is still a row.
-    A table inside a code fence is an example, and is left out.
+    A table inside a code fence is an example, and is left out. A fence is read
+    as `fences` reads it, indented or not.
     """
     tables: list[list[str]] = []
     current: list[str] | None = None
-    fenced = False
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    fenced, _ = fences(lines, indented=True)
+    for index, line in enumerate(lines):
         stripped = line.strip()
-        if stripped.startswith("```"):
-            fenced = not fenced
-            current = None
-        elif fenced or not stripped or stripped.startswith("#"):
+        if index in fenced or not stripped or stripped.startswith("#"):
             current = None
         elif current is not None:
             current.append(stripped)

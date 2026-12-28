@@ -190,7 +190,7 @@ Its limits:
 - Without a working `gh`, no task shows as in review. The review count and missing PR links show as unknown.
 - Measures are not shown.
 
-The module hooks no tool call, so it cannot answer in place of the guard or the merge gate, and a test holds it to that. `claude plugin test plugins/asdlc` runs its tests; neither `just check` nor CI does.
+The module hooks no tool call, so it cannot answer in place of the guard or the merge gate, and a test holds it to that. `claude plugin test plugins/asdlc` runs its tests. CI does, and `just check` does not.
 
 ## Who may merge
 
@@ -303,7 +303,7 @@ The first full run of this repository's five replayed tasks passed four (80%) on
 
 ## Code
 
-The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the Python tests, and not the hooks module's TypeScript tests, which `claude plugin test plugins/asdlc` runs. CI runs what `just check` does, the guard and the manifest checks on each pull request.
+The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff, mypy in strict mode over `src/` and the Python tests, and not the hooks module's TypeScript tests, which `claude plugin test plugins/asdlc` runs. CI runs what `just check` does, the guard, the manifest checks and those TypeScript tests on each pull request.
 
 ## What is built, and what is not
 

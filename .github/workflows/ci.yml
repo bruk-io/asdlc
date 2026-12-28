@@ -40,6 +40,9 @@ jobs:
           uv run ruff format --check .
           uv run ruff check .
 
+      - name: Type-check the package
+        run: uv run mypy
+
       - name: Tests
         run: uv run pytest -q -n auto
 
@@ -52,3 +55,7 @@ jobs:
         run: |
           npx --yes @anthropic-ai/claude-code plugin validate .
           npx --yes @anthropic-ai/claude-code plugin validate plugins/asdlc
+
+      # The kit runs with no session, sign-in, network or model.
+      - name: Hooks module tests
+        run: npx --yes @anthropic-ai/claude-code plugin test plugins/asdlc

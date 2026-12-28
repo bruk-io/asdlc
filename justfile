@@ -1,8 +1,9 @@
-# everything: asdlc lint on the example, formatting, ruff and the tests
+# everything: asdlc lint on the example, formatting, ruff, mypy and the tests
 check:
     uv run asdlc document check --root examples/claims
     uv run ruff format --check .
     uv run ruff check .
+    uv run mypy
     uv run pytest -q -n auto
 
 # the tests alone, one at a time unless told otherwise: `just test -n auto`

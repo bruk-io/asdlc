@@ -1,3 +1,5 @@
+import os
+import signal
 import subprocess
 import time
 
@@ -1420,3 +1422,89 @@ def test_a_switch_has_git_speak_its_own_words(remote, monkeypatch, switch):
 
     assert moved.ok
     assert "locale=C\n" in moved.err
+
+
+def test_history_and_messages_replace_the_bytes_that_are_not_utf_8(repository):
+    (repository / "note.txt").write_text("x\n")
+    run_git(repository, "add", "note.txt")
+    run_git(repository, "commit", "-q", "-m", "cafe")
+    # `git commit` turns such a byte into UTF-8, so the object is written as it is,
+    # as another program's commit may be.
+    made = subprocess.run(
+        ["git", "-C", str(repository), "cat-file", "commit", "HEAD"],
+        capture_output=True,
+        check=True,
+    ).stdout.replace(b"cafe", b"caf\xe9")
+    written = subprocess.run(
+        ["git", "-C", str(repository), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=made,
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    run_git(repository, "update-ref", "HEAD", written.strip())
+
+    *_, (_, _, subject, changed) = git.history(repository, "HEAD")
+
+    assert (subject, changed) == ("caf\ufffd", ("note.txt",))
+    assert git.messages(repository, "HEAD~1..HEAD", "note.txt") == ("caf\ufffd",)
+
+
+def test_the_files_of_a_merge_replace_the_bytes_that_are_not_utf_8(repository):
+    base = run_git(repository, "rev-parse", "HEAD").strip()
+    blob = run_git(repository, "rev-parse", "HEAD:intent/claims/intent.md").strip()
+    entry = f"100644,{blob},api/bad\udcff.py"
+    run_git(repository, "update-index", "--add", "--cacheinfo", entry)
+    tree = run_git(repository, "write-tree").strip()
+    side = run_git(repository, "commit-tree", "-p", base, "-m", "side", tree).strip()
+    parents = ("-p", base, "-p", side)
+    made = run_git(repository, "commit-tree", *parents, "-m", "merge", tree).strip()
+
+    assert git.merged_files(repository, made) == {made: ("api/bad\ufffd.py",)}
+
+
+def push_claim(clone):
+    assert git.push_claim(clone, "task/x").ok
+
+
+def push_one(clone):
+    assert git.push(clone, "task/x", git.head(clone), "").ok
+
+
+def delete_remote(clone):
+    run_git(clone, "push", "-q", "--no-verify", "origin", "task/x")
+    assert git.delete_remote(clone, "task/x", git.head(clone))
+
+
+@pytest.mark.parametrize("push", [push_claim, push_one, delete_remote])
+def test_a_push_has_no_terminal_to_ask_on(remote, push):
+    run_git(remote, "switch", "-q", "-c", "task/x", "--no-track")
+    run_git(remote, "commit", "-q", "--allow-empty", "-m", "x")
+    hook = remote / ".git" / "hooks" / "pre-push"
+    files.write_program(hook, "#!/bin/sh\nps -o pgid= -p $$ > .git/group\n")
+
+    push(remote)
+
+    # A program in a session of its own has no controlling terminal.
+    assert int((remote / ".git" / "group").read_text()) != os.getpgrp()
+
+
+def test_a_terminated_push_leaves_nothing_of_it_running(remote):
+    hook = remote / ".git" / "hooks" / "pre-push"
+    # The hook terminates this process while the push waits for it. The push is
+    # in a session of its own, so the signal does not reach it by itself.
+    lines = f"echo $$ > .git/pid\nkill -TERM {os.getpid()}\nexec sleep 30\n"
+    files.write_program(hook, f"#!/bin/sh\n{lines}")
+    run_git(remote, "commit", "-q", "--allow-empty", "-m", "x")
+    before = signal.getsignal(signal.SIGTERM)
+
+    with pytest.raises(KeyboardInterrupt):
+        git.push(remote, "task/x", git.head(remote), "")
+
+    assert signal.getsignal(signal.SIGTERM) == before
+
+    pid = int((remote / ".git" / "pid").read_text())
+    until = time.monotonic() + 5
+    with pytest.raises(ProcessLookupError):
+        while time.monotonic() < until:
+            os.kill(pid, 0)
+            time.sleep(0.05)

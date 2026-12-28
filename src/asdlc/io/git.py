@@ -1,10 +1,12 @@
 """What git knows: the repository, its branches, and what is on main."""
 
+import contextlib
 import os
+import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -670,12 +672,68 @@ def lacks(root: Path, branch: str, ref: str) -> bool:
     False when either of them is not there.
     """
     counted = _git(root, "rev-list", "--count", f"{branch}..{ref}")
-    return bool(counted) and int(counted) > 0
+    return int(counted or 0) > 0
 
 
 def delete_branch(root: Path, branch: str) -> bool:
     """Delete a local branch, merged or not; False when git refuses."""
     return _git(root, "branch", "--quiet", "-D", branch) is not None
+
+
+@contextlib.contextmanager
+def _terminable() -> Iterator[None]:
+    """Raise `KeyboardInterrupt` for SIGTERM and SIGHUP, unless they are ignored."""
+    before = {
+        number: handler
+        for number in (signal.SIGTERM, signal.SIGHUP)
+        if (handler := signal.getsignal(number)) != signal.SIG_IGN
+    }
+    try:
+        for number in before:
+            signal.signal(number, signal.default_int_handler)
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+def _pushing(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run `git push` where nothing can ask: no terminal, stdin or git prompt.
+
+    It has no time limit, since a `pre-push` hook may run for long. In a session
+    of its own it is not sent the signals of the terminal or of this process's
+    group, so a SIGINT, SIGTERM or SIGHUP taken here is passed on as an
+    interrupt to it and to what it started.
+    """
+    command = ["git", "-C", str(root), "push", *args]
+    with (
+        _terminable(),
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            start_new_session=True,
+        ) as started,
+    ):
+        try:
+            out, err = started.communicate()
+        except BaseException:
+            _interrupt(started)
+            raise
+    return subprocess.CompletedProcess(command, started.returncode, out, err)
+
+
+def _interrupt(started: subprocess.Popen[str]) -> None:
+    """Interrupt a program's process group, and kill what is still there."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(started.pid, signal.SIGINT)
+        try:
+            started.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(started.pid, signal.SIGKILL)
 
 
 def push_claim(root: Path, branch: str, expected: str = "") -> Ran:
@@ -687,13 +745,7 @@ def push_claim(root: Path, branch: str, expected: str = "") -> Ran:
     have claimed nothing. Git is told not to ask for credentials.
     """
     lease = f"--force-with-lease={branch}:{expected}"
-    done = subprocess.run(
-        ["git", "-C", str(root), "push", "--porcelain", "-u", lease, "origin", branch],
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
+    done = _pushing(root, "--porcelain", "-u", lease, "origin", branch)
     return Ran(done.returncode == 0, done.stdout, done.stderr)
 
 
@@ -720,13 +772,7 @@ def push(root: Path, branch: str, commit: str, expected: str) -> Ran:
     target = f"refs/heads/{branch}"
     lease = f"--force-with-lease={target}:{expected}"
     refspec = f"{commit}:{target}"
-    done = subprocess.run(
-        ["git", "-C", str(root), "push", "--porcelain", lease, "origin", refspec],
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
+    done = _pushing(root, "--porcelain", lease, "origin", refspec)
     return Ran(done.returncode == 0, done.stdout, done.stderr.strip())
 
 
@@ -736,7 +782,9 @@ def messages(root: Path, span: str, path: str) -> tuple[str, ...]:
     Merge commits are left out.
     """
     listed = _git(
-        root, "log", "--reverse", "--no-merges", "--format=%B%x00", span, "--", path
+        root,
+        *("log", "--reverse", "--no-merges", "--format=%B%x00", span, "--", path),
+        errors="replace",
     )
     return tuple(part.strip() for part in (listed or "").split("\0") if part.strip())
 
@@ -770,13 +818,7 @@ def delete_remote(root: Path, branch: str, commit: str) -> bool:
     else's by now, and is left. False when nothing was deleted.
     """
     lease = f"--force-with-lease={branch}:{commit}"
-    done = subprocess.run(
-        ["git", "-C", str(root), "push", "--quiet", lease, "origin", f":{branch}"],
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
+    done = _pushing(root, "--quiet", lease, "origin", f":{branch}")
     return done.returncode == 0
 
 
@@ -786,7 +828,7 @@ def holds_merge(root: Path, span: str) -> bool:
     False when git gives no answer.
     """
     counted = _git(root, "rev-list", "--count", "--merges", span)
-    return bool(counted) and int(counted) > 0
+    return int(counted or 0) > 0
 
 
 def commits(root: Path, span: str) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
@@ -838,6 +880,7 @@ def history(root: Path, ref: str) -> tuple[tuple[str, int, str, tuple[str, ...]]
         *("-c", "core.quotePath=false", "log", "--reverse", "--topo-order"),
         *("--no-merges", "--no-renames", "--name-status"),
         *("--format=%x1e%H%x1f%at%x1f%s", ref),
+        errors="replace",
     )
     found = []
     for record in (listed or "").split("\x1e")[1:]:
@@ -863,6 +906,7 @@ def merged_files(root: Path, ref: str) -> dict[str, tuple[str, ...]]:
         *("--diff-merges=first-parent", "--no-renames", "--name-only"),
         "--no-show-signature",
         *("--format=%x1e%H", ref),
+        errors="replace",
     )
     found = {}
     for record in (listed or "").split("\x1e")[1:]:
