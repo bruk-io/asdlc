@@ -15,7 +15,7 @@ The plan has this step wait on C3. It was decided as the spec proposes, by the a
 
 Add that to `CLAUDE.md`: a review is run with `asdlc review start <number>` on every pull request with code; a pull request that only adds or changes documents under `intent/` needs none; nothing blocks a merge on it. Say that each review spends money, up to 2 USD. No hook, check or merge gate changes.
 
-`CLAUDE.md` says to run `uv run asdlc eval start` before a change to it is merged, and that an agent asks the person first.
+`CLAUDE.md` says to run `uv run asdlc eval start` before a change to it is merged, and that an agent asks the person first. Give the expected cost when asking. The paid runs of this task are at most 4 USD in all, unless the person names another limit.
 
 ## Done when
 

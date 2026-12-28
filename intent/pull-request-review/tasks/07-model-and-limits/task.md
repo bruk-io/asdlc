@@ -20,9 +20,9 @@ The plan has this step wait on C5. It was decided as the spec proposes, by the a
 
 The review runs on the person's machine with their existing Claude Code login and `gh`, so there is no new secret. These values are placeholders in the spec and none was measured.
 
-Put them into the record in `src/asdlc/domain/review.py`, and test them in `tests/domain/test_review.py`. Then run one real review by hand, with `uv run asdlc review start <number>`, on an open pull request against `main` with a bug planted in it, which is not to be merged. Put its comment, its cost and whether the bug was found in this task's pull request.
+Put them into the record in `src/asdlc/domain/review.py`, and test them in `tests/domain/test_review.py`. Then run one real review by hand, with `uv run asdlc review start <number> -v`, on an open pull request against `main` with a bug planted in it, which is not to be merged. Put its comment, its cost and whether the bug was found in this task's pull request.
 
-The real review is a paid run and posts a comment under the person's account. Ask the person before it.
+The command runs `claude`, so the real review is a paid run, and it posts a comment under the person's account. Ask the person before it. A review that does not finish posts no comment but still costs money: report it in this task's pull request, with the cost `-v` printed, or say that none was reported. The paid runs of this task are at most 4 USD in all, unless the person names another limit.
 
 ## Done when
 

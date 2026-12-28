@@ -15,6 +15,7 @@ This is the last part of step 4 of `intent/pull-request-review/plan.md`: `asdlc 
 - **The read,** in `src/asdlc/io/github.py`: a REST read of one pull request through `gh api`, giving head branch, head commit, base and state. Then fetch `main` and `pull/<number>/head`.
 - **The run.** Build the folder (`03-review-folder`), and run the reviewer in it with `program` and `run` from `src/asdlc/io/evals.py`, with the prompt from `src/asdlc/presentation/review.py` and the time limit from the record. The folder is removed however the command ends.
 - **The post.** Through the existing `comment` in `src/asdlc/io/github.py`, which sends the body on stdin. Then print the pull request's number, head and two counts.
+- **The cost.** Under `-v`, print on stderr the cost the reviewer reported, read from where `docs/review-isolation.md` says `claude` reports it, whether or not the review finished. It goes neither on stdout nor in the comment.
 - **Exit status.** 0 when the comment is posted, 1 when the pull request is not reviewed, 3 when there is no such pull request, 4 as elsewhere. Every stop says why, on stderr.
 - **Tests.** The stand-in for `gh` in `tests/conftest.py` learns to answer the new read. `tests/io/test_github.py` tests the read. `tests/test_review.py` (new) runs the whole command with stand-ins named by the git config keys `asdlc.claude` and `asdlc.gh`, with the limits record set by the test.
 
@@ -29,6 +30,7 @@ It is a 5 for the several moving parts and the two programs outside the reposito
 - A `REVIEW.md` edited on the branch does not reach the prompt.
 - No comment is posted, and the command exits 1, for a reviewer that fails, runs out of time or gives an unfinished answer (R7).
 - No folder is left after a success or a failure.
+- With a stand-in that reports a cost, `-v` prints it on stderr, and stdout is the same as without `-v`.
 - With the record as merged, the command does not run the reviewer and says the pull request is not reviewed. A test that sets the values sees the time limit reach `run`.
 - A repository with no `REVIEW.md` on `main` is told it cannot be reviewed.
 - `just check` passes, with no model run.

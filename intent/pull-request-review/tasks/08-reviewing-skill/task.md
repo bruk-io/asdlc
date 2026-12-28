@@ -19,7 +19,7 @@ This is all of step 6 of `intent/pull-request-review/plan.md` (R9 in the spec be
 
 The plan also says to move the version on. `plugins/asdlc/.claude-plugin/plugin.json` names no version any more, so leave the versions alone.
 
-Pilot each case with one run and read what it wrote before changing a grader. Then run `just eval --tag reviewing-a-pull-request` and put its report in the pull request. Both spend money: ask the person first. Nothing else in this intent waits on these runs.
+Pilot each case with one run and read what it wrote before changing a grader. Then run `just eval --tag reviewing-a-pull-request` and put its report in the pull request. Both spend money: ask the person first, and give the expected cost when asking. The paid runs of this task are at most 4 USD in all, unless the person names another limit. Nothing else in this intent waits on these runs.
 
 It is a 5 for two new cases whose scaffolds stand in for both `gh` and `claude`. It is not split: a skill lands with its eval cases, and `just check` fails without them.
 
