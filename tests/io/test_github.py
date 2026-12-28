@@ -387,7 +387,7 @@ def test_a_closed_pull_request_without_its_base_or_last_commit_is_no_answer(
     del rows[0][outer][inner]
     (answers / "pulls").write_text(json.dumps(rows))
 
-    assert github.closed_pulls(repository) is None
+    assert github.closed_pulls(repository) == ""
 
 
 def test_a_timeline_gives_each_dated_event_with_who_and_the_commit(repository, answers):
@@ -502,8 +502,17 @@ def test_an_answer_with_no_page_of_check_runs_is_no_answer(repository, answers):
     assert github.check_runs(repository, ["s1"]) == {"s1": None}
 
 
+def test_closed_pull_requests_not_given_hand_back_what_was_said(repository, tmp_path):
+    program = tmp_path / "failing-gh"
+    program.write_text("#!/bin/sh\necho 'no known GitHub host' >&2\nexit 1\n")
+    program.chmod(0o755)
+    run_git(repository, "config", "asdlc.gh", str(program))
+
+    assert github.closed_pulls(repository) == "no known GitHub host"
+
+
 def test_an_answer_not_given_is_none_not_empty(repository, answers):
-    assert github.closed_pulls(repository) is None
+    assert "answers/pulls" in github.closed_pulls(repository)
     assert github.timelines(repository, [7]) is None
     assert github.check_runs(repository, ["s1"]) == {"s1": None}
 

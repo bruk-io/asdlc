@@ -13,6 +13,7 @@ from asdlc.domain.evals import (
     Span,
     command,
     counted,
+    current,
     drafted,
     ended,
     environment,
@@ -321,6 +322,38 @@ def test_the_share_of_one_suite_that_passed_is_its_rate():
     assert sum(run.verdict == "passed" for run in every) / len(every) == (
         suites(held)[0].rate
     )
+
+
+def of(case: str, verdict: str, suite: int, asked: int) -> Run:
+    return Run(suite, asked, suite + 1, case, verdict, 0.5, "", "m", "1.0")
+
+
+def test_each_case_counts_its_runs_in_the_latest_suite_that_holds_it():
+    old = [of("a", "failed", 100, 2), of("b", "failed", 100, 2)]
+    alone = of("a", "passed", 200, 1)
+
+    assert current([alone, *old]) == (old[1], alone)
+
+
+def test_a_suite_that_is_no_cases_latest_adds_nothing():
+    old = of("a", "failed", 100, 3)
+    newer = of("a", "passed", 200, 1)
+
+    assert current([old, newer]) == (newer,)
+
+
+def test_runs_with_no_line_count_while_their_suite_is_a_cases_latest():
+    held = [of("a", "passed", 100, 3), of("b", "refused", 100, 3)]
+    again = of("b", "passed", 200, 1)
+
+    assert current([*held, again]) == (held[0], not_recorded(101, asked=3), again)
+
+
+def test_for_one_suite_the_runs_are_every_one_it_was_asked_for():
+    held = [line("passed", 101), line("passed", 102), line("refused", 103)]
+
+    assert current(held) == counted(held)
+    assert current([]) == ()
 
 
 def test_no_lines_give_no_runs():

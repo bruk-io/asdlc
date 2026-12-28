@@ -392,6 +392,23 @@ def test_measure_counts_the_runs_a_refused_case_skipped(replay, repository):
     assert [f[1] for f in shown if f[0] == "not recorded"] == ["0%", "0%"]
 
 
+def test_measure_is_over_the_latest_run_and_shows_every_one(replay, repository):
+    made, start_eval, _ = replay
+    made("true")
+    start_eval()
+    made("echo x > done.txt")
+    start_eval()
+    given = ["--root", str(repository)]
+
+    listed = CliRunner().invoke(cli, ["measure", "list", *given])
+    shown = CliRunner().invoke(cli, ["measure", "show", "eval-pass-rate", *given])
+
+    rows = [line.split("\t") for line in listed.stdout.splitlines()]
+    [rate] = [fields for fields in rows if fields[0] == "eval-pass-rate"]
+    assert rate[3:5] == ["100%", "1"]
+    assert [line.split("\t")[1] for line in shown.stdout.splitlines()] == ["0%", "100%"]
+
+
 @pytest.mark.parametrize(("ignored", "warned"), [(False, True), (True, False)])
 def test_a_record_git_would_not_ignore_is_warned_about(
     replay, repository, ignored, warned

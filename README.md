@@ -6,6 +6,41 @@ Anthropic's [AI-native SDLC playbook](https://academy.claude.com/courses/ai-nati
 
 An intent, its spec, its plan and its tasks are Markdown files in the repository. Each is added by a pull request and accepted by a person merging it. Nothing stores a status: draft, accepted, replaced and built are all read from the files and from git.
 
+## Quickstart
+
+From installing to a first change and a first measurement. Before the first step, have:
+
+- [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- Claude Code 2.1.295 or later
+- [`gh`](https://cli.github.com/), signed in (`gh auth login`)
+- a clone of a repository whose remote on GitHub is named `origin`, and whose `main` has a commit
+- a setting on GitHub that requires a pull request to change `main`: under Settings, Rules, Rulesets, a branch ruleset for `main` with "Require a pull request before merging". If you work alone, require no approval, since GitHub does not let you approve your own pull request.
+
+Then:
+
+1. Start Claude Code at the top of the clone and [install the plugin](#install):
+
+   ```
+   /plugin install asdlc --marketplace bruk-io/asdlc
+   ```
+
+2. Quit, and start a new session in the same folder. The plugin installs the `asdlc` command as the session starts.
+3. Describe a problem you want solved, in your own words, such as "New users cannot tell how to reset their password." Claude loads the `capturing-intent` skill and writes an [intent](#the-chain) on the branch `intent/<slug>`. Answer what it asks, and say when the draft is right. It then commits, pushes and opens a pull request.
+4. Review the pull request on GitHub and merge it with **Create a merge commit**, not a squash or a rebase. Merging is how you accept the intent, and Claude does not do it for you ([who may merge](#who-may-merge)).
+5. Fetch, in a terminal in the clone:
+
+   ```
+   git fetch origin
+   ```
+
+6. Ask the session to run this. `asdlc` is on the session's `PATH`, not your terminal's:
+
+   ```
+   asdlc measure list
+   ```
+
+After that first merge, `time-to-intent`, `intent-survival`, `gate-waiting`, `time-to-first-merge` and `merged-per-week` have a value. Others need more of [the chain](#the-chain) first, or something the repository does not have, and their note says which. [Measures and evals](#measures-and-evals) says how to read them.
+
 ## The chain
 
 ```
@@ -281,7 +316,8 @@ Both run on your machine and need no CI.
 **Measures.** `asdlc measure list` works each value out, when you ask, from `main`'s commits, the closed pull requests on GitHub and the eval record. Nothing is stored. An indicator that needs telemetry, an incident tracker, a deployment or policy skills says so and prints no number. Read the values with these in mind:
 
 - They are few, so each is printed with the number of changes behind it.
-- `eval-pass-rate` is over every run each `eval start` in the record was asked for. A run with no line counts as not passed, and `measure show` lists it as `not recorded`.
+- `eval-pass-rate` says how the agent does now: the share that passed of the runs each case had in the latest `eval start` that holds a line of it, and the count is how many runs that is. A run that such an `eval start` was asked for and has no line for counts as not passed. So running a failed case again can raise it, and `--runs` is how to measure how often a case fails. `measure show eval-pass-rate` lists every run in the record, those with no line as `not recorded`, so it can print more lines than the count.
+- In a repository with no GitHub remote named `origin`, the values worked out from pull requests have no number, and their note says so. When there is one and GitHub does not give what is asked, the note is `GitHub did not answer`.
 - In a shallow clone, `time-to-intent`, `intent-churn`, `intent-to-spec`, `spec-rework`, `diff-matches-plan` and `repeated-mistakes` have no value: the history they are worked out from is cut off. When such a clone would leave out a pull request merged into another branch, every value worked out from pull requests is missing too, since its work may have reached `main` in the part that was cut off. asdlc does not fetch the rest of it.
 - A pull request merged into a branch other than `main` is counted as merged only when `main` holds the last commit of its branch or its merge commit, as of the run. Work in a stack that has not reached `main` is counted once it does.
 - The build measures count pull requests from `task/` and `change/` branches only.

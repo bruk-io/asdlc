@@ -3102,3 +3102,29 @@ def test_branch_new_still_fails_on_gits_message_that_is_not_utf8(remote, unwrita
 
     assert (done.exit_code, done.stdout) == (1, ""), done.output
     assert isinstance(done.exception, UnicodeDecodeError)
+
+
+def test_with_no_origin_a_measure_from_pull_requests_says_so(repository):
+    commit_files(repository, {"a.txt": "a\n"}, "work")
+
+    listed = run("measure", "list", "--root", repository)
+
+    rows = [line.split("\t") for line in listed.stdout.splitlines()]
+    [row] = [fields for fields in rows if fields[0] == "merged-per-week"]
+    assert row[3:6] == ["-", "0", "there is no GitHub remote named origin"]
+
+
+def test_with_an_origin_gh_does_not_know_a_measure_says_the_same(remote, tmp_path):
+    program = tmp_path / "unknown-host-gh"
+    program.write_text(
+        "#!/bin/sh\necho 'none of the git remotes configured for this repository "
+        "point to a known GitHub host.' >&2\nexit 1\n"
+    )
+    program.chmod(0o755)
+    git(remote, "config", "asdlc.gh", str(program))
+
+    listed = run("measure", "list", "--root", remote)
+
+    rows = [line.split("\t") for line in listed.stdout.splitlines()]
+    [row] = [fields for fields in rows if fields[0] == "merged-per-week"]
+    assert row[3:6] == ["-", "0", "there is no GitHub remote named origin"]
