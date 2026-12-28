@@ -96,6 +96,8 @@ Then run `asdlc document check <slug>`. It prints nothing when the spec is well 
 
 Show the body in the conversation exactly as the file has it, and ask whether it is right. Point out each question you carried and each concern. With a policy in use, say of each one, by name, whether it was applied, did not apply or could not be read. The same account goes in the pull request's description. Add no section to the spec for it. Change what the person corrects and show it again.
 
+When a correction changes which policies apply, run `asdlc spec set` again as step 5 says (it replaces the list), give the account of the policies again, and bring the pull request's description up to date. For a spec that is on `<main>`, still run no `asdlc spec set`.
+
 Commit nothing and push nothing until they say it is right.
 
 ## 7. Commit, push, open the pull request, and stop
