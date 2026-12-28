@@ -165,6 +165,22 @@ def test_a_shell_command_and_a_tool_that_merges_are_gated_calls():
     assert read_gated_call(tool) == GatedCall("", Path("/w"), "s1", "")
 
 
+@pytest.mark.parametrize(
+    ("tool_input", "named"),
+    [
+        ({"owner": "o", "repo": "r", "pullNumber": 5}, ("o", "r")),
+        ({"owner": "o", "repo": 5}, ("o", "")),
+        ({"owner": "o"}, None),
+        ({"pullRequestId": "PR_1"}, None),
+    ],
+    ids=["both", "not-a-string", "owner-alone", "neither"],
+)
+def test_a_tool_that_merges_gives_the_repository_it_names(tool_input, named):
+    tool = sent(tool_name="mcp__github__merge_pull_request", tool_input=tool_input)
+
+    assert read_gated_call(tool).named == named
+
+
 def test_any_other_tool_is_not_a_gated_call():
     assert read_gated_call(sent(tool_name="mcp__github__get_pull_request")) is None
     assert read_gated_call(sent(tool_name="Write", tool_input={})) is None
