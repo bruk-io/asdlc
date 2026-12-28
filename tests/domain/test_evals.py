@@ -2,6 +2,7 @@
 
 import pytest
 
+from asdlc.domain import evals
 from asdlc.domain.evals import (
     Checked,
     descendants,
@@ -173,3 +174,56 @@ def test_a_line_that_cannot_be_read_is_passed_over():
 
 def test_a_circle_in_a_listing_gives_each_process_once():
     assert descendants("11 10\n10 11\n", 10) == (11,)
+
+
+SET_UP = '{"type": "system", "subtype": "init", "model": "m"}'
+
+
+def test_a_run_whose_program_did_not_run_is_refused():
+    found = evals.cut_short("c", None, "it could not be run", (), 2.0)
+
+    assert found == evals.Outcome("c", evals.Result.REFUSED, 0.0, "it could not be run")
+
+
+@pytest.mark.parametrize(
+    ("stopped", "lines", "why"),
+    [
+        ("too long", (SET_UP,), "too long"),
+        ("", ("oh", "no"), "the run did not start: oh no"),
+    ],
+)
+def test_a_run_stopped_or_never_set_up_fails_at_its_limit(stopped, lines, why):
+    found = evals.cut_short("c", 1, stopped, lines, 2.0)
+
+    assert (found.verdict, found.cost, found.why) == (evals.Result.FAILED, 2.0, why)
+
+
+def test_a_run_that_ran_goes_on_to_be_judged_and_passes_with_no_reason():
+    assert evals.cut_short("c", 0, "", (SET_UP,), 2.0) is None
+    how = evals.Ended(True, 0.5, "", "m")
+    assert evals.finished("c", how, 2.0) == evals.Outcome(
+        "c", evals.Result.PASSED, 0.5, "", "m"
+    )
+
+
+def test_the_changed_files_of_a_run_leave_out_the_ignored_ones():
+    before = {"a": "1", "b": "1", "same": "1"}
+    after = {"b": "2", "same": "1", "new": "1", "cache": "1"}
+
+    assert evals.added(before, after) == ("new", "cache")
+    assert evals.changed_files(before, after, {"cache"}) == ("a", "b", "new")
+
+
+def test_a_file_the_case_does_not_allow_is_named():
+    assert evals.disallowed(("a",), ("a",)) == ""
+    assert evals.disallowed(("b", "a"), ()) == (
+        "it changed a, b, which the case does not allow"
+    )
+
+
+def test_a_failed_check_says_how_and_how_the_run_ended():
+    assert evals.check_failure(evals.Checked("t", 0, "", "")) == ""
+    assert evals.check_failure(evals.Checked("t", 2, "", "x")) == "`t` exited 2: x"
+    assert evals.check_failure(evals.Checked("t", None, "slow", "")) == "`t` slow: "
+    assert evals.with_error("why", "") == "why"
+    assert evals.with_error("why", "boom") == "why; boom"

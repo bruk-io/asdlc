@@ -106,6 +106,12 @@ def write_program(path: Path, text: str) -> None:
     path.chmod(0o755)
 
 
+def home_spellings() -> tuple[str, str]:
+    """Give the home folder as it is named, and where that leads as a symlink."""
+    home = Path.home()
+    return str(home), str(home.resolve())
+
+
 def nearest_folder(path: Path) -> Path:
     """Give the closest folder above a path that exists; the file may not yet."""
     return next(parent for parent in path.parents if parent.is_dir())

@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -94,7 +95,7 @@ class GatedCall:
     named: tuple[str, str] | None = None
 
 
-def _named_repository(tool_input: dict) -> tuple[str, str] | None:
+def _named_repository(tool_input: Mapping[str, object]) -> tuple[str, str] | None:
     """Give the owner and repository a tool's input names, when it names both."""
     given = (tool_input.get("owner"), tool_input.get("repo"))
     if not all(given):

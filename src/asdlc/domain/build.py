@@ -6,7 +6,7 @@ does what they answer. A start, a resume and a stop read the same facts, and eac
 one function that decides: `start`, `resume` and `stop`.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -75,6 +75,10 @@ class Found:
     behind: bool  # the remote's branch for the task has a commit the local one lacks
     merging: bool  # a merge is in progress in the checkout
     conflicts: tuple[str, ...]  # the files that merge has left in conflict
+
+    def __post_init__(self) -> None:
+        """Copy `held`, so that what was read cannot be changed."""
+        object.__setattr__(self, "held", frozendict(self.held))
 
 
 class Stop(StrEnum):
@@ -586,8 +590,9 @@ def resume(id: str, found: Found, documents: Sequence[Document]) -> Resume | Ref
     if stopped is not None:
         return stopped
     if found.merging and found.on == branch:
-        reason = unmerged(branch, found.conflicts, found=True)
-        return Refused(reason, files=found.conflicts)
+        return Refused(
+            unmerged(branch, found.conflicts, found=True), files=found.conflicts
+        )
     dirty = _dirty(found)
     if dirty is not None:
         return dirty
@@ -812,6 +817,17 @@ def clipped(message: str) -> str:
     if len(message) <= COMMIT_LIMIT:
         return message
     return f"{message[: COMMIT_LIMIT - 6]} [cut]"
+
+
+def sized(outputs: Sequence[str], worded: Callable[[Sequence[str]], str]) -> str:
+    """Word a comment with its outputs cut to what the rest of it leaves.
+
+    `worded` gives the comment with the outputs it is handed.
+    """
+    # The rest of the comment is measured first; the outputs get what is left,
+    # less the newline its block adds to each output that does not end with one.
+    room = ROOM - len(worded([""] * len(outputs))) - len(outputs)
+    return held(worded(fitted(outputs, room)))
 
 
 def held(comment: str) -> str:

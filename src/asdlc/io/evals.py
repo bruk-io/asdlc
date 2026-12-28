@@ -11,6 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import Any, Literal, overload
 
 from asdlc.io import git
 
@@ -31,7 +32,11 @@ class _Signals:
 
 
 def _take(number: int, frame: object) -> None:
-    """Raise `KeyboardInterrupt` for the first signal, and ignore the later ones."""
+    """Raise `KeyboardInterrupt` for the first signal, and ignore the later ones.
+
+    Raises:
+        KeyboardInterrupt: for the first signal, when nothing holds it.
+    """
     if _Signals.taken:
         return
     _Signals.taken = True
@@ -41,7 +46,7 @@ def _take(number: int, frame: object) -> None:
         raise KeyboardInterrupt
 
 
-def _put_back(before: Mapping[int, object]) -> None:
+def _put_back(before: Mapping[signal.Signals, Any]) -> None:
     for number, handler in before.items():
         signal.signal(number, handler)
 
@@ -53,6 +58,9 @@ def interruptible() -> Iterator[None]:
     Later ones are ignored, so that they cannot stop the clean-up. A signal that
     was ignored on entry stays ignored, so a run under `nohup` outlives its
     terminal. `took_a_signal` says afterwards whether one arrived.
+
+    Raises:
+        KeyboardInterrupt: for one that arrives while the handlers are put back.
     """
     _Signals.taken = _Signals.due = False
     before = {
@@ -82,6 +90,9 @@ def held() -> Iterator[None]:
     """Hold a signal for the length of a block, and act on it at the end.
 
     Outside `interruptible` it does nothing.
+
+    Raises:
+        KeyboardInterrupt: when a signal arrived while it was held.
     """
     _Signals.holds += 1
     try:
@@ -107,6 +118,16 @@ def _environment() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if name not in left_out}
 
 
+@overload
+def _ran_git(
+    folder: Path, args: Sequence[str], stdin: str | None, text: Literal[True]
+) -> str | None: ...
+
+
+@overload
+def _ran_git(folder: Path, args: Sequence[str]) -> bytes | None: ...
+
+
 def _ran_git(
     folder: Path, args: Sequence[str], stdin: str | None = None, text: bool = False
 ) -> str | bytes | None:
@@ -114,6 +135,9 @@ def _ran_git(
 
     It is started as `run` starts a program, so that an interrupt kills what git
     started as well as git.
+
+    Raises:
+        KeyboardInterrupt: when interrupted, after git and its group are killed.
     """
     env, started = _environment(), None
     try:
@@ -340,7 +364,7 @@ def write_files(folder: Path, held: Mapping[str, bytes]) -> bool:
     return True
 
 
-def _end(started: subprocess.Popen) -> None:
+def _end(started: subprocess.Popen[Any]) -> None:
     """Kill a program and everything left in its process group."""
     try:
         os.killpg(started.pid, signal.SIGKILL)
@@ -396,7 +420,7 @@ def _kill_descendants(
 
 
 def _stop(
-    started: subprocess.Popen, descendants: Callable[[str, int], tuple[int, ...]]
+    started: subprocess.Popen[Any], descendants: Callable[[str, int], tuple[int, ...]]
 ) -> None:
     """Kill a program, what descends from it and what is left in its group.
 
@@ -432,6 +456,9 @@ def run(
     holding it cannot keep this waiting. When it is interrupted, the program is
     killed and `refused` is handed the lines it had not been, before the
     `KeyboardInterrupt` goes on.
+
+    Raises:
+        KeyboardInterrupt: when interrupted, after the program is killed.
     """
     with tempfile.TemporaryFile() as out:
         started, lines = None, []

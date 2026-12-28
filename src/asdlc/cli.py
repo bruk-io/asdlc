@@ -15,27 +15,29 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version as package_version
 from pathlib import Path
+from typing import Any, Concatenate, cast
 
 import click
 
 from asdlc.domain import build, evals, policies, roots, scaffold
 from asdlc.domain.documents import (
-    FILES,
     Document,
     Finding,
     Kind,
-    Mark,
-    bullets,
     step_delivers,
+    step_of,
 )
 from asdlc.domain.guard import (
     Cause,
+    Diffed,
+    Lost,
+    Pushed,
     PushFacts,
     Ruling,
     Verdict,
@@ -45,7 +47,9 @@ from asdlc.domain.guard import (
     judged_push,
     named_by_git,
     plan_branch,
+    refusals,
     reports_missing,
+    stopping,
     undiffed,
     unsaid,
     uses_asdlc,
@@ -68,7 +72,7 @@ from asdlc.domain.measures import (
     PullRequest,
     first_ready_commit,
     measures,
-    planned_path,
+    planned,
     since,
 )
 from asdlc.domain.merge import GRANT_COMMAND, Act, Checkout, acts, is_main, refusal
@@ -82,7 +86,6 @@ from asdlc.domain.requirements import (
 from asdlc.domain.shell import Folder, Push, parts, push_folders
 from asdlc.domain.tasks import (
     Pull,
-    State,
     Task,
     branch_of,
     changed_intents,
@@ -132,7 +135,9 @@ class Options:
     verbose: bool
 
 
-def universal[**P, R](command: Callable[P, R]) -> Callable[P, R]:
+def universal[**P, R](
+    command: Callable[Concatenate[Options, P], R],
+) -> Callable[..., R]:
     """Add the flags every command has, and hand them over as one `Options`."""
     flags = [
         click.option(
@@ -148,10 +153,19 @@ def universal[**P, R](command: Callable[P, R]) -> Callable[P, R]:
         click.option("--input/--no-input", "reads", default=False, help="Never asks."),
     ]
 
-    def wrapped(root, as_json, quiet, verbose, color, reads, **rest):
+    def wrapped(
+        root: Path | None,
+        as_json: bool,
+        quiet: bool,
+        verbose: bool,
+        color: bool,
+        reads: bool,
+        **rest: Any,
+    ) -> R:
         given = root is not None
         options = Options(root or Path("."), given, as_json, quiet, verbose)
-        return command(options, **rest)
+        # `rest` is what click passes for the command's own parameters.
+        return cast("Callable[..., R]", command)(options, **rest)
 
     wrapped.__name__ = command.__name__
     wrapped.__doc__ = command.__doc__
@@ -243,11 +257,7 @@ def _name_unreadable(found: tuple[Finding, ...], ref: str | None = None) -> None
 def _warn_of(found: tuple[Finding, ...], ref: str | None = None) -> None:
     _name_unreadable(found, ref)
     if found:
-        click.echo(
-            f"Warning: {len(found)} finding(s) in the documents, so this may be "
-            "wrong. Run: asdlc document check",
-            err=True,
-        )
+        click.echo(text.may_be_wrong(len(found)), err=True)
 
 
 def _uses_asdlc(root: Path, on_main: frozenset[str]) -> bool:
@@ -429,7 +439,7 @@ def _write(
     slug: str,
     task: str | None,
     branch: str,
-    fields: dict[str, str | tuple[str, ...]],
+    fields: Mapping[str, str | tuple[str, ...]],
     title: str,
 ) -> str:
     """Get onto the document's branch, write the document, and give its path."""
@@ -819,20 +829,6 @@ def _closed(options: Options, root: Path, ref: str) -> list[PullRequest] | None:
     ]
 
 
-def _planned(
-    documents: Sequence[Document], found: Sequence[Task]
-) -> dict[str, tuple[str, ...]]:
-    """Give the files each plan lists, for the intents with every task done."""
-    states: dict[str, set[State]] = {}
-    for task in found:
-        states.setdefault(task.slug, set()).add(task.state)
-    return {
-        d.slug: tuple(map(planned_path, bullets(d.sections.get(FILES, ()))))
-        for d in documents
-        if d.kind is Kind.PLAN and d.task is None and states.get(d.slug) == {State.DONE}
-    }
-
-
 def _recorded(root: Path) -> tuple[evals.Run, ...]:
     """Read the record of eval runs, and say when a line of it is not one."""
     held, broken = evals.runs(files.read_text(root / evals.RECORD))
@@ -858,16 +854,16 @@ def _measures(options: Options) -> tuple[Measure, ...]:
     if pulls is not None:
         judged = filter(None, map(first_ready_commit, pulls))
         check_runs = github.check_runs(root, judged)
-    planned = _planned(documents, _tasks(options, documents))
+    listed = planned(documents, _tasks(options, documents))
     evaluated = [
-        Change(run.case, float(run.verdict == "passed"), int(run.at))
+        Change(run.case, float(run.verdict == evals.Result.PASSED), int(run.at))
         for run in evals.counted(_recorded(root))
     ]
     return measures(
         history,
         pulls,
         check_runs,
-        planned,
+        listed,
         evaluated,
         end=int(time.time()),
         shallow=git.is_shallow(root),
@@ -994,22 +990,19 @@ def eval_list(options: Options) -> None:
 
 _RUN_SECONDS = 3600
 _CHECK_SECONDS = 1800
-_TAIL = 300
 
 
 def _run_check(line: str, folder: Path, env: dict[str, str]) -> evals.Checked:
     """Run one check line in a copy."""
     status, lines, why = copies.run(["sh", "-c", line], folder, env, _CHECK_SECONDS)
-    return evals.Checked(line, status, why, " ".join(lines)[-_TAIL:])
+    return evals.Checked(line, status, why, " ".join(lines)[-evals.TAIL :])
 
 
 def _failing(folder: Path, case: evals.Case, env: dict[str, str]) -> str:
     """Run a case's checks in a copy; say which failed first, or nothing."""
     for line in case.checks:
-        check = _run_check(line, folder, env)
-        if check.stopped or check.status != 0:
-            why = check.stopped or f"exited {check.status}"
-            return f"`{line}` {why}: {check.tail}"
+        if why := evals.check_failure(_run_check(line, folder, env)):
+            return why
     return ""
 
 
@@ -1062,7 +1055,7 @@ def _replay(
         return outcome
 
     def refused(why: str) -> evals.Outcome:
-        return recorded(evals.Outcome(case.name, "refused", 0.0, why))
+        return recorded(evals.Outcome(case.name, evals.Result.REFUSED, 0.0, why))
 
     folders: list[Path] = []
 
@@ -1130,41 +1123,28 @@ def _replay(
                 printed[:] = lines
                 if keep:
                     copies.write_lines(Path(f"{ran}.jsonl"), lines)
-                if status is None:
-                    return refused(stopped)
+                if over := evals.cut_short(case.name, status, stopped, lines, limit):
+                    return recorded(over)
                 how = evals.ended(lines)
-                cost = limit if how.cost is None else how.cost
 
-                def failed(why: str) -> evals.Outcome:
-                    return recorded(
-                        evals.Outcome(case.name, "failed", cost, why, how.model)
-                    )
+                def finished(why: str = "") -> evals.Outcome:
+                    return recorded(evals.finished(case.name, how, limit, why))
 
-                if stopped:
-                    return failed(stopped)
-                if not how.started:
-                    return failed(f"the run did not start: {' '.join(lines)[-_TAIL:]}")
                 after = copies.manifest(ran)
-                ignored = copies.ignored(clean, [p for p in after if p not in before])
+                ignored = copies.ignored(clean, evals.added(before, after))
                 # What git would ignore is not judged, so it must not be there to
                 # steer a check either.
                 copies.remove_files(ran, sorted(ignored))
-                changed = [
-                    p
-                    for p in {*before, *after} - ignored
-                    if before.get(p) != after.get(p)
-                ]
-                if out := evals.outside(changed, case.may_change):
-                    return failed(
-                        f"it changed {', '.join(out)}, which the case does not allow"
-                    )
+                changed = evals.changed_files(before, after, ignored)
+                if why := evals.disallowed(changed, case.may_change):
+                    return finished(why)
                 copies.restore_git(ran, clean)
                 _whole(ran, clean)
                 if not copies.write_files(ran, graded):
-                    return failed("a grading file would be written outside the copy")
+                    return finished("a grading file would be written outside the copy")
                 if why := _failing(ran, case, env):
-                    return failed(f"{why}; {how.error}" if how.error else why)
-                return recorded(evals.Outcome(case.name, "passed", cost, "", how.model))
+                    return finished(evals.with_error(why, how.error))
+                return finished()
             except KeyboardInterrupt:
                 # Only the first signal raises, so nothing stops this.
                 if up and not written:
@@ -1176,10 +1156,7 @@ def _replay(
                 raise
         finally:
             if left():
-                kept = (
-                    f"{case.name}: kept the run's copy {ran}, its output {ran}.jsonl, "
-                    f"the clean copy {clean} and the untouched one {untouched}"
-                )
+                kept = text.kept_copies(case.name, ran, clean, untouched)
                 # A failed write must not take the place of an interrupt.
                 with contextlib.suppress(OSError):
                     click.echo(text.warning(kept), err=True)
@@ -1197,7 +1174,7 @@ def _plugin(root: Path, given: Path | None) -> str:
     if given is not None:
         return str(given.resolve())
     own = root / "plugins" / "asdlc"
-    if (own / ".claude-plugin" / "plugin.json").is_file():
+    if files.has_file(own / ".claude-plugin" / "plugin.json"):
         return str(own.resolve())
     if found := evals.installed_plugin(copies.installed_record()):
         return found
@@ -1208,7 +1185,9 @@ def _checkout_commit(plugin: Path) -> str:
     """Give the commit of the checkout a plugin's folder is in; empty outside one."""
     # The test plugins/asdlc/scripts/install makes of a checkout.
     root = plugin.parent.parent
-    if (root / "pyproject.toml").is_file() and (root / "src" / "asdlc").is_dir():
+    if files.has_file(root / "pyproject.toml") and files.is_folder(
+        root / "src" / "asdlc"
+    ):
         return git.head(root)
     return ""
 
@@ -1295,11 +1274,15 @@ def eval_start(
         )
 
     for case in [case for case in found for _ in range(runs)]:
-        if any(o.case == case.name and o.verdict == "refused" for o in outcomes):
+        if any(
+            o.case == case.name and o.verdict is evals.Result.REFUSED for o in outcomes
+        ):
             continue
         limit = evals.run_limit(spent, ceiling)
         if limit is None:
-            skipped = evals.Outcome(case.name, "not run", 0.0, "the ceiling is reached")
+            skipped = evals.Outcome(
+                case.name, evals.Result.NOT_RUN, 0.0, "the ceiling is reached"
+            )
             append(skipped)
             told(skipped)
             continue
@@ -1312,7 +1295,7 @@ def eval_start(
             err=True,
         )
     share = evals.rate(outcomes, asked)
-    passed = sum(o.verdict == "passed" for o in outcomes)
+    passed = sum(o.verdict is evals.Result.PASSED for o in outcomes)
     click.echo(
         f"passed {passed} of {asked} ({share:.0%}), spent ${spent:.2f}",
         err=True,
@@ -1557,8 +1540,8 @@ def intent_close(options: Options, slug: str, author: str | None) -> None:
     if pulls is None:
         click.echo(text.unlisted_pulls(slug), err=True)
         return
-    for found in of_intent(slug, pulls):
-        click.echo(text.open_pull_line(found), err=True)
+    for still_open in of_intent(slug, pulls):
+        click.echo(text.open_pull_line(still_open), err=True)
 
 
 @cli.group(context_settings=_SETTINGS)
@@ -1793,7 +1776,7 @@ def task_start(options: Options, id: str, resume: bool) -> None:
         output.single(
             text=f"{branch}\t{link}",
             identifier=branch,
-            document={"branch": branch, "pull_request": link},
+            document=data.started(branch, link),
             as_json=options.json,
             quiet=options.quiet,
         )
@@ -1814,12 +1797,7 @@ def _merge_in(options: Options, root: Path, branch: str, ref: str, name: str) ->
     if merged and not git.lacks(root, "HEAD", ref):
         return
     if merged:
-        raise _fail(
-            f"git merged {name} into '{branch}' without committing it, as "
-            "--no-commit or --squash in its configuration does. Undo that merge "
-            "and remove the setting",
-            FAILED,
-        )
+        raise _fail(text.merged_uncommitted(name, branch), FAILED)
     if not git.merging(root):
         _say(done.err)
         raise _fail(f"git would not merge {name} into '{branch}'", FAILED)
@@ -1834,19 +1812,13 @@ def _guarded(options: Options, root: Path, branch: str) -> tuple[str, ...]:
     A diff that failed is refused too. Give the files the guard marks.
     """
     changed, said = git.changed_since(root, git.REMOTE_MAIN)
-    if said is not None:
-        raise _fail(undiffed(branch, git.REMOTE_MAIN, said), FAILED)
-    if not changed:
-        raise _fail(f"'{branch}' changes no file, so there is nothing to stop", FAILED)
-    found = guard(branch, changed, git.documents_on(root, git.REMOTE_MAIN))
-    denied = tuple(ruling for ruling in found if ruling.verdict is Verdict.DENY)
-    if not denied:
-        return tuple(one.path for one in found if one.verdict is Verdict.MARK)
-    for ruling in denied:
+    on_main = git.documents_on(root, git.REMOTE_MAIN)
+    found = stopping(branch, git.REMOTE_MAIN, changed, said, on_main)
+    for ruling in found.denied:
         click.echo(text.ruling_line(ruling), err=True)
-    raise _fail(
-        f"the guard denies what '{branch}' changes, so it is not pushed", FAILED
-    )
+    if found.refused:
+        raise _fail(found.refused, FAILED)
+    return found.marks
 
 
 def _comment(
@@ -1859,10 +1831,9 @@ def _comment(
     broken: tuple[str, ...],
 ) -> str:
     """Word the comment with local paths replaced and the outputs cut to fit."""
-    main, home = str(git.main_checkout(root)), Path.home()
+    main = str(git.main_checkout(root))
     outputs = [printed for _, _, printed in results]
-    # The home folder as it is named, and where that leads when it is a symlink.
-    for spelled in (str(home), str(home.resolve())):
+    for spelled in files.home_spellings():
         outputs = [build.stand_ins(out, str(root), main, spelled) for out in outputs]
     span = f"{git.REMOTE_MAIN}..{commit}"
     marked = tuple(
@@ -1870,17 +1841,14 @@ def _comment(
         for path in marks
     )
 
-    def worded(printed: list[str] | tuple[str, ...]) -> str:
+    def worded(printed: Sequence[str]) -> str:
         rows = [
             (line, status, out)
             for (line, status, _), out in zip(results, printed, strict=True)
         ]
         return pull.comment(commit, rows, left, marked, message, broken)
 
-    # The rest of the comment is measured first; the outputs get what is left,
-    # less the newline its block adds to each output that does not end with one.
-    room = build.ROOM - len(worded([""] * len(outputs))) - len(outputs)
-    return build.held(worded(build.fitted(outputs, room)))
+    return build.sized(outputs, worded)
 
 
 def _push(root: Path, branch: str, commit: str, expected: str) -> None:
@@ -1921,7 +1889,7 @@ def _stopped(options: Options, link: str, word: str) -> None:
         output.single(
             text=f"{link}\t{word}",
             identifier=link,
-            document={"pull_request": link, "outcome": word},
+            document=data.stopped(link, word),
             as_json=options.json,
             quiet=options.quiet,
         )
@@ -2073,18 +2041,7 @@ def task_new(
         _on_branch(root, ref, branch)
         documents, found = _read_checkout(root)
         _refuse_unreadable(found, slug, f"cut a task of '{slug}'")
-        cut_from = next(
-            (
-                (document, item)
-                for document in documents
-                if document.slug == slug
-                and document.kind is Kind.PLAN
-                and not document.task
-                for item in document.items
-                if item.mark is Mark.STEP and str(item.number) == step
-            ),
-            None,
-        )
+        cut_from = step_of(documents, slug, step)
         if cut_from is None:
             raise click.UsageError(
                 f"--step {step} is not a step of intent/{slug}/plan.md"
@@ -2196,13 +2153,7 @@ def branch_check(options: Options, name: str | None) -> None:
     Prints one line per file it should not change freely: verdict, path, reason.
     A repository that does not use asdlc is not judged, so nothing is printed.
     """
-    root = git.repository(options.root)
-    ref = git.base(root) if root else None
-    if root is None or ref is None:
-        raise _fail(
-            f"{options.root} is not a git repository with a main branch",
-            NO_REPOSITORY,
-        )
+    root, ref = _repository(options)
     on_main = git.documents_on(root, ref)
     used = _uses_asdlc(root, on_main)
     named = bool(name)
@@ -2211,7 +2162,7 @@ def branch_check(options: Options, name: str | None) -> None:
         raise click.UsageError("no branch given, and HEAD is not on one")
     if name and not git.has_branch(root, name) and reports_missing(named, used):
         raise _fail(f"no branch '{name}'", NO_TARGET)
-    found = ()
+    found: tuple[Ruling, ...] = ()
     if used:
         _note(options, f"judging '{name}' against {ref}")
         changed, said = git.changed_since(root, ref, name)
@@ -2240,13 +2191,7 @@ def branch_new(options: Options, name: str) -> None:
 
     The target is the new branch's name, such as spec/claims-status. Prints it.
     """
-    root = git.repository(options.root)
-    ref = git.base(root) if root else None
-    if root is None or ref is None:
-        raise _fail(
-            f"{options.root} is not a git repository with a main branch",
-            NO_REPOSITORY,
-        )
+    root, ref = _repository(options)
     _fetched(options, must=False)
     reason = waiting(name, git.documents_on(root, ref))
     if reason is not None:
@@ -2330,26 +2275,30 @@ def _guard_hook() -> None:
     found_pushes = push_folders(call.text)
     # `written` is "" for `push_folder`'s answer alone, which is not refused here.
     lost = [
-        push
+        Lost(push.written, _unsaid(call.cwd, push))
         for push in found_pushes
         if push.unknown
-        or (push.written and not (call.cwd / os.path.expanduser(push.folder)).is_dir())
+        or (
+            push.written
+            and not files.is_folder(call.cwd / os.path.expanduser(push.folder))
+        )
     ]
-    if lost:
-        # A switch before such a push is named too: both have to be put right.
-        why = dict.fromkeys(filter(None, (_unsaid(call.cwd, push) for push in lost)))
-        click.echo(hook_text.folder_denial(lost[0].written, tuple(why)))
-        return
-    # A hook writes one answer at most, so every refusal of the line is gathered
-    # first. The keys keep their order, and two readings of a push give one.
-    denied: dict[tuple[str, tuple[Ruling, ...]], None] = {}
-    unread: dict[tuple[str, str], None] = {}
-    causes: dict[Cause, None] = {}
+    # A generator: nothing of a line that is refused for its folder is read.
+    found = refusals(lost, _pushed(call.cwd, found_pushes))
+    if found.folder is not None:
+        click.echo(hook_text.folder_denial(found.folder, found.causes))
+    elif found:
+        answer = hook_text.push_denial(found.denied, found.unread, found.causes)
+        click.echo(answer)
+
+
+def _pushed(cwd: Path, pushes: Sequence[Push]) -> Iterator[Pushed]:
+    """Read what each push of a line is judged on."""
     # A line that pushes nothing gives no push, so there is nothing to guard.
-    for push in found_pushes:
+    for push in pushes:
         if not push.judged:
             continue
-        folder = call.cwd / os.path.expanduser(push.folder)
+        folder = cwd / os.path.expanduser(push.folder)
         # A push that nothing moved is judged as it was before `cd` was followed.
         root = _repository_of(folder) if push.moved else git.repository(folder)
         ref = git.base(root) if root else None
@@ -2358,22 +2307,15 @@ def _guard_hook() -> None:
         on_main = git.documents_on(root, ref)
         if not _uses_asdlc(root, on_main):
             continue  # not a repository that uses asdlc, so there is nothing to guard
-        cause = _unsaid(call.cwd, push)
+        cause = _unsaid(cwd, push)
         if cause:
-            causes[cause] = None
-            continue  # refused, so nothing of it is read or judged
-        for one in judged_push(push.words, _push_facts(root), push.fed):
-            changed, said = git.changed_since(root, ref, one.diff)
-            if said is not None:
-                unread[one.diff, undiffed(one.name, ref, said)] = None
-                continue
-            found = guard(one.name, changed, on_main)
-            rulings = tuple(r for r in found if r.verdict is Verdict.DENY)
-            if rulings:
-                denied[one.name, rulings] = None
-    if denied or unread or causes:
-        answer = hook_text.push_denial(tuple(denied), tuple(unread), tuple(causes))
-        click.echo(answer)
+            yield Pushed(cause=cause)  # refused, so nothing of it is read
+            continue
+        diffs = tuple(
+            Diffed(one.name, one.diff, *git.changed_since(root, ref, one.diff))
+            for one in judged_push(push.words, _push_facts(root), push.fed)
+        )
+        yield Pushed(ref, on_main, diffs=diffs)
 
 
 def _pre_push_hook() -> None:
@@ -2430,7 +2372,7 @@ def _where(cwd: Path, folders: set[str]) -> dict[str, Checkout]:
     for folder in folders:
         target = cwd / Path(folder).expanduser()
         # A folder named by a variable, or not made yet, is judged from here.
-        root = git.repository(target if target.is_dir() else cwd)
+        root = git.repository(target if files.is_folder(target) else cwd)
         ref = git.base(root) if root else None
         if root and ref and git.documents_on(root, ref):
             found[folder] = Checkout(

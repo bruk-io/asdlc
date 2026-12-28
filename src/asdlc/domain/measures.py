@@ -10,6 +10,10 @@ from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from statistics import median
+from typing import assert_never
+
+from asdlc.domain.documents import FILES, Document, Kind, bullets
+from asdlc.domain.tasks import State, Task
 
 LEADING, LAGGING = "leading", "lagging"
 _START = "Start intent "
@@ -196,6 +200,8 @@ def _worked(how: How, basis: Sequence[Change], start: int | None, end: int) -> f
             else:
                 taken = end - start
             return len(basis) / max(taken / _WEEK, 1)
+        case _:
+            assert_never(how)
 
 
 def _from(
@@ -326,7 +332,9 @@ def _time_to_intent(indicator: Indicator, history: Sequence[Commit]) -> Measure:
     return _durations(indicator, basis, "no intent with a recorded start")
 
 
-def _between(indicator: Indicator, history, first: str, then: str) -> Measure:
+def _between(
+    indicator: Indicator, history: Sequence[Commit], first: str, then: str
+) -> Measure:
     one, other = _touched(history, first), _touched(history, then)
     basis = [
         Change(slug, times[0] - one[slug][0], times[0])
@@ -478,7 +486,7 @@ def _plan_to_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measur
     basis = [
         _of(p, p.merged - accepted[_slug_of(p.branch)])
         for p in _merged_builds(pulls)
-        if _slug_of(p.branch) in accepted
+        if p.merged is not None and _slug_of(p.branch) in accepted
     ]
     return _durations(indicator, basis, "no build merged after a plan's pull request")
 
@@ -486,6 +494,20 @@ def _plan_to_merge(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measur
 def _rework_cycles(indicator: Indicator, pulls: Sequence[PullRequest]) -> Measure:
     basis = [_of(p, _rework(p)) for p in _merged_builds(pulls)]
     return _from(indicator, How.MEAN, Unit.CHANGES, basis, "no build has merged")
+
+
+def planned(
+    documents: Sequence[Document], found: Sequence[Task]
+) -> dict[str, tuple[str, ...]]:
+    """Give the files each plan lists, for the intents with every task done."""
+    states: dict[str, set[State]] = {}
+    for task in found:
+        states.setdefault(task.slug, set()).add(task.state)
+    return {
+        d.slug: tuple(map(planned_path, bullets(d.sections.get(FILES, ()))))
+        for d in documents
+        if d.kind is Kind.PLAN and d.task is None and states.get(d.slug) == {State.DONE}
+    }
 
 
 def planned_path(entry: str) -> str:
@@ -509,7 +531,10 @@ def _matches_plan(
         if any(p.files is None for p in builds):
             continue
         changed = {
-            path for p in builds for path in p.files if not path.startswith("intent/")
+            path
+            for p in builds
+            for path in p.files or ()
+            if not path.startswith("intent/")
         }
         if not changed:
             continue
@@ -661,18 +686,18 @@ def measures(
             i, list(evaluated), "no eval run is recorded"
         ),
     }
-    from_pulls: dict[str, Callable[[Indicator], Measure]] = {
-        "intent-survival": lambda i: _survival(i, reached),
-        "first-pass-merges": lambda i: _first_pass(i, reached),
-        "plan-to-merge": lambda i: _plan_to_merge(i, reached),
-        "rework-cycles": lambda i: _rework_cycles(i, reached),
-        "diff-matches-plan": lambda i: _matches_plan(i, reached, planned or {}),
-        "time-to-first-merge": lambda i: _first_merge(i, reached),
-        "merged-per-week": lambda i: _per_week(i, reached),
-        "first-pass-ci": lambda i: _first_ci(i, reached, checks or {}),
-        "review-time": lambda i: _review_time(i, reached),
-        "first-review": lambda i: _first_review(i, reached),
-        "gate-waiting": lambda i: _gate_waiting(i, reached),
+    from_pulls: dict[str, Callable[[Indicator, Sequence[PullRequest]], Measure]] = {
+        "intent-survival": lambda i, seen: _survival(i, seen),
+        "first-pass-merges": lambda i, seen: _first_pass(i, seen),
+        "plan-to-merge": lambda i, seen: _plan_to_merge(i, seen),
+        "rework-cycles": lambda i, seen: _rework_cycles(i, seen),
+        "diff-matches-plan": lambda i, seen: _matches_plan(i, seen, planned or {}),
+        "time-to-first-merge": lambda i, seen: _first_merge(i, seen),
+        "merged-per-week": lambda i, seen: _per_week(i, seen),
+        "first-pass-ci": lambda i, seen: _first_ci(i, seen, checks or {}),
+        "review-time": lambda i, seen: _review_time(i, seen),
+        "first-review": lambda i, seen: _first_review(i, seen),
+        "gate-waiting": lambda i, seen: _gate_waiting(i, seen),
     }
 
     def one(i: Indicator) -> Measure:
@@ -683,12 +708,12 @@ def measures(
         if i.name in from_commits:
             return from_commits[i.name](i)
         if i.name in from_pulls:
-            if pulls is None:
+            if reached is None:
                 return Measure(i, missing=_NO_ANSWER)
             # Each of these dates its changes by when a pull request was merged.
             if cut_off:
                 return Measure(i, missing=SHALLOW)
-            return from_pulls[i.name](i)
+            return from_pulls[i.name](i, reached)
         return Measure(i, missing=_LATER)
 
     return tuple(replace(one(i), end=end) for i in INDICATORS)

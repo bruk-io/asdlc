@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from asdlc.domain.build import (
+    ROOM,
     Commit,
     Found,
     Outcome,
@@ -30,6 +31,7 @@ from asdlc.domain.build import (
     plan_only,
     refusal,
     resume,
+    sized,
     stand_ins,
     start,
     start_subject,
@@ -1304,3 +1306,21 @@ def test_what_git_printed_chooses_the_reason_for_a_failed_merge(printed, opening
     assert reason.startswith(opening)
     assert ("user.name" in reason) == ("identity" in printed)
     assert reason.endswith("left a draft, and these are left uncommitted:\n  a")
+
+
+def test_what_was_read_for_a_start_cannot_be_changed_afterwards():
+    held = {"task/claims/01-endpoint": "/elsewhere"}
+    found = replace(CLEAR, held=held)
+    held.clear()
+
+    assert found.held == {"task/claims/01-endpoint": "/elsewhere"}
+
+
+def test_a_comments_outputs_get_the_room_the_rest_of_it_leaves():
+    def worded(outputs):
+        return "rest " * 100 + "".join(f"{out}\n" for out in outputs)
+
+    comment = sized(["x " * ROOM], worded)
+
+    assert ROOM - 100 < len(comment) <= ROOM
+    assert "the middle of this comment is cut" not in comment

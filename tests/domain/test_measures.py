@@ -2,18 +2,23 @@
 
 import pytest
 
+from asdlc.domain.documents import parse
 from asdlc.domain.measures import (
     INDICATORS,
     SHALLOW,
     Change,
     Commit,
     Event,
+    Indicator,
+    Measure,
     PullRequest,
     first_ready_commit,
     measures,
+    planned,
     planned_path,
     since,
 )
+from asdlc.domain.tasks import State, Task
 
 
 def commit(when: int, *files: str, subject: str = "work") -> Commit:
@@ -544,3 +549,32 @@ def test_a_shallow_clone_that_leaves_no_merge_out_keeps_those_values(base, held)
 
     others = set(READS_MERGES) - NEEDS_HISTORY
     assert {n: shallow[n] for n in others} == {n: whole[n] for n in others}
+
+
+def test_a_way_of_working_a_value_out_that_is_not_one_fails_loudly():
+    indicator = Indicator("x", "plan", "leading", "X")
+    measure = Measure(indicator, "mode", basis=(Change("a", 1, 2),))
+
+    with pytest.raises(AssertionError):
+        _ = measure.value
+
+
+@pytest.mark.parametrize(
+    ("states", "found"),
+    [
+        ((State.DONE, State.DONE), {"a": ("api/x.py",)}),
+        ((State.DONE, State.READY), {}),
+        ((), {}),
+    ],
+)
+def test_a_plans_files_are_given_once_every_task_of_it_is_done(states, found):
+    plan, _ = parse(
+        "intent/a/plan.md",
+        "---\nkind: plan\n---\n# Plan\n\n## Files that change\n\n- api/x.py (new)\n",
+    )
+    tasks = [
+        Task(f"a/{n}", "a", str(n), "t", "1", "1", (), (), "b", False, state)
+        for n, state in enumerate(states)
+    ]
+
+    assert planned([plan], tasks) == found

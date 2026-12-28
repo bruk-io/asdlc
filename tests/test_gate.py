@@ -48,6 +48,9 @@ def run_gate_within(
 
     The gate gets a process group of its own, all of which is killed when the
     time is up: a program it started would otherwise go on running.
+
+    Raises:
+        subprocess.TimeoutExpired: when the time is up.
     """
     gate = subprocess.Popen(
         [str(GATE), hook],

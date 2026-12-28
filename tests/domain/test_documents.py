@@ -728,3 +728,14 @@ def test_what_follows_a_closed_fence_is_read(run):
     assert [item.title for item in document.items] == ["a"]
     assert list(document.sections) == ["Design"]
     assert document.title == "real"
+
+
+def test_a_step_is_found_by_its_number_in_its_intents_own_plan():
+    text = "---\nkind: plan\n---\n# Plan\n\n## Order of work\n\n### Step 1: Endpoint\n"
+    plan, _ = documents.parse("intent/a/plan.md", text)
+    own, _ = documents.parse("intent/a/tasks/t/plan.md", text)
+
+    assert documents.step_of([own, plan], "a", "1") == (plan, plan.items[0])
+    assert documents.step_of([plan], "a", "9") is None
+    assert documents.step_of([plan], "b", "1") is None
+    assert documents.step_of([own], "a", "1") is None

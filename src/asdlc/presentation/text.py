@@ -176,6 +176,31 @@ def warning(message: str) -> str:
     return f"Warning: {message}"
 
 
+def may_be_wrong(count: int) -> str:
+    """Warn that what follows was read from documents with findings."""
+    return warning(
+        f"{count} finding(s) in the documents, so this may be wrong. "
+        "Run: asdlc document check"
+    )
+
+
+def merged_uncommitted(name: str, branch: str) -> str:
+    """Say that git called a merge clean and committed nothing."""
+    return (
+        f"git merged {name} into '{branch}' without committing it, as "
+        "--no-commit or --squash in its configuration does. Undo that merge "
+        "and remove the setting"
+    )
+
+
+def kept_copies(case: str, ran: Path, clean: Path, untouched: Path) -> str:
+    """Name the copies of a run that were left."""
+    return (
+        f"{case}: kept the run's copy {ran}, its output {ran}.jsonl, "
+        f"the clean copy {clean} and the untouched one {untouched}"
+    )
+
+
 def amount(value: float | None, unit: Unit) -> str:
     """Word a measure's value: a duration in the largest unit that fits it."""
     if value is None:

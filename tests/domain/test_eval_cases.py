@@ -8,6 +8,7 @@ from asdlc.domain.evals import (
     Case,
     Merged,
     Outcome,
+    Result,
     Run,
     Span,
     command,
@@ -341,3 +342,9 @@ def test_an_interrupted_run_failed_at_the_known_cost_or_the_limit(cost, held):
 
     assert outcome == Outcome("a", "failed", held, "interrupted", "m-1")
     assert rate([outcome], 1) == 0
+
+
+def test_an_outcomes_verdict_is_one_of_the_results():
+    assert Outcome("a", "not run").verdict is Result.NOT_RUN
+    with pytest.raises(ValueError):
+        Outcome("a", "skipped")

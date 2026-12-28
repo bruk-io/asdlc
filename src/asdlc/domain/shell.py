@@ -144,26 +144,28 @@ def _commands(command: str) -> list[list[str] | str]:
         tokens = list(lex)
     except ValueError:  # a quote left open: split crudely rather than see nothing
         return [part.split() for part in _SEPARATORS.split(command)]
-    found: list[list[str] | str] = [[]]
+    words: list[str] = []
+    found: list[list[str] | str] = [words]
     target = False
     for token in tokens:
         operator = bool(token) and set(token) <= _BREAKS | _REDIRECTS
         if operator and not set(token) & set("()") and set(token) & set("<>"):
             # `2>&1` and `>file` are not words of the command.
-            if found[-1] and found[-1][-1].isdigit():  # a descriptor
-                found[-1].pop()
+            if words and words[-1].isdigit():  # a descriptor
+                words.pop()
             target = True
         elif operator:
             found.extend(char for char in token if char in "()")
-            found.append([])
+            words = []
+            found.append(words)
             target = False
         elif target:
             target = False
             # The shell runs the backticks in the name of a file too.
             if kept := "".join(mark[0] for mark in _MARKER.finditer(token)):
-                found[-1].append(kept)
+                words.append(kept)
         else:
-            found[-1].append(token)
+            words.append(token)
     return found
 
 
@@ -316,9 +318,9 @@ def _delimiter(line: str, at: int) -> tuple[str, bool, int]:
         elif line[at] == "\\":
             word, quoted, at = word + line[at + 1 : at + 2], True, at + 2
         elif line[at] == "`":  # the pair is part of the word, spaces and all
-            close = _closing_backtick(line, at + 1)
-            close = len(line) if close is None else close
-            word, at = word + line[at : close + 1], close + 1
+            tick = _closing_backtick(line, at + 1)
+            tick = len(line) if tick is None else tick
+            word, at = word + line[at : tick + 1], tick + 1
         else:
             word, at = word + line[at], at + 1
     return word, quoted, at
@@ -952,7 +954,11 @@ class _Reading:
     left: int = field(default_factory=lambda: _MOST_READ)
 
     def spend(self, characters: int) -> None:
-        """Count characters as read. Raise `_TooMuch` when there are too many."""
+        """Count characters as read.
+
+        Raises:
+            _TooMuch: there are too many.
+        """
         self.left -= characters
         if self.left < 0:
             raise _TooMuch
@@ -1200,7 +1206,10 @@ def _add_push(command: _Command, reading: _Reading) -> None:
             dash_c,
             plain,
             tuple(words[at + 1 :]),
-            *where,
+            folder=where.folder,
+            written=where.written,
+            unknown=where.unknown,
+            moved=where.moved,
             at=command.starts[skipped + at],
             fed="xargs" in before,
             expansion=next(
@@ -1251,8 +1260,11 @@ def _read_commands(
 ) -> int:
     """Add the pushes of the commands from `at`, and give where they end.
 
-    `closer` is ")" inside a `$(...)` and "" for a whole script. Raise ValueError
-    for what cannot be read, and `_TooMuch` for what takes too long to.
+    `closer` is ")" inside a `$(...)` and "" for a whole script. What takes too
+    long to read stops the reading with `_TooMuch`.
+
+    Raises:
+        ValueError: it cannot be read.
     """
     outer = reading.where  # where a `cd` in here goes back to
     scopes = _Scopes(reading)
@@ -1460,7 +1472,11 @@ def _read_word(
 
 
 def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int]:
-    """Give what double quotes hold from `at`, and where the line goes on."""
+    """Give what double quotes hold from `at`, and where the line goes on.
+
+    Raises:
+        ValueError: the quote is not closed.
+    """
     text = ""
     while (at := _next(line, at, reading)) < len(line):
         if line[at] == '"':
@@ -1481,7 +1497,11 @@ def _read_double_quoted(line: str, at: int, reading: _Reading) -> tuple[str, int
 
 
 def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> int:
-    """Give where what the `$` at `at` starts ends, reading what it runs."""
+    """Give where what the `$` at `at` starts ends, reading what it runs.
+
+    Raises:
+        ValueError: a `$'` is not closed.
+    """
     opens = _continued(line, at + 1)
     reading.note_passed(line, at + 1, opens)
     char = line[opens : opens + 1]
@@ -1507,7 +1527,11 @@ def _read_expansion(line: str, at: int, reading: _Reading, in_quotes: bool) -> i
 
 
 def _read_backticks(line: str, at: int, reading: _Reading, in_quotes: bool) -> int:
-    """Give where the backticks at `at` end, reading what they run."""
+    """Give where the backticks at `at` end, reading what they run.
+
+    Raises:
+        ValueError: a backtick is not closed.
+    """
     close = _closing_backtick(line, at + 1)
     if close is None:
         raise ValueError("a backtick that is not closed")
@@ -1541,7 +1565,11 @@ def _read_enclosed(
     in_quotes: bool = False,
     comments: bool = False,
 ) -> int:
-    """Give where what `closer` ends goes on, when it holds words and no commands."""
+    """Give where what `closer` ends goes on, when it holds words and no commands.
+
+    Raises:
+        ValueError: `closer` never comes.
+    """
     depth = 0
     while (at := _next(line, at, reading)) < len(line):
         char = line[at]

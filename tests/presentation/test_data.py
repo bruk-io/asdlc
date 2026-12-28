@@ -1,0 +1,60 @@
+"""The `--json` shapes: a field renamed or dropped is seen here."""
+
+from asdlc.domain.evals import Case, Outcome, Result, Suite
+from asdlc.domain.measures import Change
+from asdlc.presentation import data
+
+
+def test_the_shape_of_a_change():
+    found = data.change(Change("claims", 2.0, 100, "task"))
+
+    assert found == {"what": "claims", "number": 2.0, "when": 100}
+
+
+def test_the_shape_of_a_case():
+    case = Case("c", "do", "abc", ("t",), ("a",), "def", ("g",), ("ls",))
+
+    assert data.case(case) == {
+        "name": "c",
+        "from": "abc",
+        "prompt": "do",
+        "checks": ["t"],
+        "may_change": ["a"],
+        "graded_at": "def",
+        "grading": ["g"],
+        "allow": ["ls"],
+    }
+
+
+def test_the_shape_of_an_outcome():
+    found = data.outcome(Outcome("c", Result.FAILED, 1.5, "why", "m"))
+
+    assert found == {
+        "case": "c",
+        "verdict": "failed",
+        "cost": 1.5,
+        "why": "why",
+        "model": "m",
+    }
+
+
+def test_the_shape_of_a_suite():
+    found = data.suite(Suite(5.0, 1, 2, 0.5, ("m",), ("p",)))
+
+    assert found == {
+        "at": 5.0,
+        "passed": 1,
+        "asked": 2,
+        "rate": 0.5,
+        "cost": 0.5,
+        "models": ["m"],
+        "plugin_versions": ["p"],
+    }
+
+
+def test_the_shapes_of_what_task_start_and_stop_made():
+    assert data.started("task/a/t", "url") == {
+        "branch": "task/a/t",
+        "pull_request": "url",
+    }
+    assert data.stopped("url", "draft") == {"pull_request": "url", "outcome": "draft"}
