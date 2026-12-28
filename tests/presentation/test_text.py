@@ -3,6 +3,8 @@ from dataclasses import replace
 
 from asdlc.domain.documents import Finding
 from asdlc.domain.guard import Ruling, Verdict
+from asdlc.domain.rebuild import Difference, Judged, Score, Told
+from asdlc.domain.rebuild import Verdict as Found
 from asdlc.domain.requirements import Progress, Requirement, Standing
 from asdlc.domain.tasks import Intent, Pull, Stage, State, Task
 from asdlc.presentation import data, hook, output, text
@@ -312,4 +314,56 @@ def test_a_refusal_for_what_cannot_be_read_names_each_path():
     assert text.unreadable_refusal("close intent 'a'", paths) == (
         "cannot close intent 'a' while these cannot be read: "
         "intent/a/plan.md, intent/a/spec.md"
+    )
+
+
+DIFFERS = Difference("step 3", 8, "Total 1.00", "Total\t2.00")
+
+
+def test_a_difference_is_its_place_and_both_lines_on_one():
+    assert text.difference_line(DIFFERS) == "step 3\t8\tTotal 1.00\tTotal\\t2.00"
+    gone = Difference("file a", 0, "it is there", None)
+    assert text.difference_line(gone) == "file a\t0\tit is there\t(none)"
+    assert data.difference(gone) == {
+        "place": "file a",
+        "line": 0,
+        "old": "it is there",
+        "new": None,
+    }
+
+
+def test_a_line_a_side_left_keeps_its_blanks_and_shows_its_control_characters():
+    assert text.told_line(Told("file a", 2, "  a\x00")) == "file a\t2\t  a\\x00"
+
+
+def test_a_judged_case_says_why_and_where_it_first_differs():
+    same = Judged("a", "pay", Found.SAME)
+    assert text.judged_line(same) == "a\tsame\t"
+    differs = Judged("a", "pay", Found.DIFFERENT, (DIFFERS, DIFFERS), "the rebuild: x")
+    assert text.judged_line(differs) == (
+        "a\tdifferent\tthe rebuild: x; step 3, line 8: "
+        "old 'Total 1.00', new 'Total\\t2.00', and 1 more"
+    )
+    assert data.judged(differs)["differences"] == [data.difference(DIFFERS)] * 2
+
+
+def test_a_score_names_each_verdict_and_an_intent_that_is_missing():
+    assert text.score_line(Score("pay", (4, 1, 2, 3))) == (
+        "pay\tsame 4\tdecided 1\tdifferent 2\tbroken 3"
+    )
+    assert text.score_line(Score("", (1, 0, 0, 0))).startswith("-\t")
+    assert data.score(Score("pay", (4, 1, 2, 3))) == {
+        "intent": "pay",
+        "same": 4,
+        "decided": 1,
+        "different": 2,
+        "broken": 3,
+    }
+
+
+def test_what_could_not_be_judged_is_counted_apart_from_what_passed():
+    verdicts = [Found.SAME, Found.DECIDED, Found.DIFFERENT]
+    assert text.score_of(verdicts) == "passed 2 of 3"
+    assert text.score_of([*verdicts, Found.BROKEN]) == (
+        "passed 2 of 4, and 1 could not be judged"
     )

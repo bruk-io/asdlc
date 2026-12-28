@@ -12,6 +12,7 @@ from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.policies import Policy
+from asdlc.domain.rebuild import PASSES, Difference, Judged, Score, Told, Verdict
 from asdlc.domain.requirements import Progress, Requirement, Standing
 from asdlc.domain.tasks import Intent, Pull, Task
 
@@ -236,3 +237,47 @@ def suite_line(suite: Suite) -> str:
             ",".join(suite.plugins),
         )
     )
+
+
+def _on_one_line(value: str | None) -> str:
+    """Give a line as it can stand in a field; a side that has none says so."""
+    if value is None:
+        return "(none)"
+    return "".join(
+        c if c.isprintable() else c.encode("unicode_escape").decode() for c in value
+    )
+
+
+def difference_line(found: Difference) -> str:
+    old, new = _on_one_line(found.old), _on_one_line(found.new)
+    return f"{found.place}\t{found.line}\t{old}\t{new}"
+
+
+def told_line(found: Told) -> str:
+    return f"{found.place}\t{found.line}\t{_on_one_line(found.text)}"
+
+
+def judged_line(found: Judged) -> str:
+    """Give a case, its verdict and why: what is wrong, then where it first shows."""
+    why = [found.note] if found.note else []
+    if found.differences:
+        first, more = found.differences[0], len(found.differences) - 1
+        why.append(
+            f"{first.place}, line {first.line}: old '{_on_one_line(first.old)}', "
+            f"new '{_on_one_line(first.new)}'{f', and {more} more' if more else ''}"
+        )
+    return f"{found.case}\t{found.verdict}\t{'; '.join(why)}"
+
+
+def score_line(found: Score) -> str:
+    pairs = zip(Verdict, found.counts, strict=True)
+    counted = "\t".join(f"{verdict} {count}" for verdict, count in pairs)
+    return f"{found.intent or '-'}\t{counted}"
+
+
+def score_of(verdicts: Sequence[Verdict]) -> str:
+    """Sum up a run: how many passed, and those that could not be judged apart."""
+    passed = sum(verdict in PASSES for verdict in verdicts)
+    broken = sum(verdict is Verdict.BROKEN for verdict in verdicts)
+    apart = f", and {broken} could not be judged" if broken else ""
+    return f"passed {passed} of {len(verdicts)}{apart}"

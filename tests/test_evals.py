@@ -460,6 +460,7 @@ RUNS = {
         "branch check",
     ),
     "building-a-task": ("task show", "task list", "plan new", "task stop"),
+    "rebuilding-cobol": ("rebuild check", "rebuild show", "rebuild start"),
 }
 
 

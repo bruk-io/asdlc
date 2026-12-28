@@ -107,6 +107,9 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `pre-push`, `revoke`, `write`) | Runs a hook on what it reads from standard input: a Claude Code tool call, or for `pre-push` the refs git names |
 | `asdlc hook new` | A git hook's name (`pre-push`) | Optional: installs a git hook that runs the guard for pushes made by hand |
 | `asdlc eval list`, `eval start`, `eval show` | none; a case's name, or none; none | The cases, a run of them (it spends money), and the pass rate over time |
+| `asdlc rebuild check` | none | Whether each requirement of a rebuild has a case, and each case a requirement. `--cases` |
+| `asdlc rebuild show` | A case's name | How the original and the rebuild differ in one case. `--side old` or `new` prints what that side did, step by step. `--from-record`, `--cases` |
+| `asdlc rebuild start` | A case's name, or none for all | Runs the cases on the original and the rebuild and compares them: [Rebuilding an old program](#rebuilding-an-old-program). `--intent`, `--hidden`, `--record`, `--from-record`, `--cases` |
 | `asdlc measure list`, `measure show` | none; an indicator's name | The course's indicators, and the changes behind one. `--since` |
 | `asdlc version` | none | The version |
 
@@ -116,7 +119,7 @@ Every command takes `-h`, `--json`, `-q` (identifiers only), `-v` (diagnostics o
 
 - **stdout is the result and nothing else.** A check that finds nothing prints nothing.
 - **A list is one record per line, tab-separated,** with no header: `requirement list` prints id, state, title.
-- **`--json` is one array for a list, and one object for `intent show`, `task show`, `requirement show` and `version`.** `measure show` and `eval show` print lists.
+- **`--json` is one array for a list, and one object for `intent show`, `task show`, `requirement show` and `version`.** `measure show`, `eval show` and `rebuild show` print lists.
 
 | Status | Meaning |
 |---|---|
@@ -259,6 +262,7 @@ A skill tells Claude how to run one stage. Each lands with eval cases that judge
 | `generating-a-plan` | Someone asks for the plan of an intent, or how an accepted spec will be built | `plan.md` on `plan/<slug>`, as a pull request: the files that change, steps that say which requirements they deliver, the risks, and the proof for each requirement. It writes nothing until the spec is on `main`, and it never merges. It also revises a plan: on the draft's branch, or on a fresh one from `main` for an accepted plan |
 | `generating-tasks` | Someone asks for the tasks of an intent, or to cut, split or size the work of an accepted plan | `task.md` files on `tasks/<slug>`, as a pull request: a task for each step, each with a size, what it depends on, and enough to build from alone. It cuts nothing until the plan is on `main`, nothing while a step has an open product question, and it never merges |
 | `building-a-task` | Someone asks for a task to be built, or for a task's pull request to be picked up | The task built on `task/<slug>/<task>` through `asdlc task start` and `asdlc task stop`, as a pull request with the output of its checks. A task of size 8 stops after its plan. It never merges |
+| `rebuilding-cobol` | Someone wants a COBOL system, or one program of it, mapped, specified or replaced | The map of the system in its intent's spec, then an intent for each package with the recovered rules as requirements and likely faults as concerns, the cases `asdlc rebuild` runs, and briefs for the builders and a test keeper. It never merges |
 
 The cases are in `plugins/asdlc/evals/`, in the format `claude plugin eval` reads. `just eval` runs them three times each, with the plugin and without it, and writes a report under `plugins/asdlc/evals/results/`. `just eval --tag <skill>` runs one skill's cases. It spends money, so it is not part of `just check`. `just check` does read the cases: it fails when a skill lacks a case where it must act or one where it must stay out, or when a case has no pattern grader.
 
@@ -299,13 +303,38 @@ Both run on your machine and need no CI.
 
 The first full run of this repository's five replayed tasks passed four (80%) on `claude-opus-5-6` and cost $4.23. It is one run of each, so it says little about how much the rate moves.
 
+## Rebuilding an old program
+
+`asdlc rebuild` shows whether a rebuild does what the original does. It types the same keys into both, or gives both the same files, and compares every screen, every file they leave, what they print, a dump of their records and how they end. It was made for COBOL compiled with GnuCOBOL, and anything that starts from a command line and works in a terminal or as a batch job can be judged. It runs no model and costs nothing.
+
+`.asdlc/rebuild.toml` says how each side is run, and each case is a file under `.asdlc/rebuild/cases/`. The skill `rebuilding-cobol` has both formats, and `examples/postage/` is a small system rebuilt this way:
+
+```sh
+uv run asdlc rebuild start --root examples/postage --from-record
+make -C examples/postage/old && uv run asdlc rebuild start --root examples/postage   # needs cobc
+```
+
+| Verdict | Meaning |
+|---|---|
+| `same` | Nothing differs |
+| `decided` | It differs only where the case says so, in a `[[decided]]` with the reason and who decided |
+| `different` | Anything else differs, or a decided difference is not there |
+| `broken` | The original crashed, did not finish or could not be set up, or its recording is missing or of an older case. It is never counted as passed, even when the rebuild does the same |
+
+- **Recordings.** `--record` runs the original twice and, when the two agree, keeps what it did in `<case>.json` beside the case. `--from-record` judges by that, so CI needs neither the original nor a COBOL compiler.
+- **Hidden cases.** `--hidden <folder>` prints how many cases of each intent had each verdict, and names none. It refuses a folder inside the repository. That is all that keeps them hidden: a builder who searches the disk can find them.
+- **Every requirement has a case.** `asdlc rebuild check` names each requirement in force that no case proves, for the intents the settings list. `[without_case]` holds the reason for one that no case can prove.
+- **What is not compared.** Colour, highlighting and where the cursor is. A file that `ignore` in the settings matches.
+- **Waiting for a key.** On Linux, on x86-64 and ARM, the system says when a program sleeps until a key comes, so the next key is typed neither too soon nor late. Elsewhere, such as on macOS, a quarter of a second of silence stands for that: slower, and a program that is silent for longer while it works is typed into too soon.
+- **It is not a sandbox.** Both programs run as you, in a new folder under your temporary folder, with only `HOME`, `USER`, `PATH`, `TMPDIR` and what the settings add. `lpr` and `lp` are stand-ins that keep what is printed.
+
 ## Code
 
 The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff and the Python tests, and not the hooks module's TypeScript tests, which `claude plugin test plugins/asdlc` runs. CI runs what `just check` does, the guard and the manifest checks on each pull request.
 
 ## What is built, and what is not
 
-Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the loop workflow, four templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
+Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the loop workflow, comparing a rebuild with its original, five templates and two worked examples. Six skills, one for each row above, and `allow-merge`, which only a person can load.
 
 Not built yet:
 

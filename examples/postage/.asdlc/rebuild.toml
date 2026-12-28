@@ -1,0 +1,13 @@
+# How `asdlc rebuild` runs the original and the rebuild. ROOT is this folder, and
+# PROGRAM is what a case names.
+intents = [
+    "postage",
+    "takings",
+]
+seconds = 30
+
+[old]
+command = '"$ROOT/old/bin/$PROGRAM"'
+
+[new]
+command = 'python3 "$ROOT/new/parcels.py" "$PROGRAM"'

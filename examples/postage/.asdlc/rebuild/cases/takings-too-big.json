@@ -1,0 +1,13 @@
+{
+ "given": "df7e9b9b90a033a7",
+ "end": "exit 0",
+ "fault": "",
+ "screens": [],
+ "outputs": {
+  "output": "PARCELS 0002\n",
+  "errors": "",
+  "file sent.txt": "20170315H999999900\n20170315H050000250\n",
+  "file takings.txt": "Home        1.50\nAbroad      0.00\n",
+  "printed 1": "Home        1.50\nAbroad      0.00\n"
+ }
+}

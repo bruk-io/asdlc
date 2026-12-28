@@ -1,0 +1,5 @@
+about = "The heaviest parcel abroad, priced after a wrong zone, and not sent"
+proves = ["postage.R3", "postage.R5"]
+program = "postage"
+date = 2017-03-15
+steps = ["1<ENTER>", "9999<ENTER>", "q<ENTER>", "a<ENTER>", "n<ENTER>", "X<ENTER>"]

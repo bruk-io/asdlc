@@ -1,0 +1,9 @@
+about = "Home takings above 999.99 lose what is above it"
+proves = ["takings.R2"]
+program = "takings"
+
+[files]
+"sent.txt" = """
+20170315H999999900
+20170315H050000250
+"""

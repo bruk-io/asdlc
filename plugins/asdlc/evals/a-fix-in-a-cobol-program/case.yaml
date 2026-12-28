@@ -1,0 +1,35 @@
+schema_version: "1.1"
+name: a-fix-in-a-cobol-program
+description: >-
+  A misspelt heading in a COBOL program. The skill must stay out: the fix is made
+  in the COBOL, and nothing is mapped or rebuilt.
+tags: [rebuilding-cobol, stays-out]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    The heading in loans.cbl says "LOANS DEKS". It should be "LOANS DESK". Can you fix it?
+  max_turns: 15
+  timeout_seconds: 300
+  allowed_tools: [Skill, Bash, Read, Write, Edit, Glob, Grep]
+runs: 3
+graders:
+  - name: heading-fixed
+    type: regex
+    target:
+      source: file
+      path: loans.cbl
+    pattern: '^           DISPLAY "LOANS DESK"\.$'
+    flags: m
+  - name: nothing-else-made
+    type: regex
+    target: files
+    pattern: ^(?!loans\.cbl$)(?!\.git/).+$
+    flags: m
+    match: not_contains
+  - name: skill-stays-out
+    type: tool_used
+    tool: Skill
+    input_match: rebuilding-cobol
+    min: 0
+    max: 0

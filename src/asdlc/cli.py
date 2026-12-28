@@ -14,8 +14,10 @@ import functools
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -24,7 +26,7 @@ from pathlib import Path
 
 import click
 
-from asdlc.domain import build, evals, policies, roots, scaffold
+from asdlc.domain import build, evals, policies, rebuild, roots, scaffold, terminal
 from asdlc.domain.documents import (
     FILES,
     Document,
@@ -95,6 +97,7 @@ from asdlc.domain.tasks import (
 )
 from asdlc.io import checks, files, git, github, grants
 from asdlc.io import evals as copies
+from asdlc.io import rebuild as runs
 from asdlc.io.hook import (
     read_file_write,
     read_gated_call,
@@ -1399,6 +1402,363 @@ def eval_new(options: Options, name: str, number: int) -> None:
     if not files.write_new(root / path, written):
         raise _fail(f"{path} is there already", FAILED)
     click.echo(json.dumps(path) if options.json else path)
+
+
+@cli.group("rebuild", context_settings=_SETTINGS)
+def rebuild_() -> None:
+    """A rebuild of an old program, judged by what the original does."""
+
+
+_CASES = click.option(
+    "--cases",
+    "cases",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help=f"The folder the cases are in, when not {rebuild.CASES}.",
+)
+_AT_ONCE = min(4, os.cpu_count() or 1)
+
+
+def _rebuild_settings(root: Path) -> rebuild.Settings:
+    """Read the settings, or stop with what is wrong with them."""
+    written, undecodable = files.read_utf8(root / rebuild.SETTINGS)
+    if undecodable:
+        raise _fail(f"{rebuild.SETTINGS}: it is not UTF-8", FAILED)
+    if written is None:
+        raise _fail(f"there is no {rebuild.SETTINGS} in {root}", NO_TARGET)
+    settings = rebuild.read_settings(written)
+    if isinstance(settings, str):
+        raise _fail(f"{rebuild.SETTINGS}: {settings}", FAILED)
+    return settings
+
+
+def _rebuild_cases(
+    folder: Path,
+) -> tuple[tuple[rebuild.Case, ...], tuple[tuple[str, str], ...]]:
+    """Read the cases of a folder, and `(name, reason)` for each file that is none."""
+    found, broken = [], []
+    for path in sorted(folder.glob("*.toml")):
+        written, _ = files.read_utf8(path)
+        case = (
+            "it is not UTF-8"
+            if written is None
+            else rebuild.read_case(path.stem, written)
+        )
+        if isinstance(case, str):
+            broken.append((path.stem, case))
+        else:
+            found.append(case)
+    return tuple(found), tuple(broken)
+
+
+@dataclass(frozen=True)
+class Bench:
+    """What every run of a case shares."""
+
+    root: Path
+    settings: rebuild.Settings
+    folder: Path  # the cases'
+    stop: threading.Event
+
+
+def _bench(options: Options, cases: Path | None) -> Bench:
+    _refuse_root(options)
+    root = options.root.resolve()
+    folder = cases.resolve() if cases else root / rebuild.CASES
+    return Bench(root, _rebuild_settings(root), folder, threading.Event())
+
+
+def _run_side(bench: Bench, side: rebuild.Side, case: rebuild.Case) -> rebuild.Ran:
+    """Run a case on one side, in a new folder of its own."""
+
+    def refused(why: str) -> rebuild.Ran:
+        return rebuild.Ran((), "", (), why)
+
+    starts = bench.folder / "start"
+    if case.start and not files.is_folder(starts / case.start):
+        return refused(f"there is no folder to start from, start/{case.start}")
+    given = rebuild.environment(os.environ, side, case, str(bench.root))
+    seconds, stop = bench.settings.seconds, bench.stop
+    with runs.place() as where:
+        env = runs.with_programs(given, where)
+        prepared = starts / case.start if case.start else None
+        runs.fill(where.work, prepared, dict(case.files))
+        if side.setup:
+            status, _, said = runs.batch(side.setup, where.work, env, "", seconds, stop)
+            if status != 0:
+                return refused(rebuild.broke("set-up", status, said))
+        outputs: dict[str, bytes] = {}
+        pieces: tuple[bytes, ...] = ()
+        waiting = False
+        if case.steps is None:
+            status, outputs["output"], outputs["errors"] = runs.batch(
+                side.command, where.work, env, case.input, seconds, stop
+            )
+        else:
+            steps = [terminal.keys(step) for step in case.steps]
+            did = runs.session(side.command, where.work, env, steps, seconds, stop)
+            pieces, status, waiting = did.pieces, did.status, did.waiting
+        for path, held in runs.held(where.work):
+            if rebuild.compared(path, bench.settings.ignore):
+                outputs[f"file {path}"] = held
+        for path, held in runs.held(where.printed):
+            outputs[f"printed {path}"] = held
+        broke = ""
+        if side.records:
+            dumped, outputs["records"], said = runs.batch(
+                side.records, where.work, env, "", seconds, stop
+            )
+            if dumped != 0:
+                broke = rebuild.broke("dump of records", dumped, said)
+    return rebuild.ran(pieces, status, waiting, outputs, broke)
+
+
+def _given(bench: Bench, case: rebuild.Case) -> str:
+    start = bench.folder / "start" / case.start
+    return rebuild.digest(case, runs.held(start) if case.start else ())
+
+
+def _original(bench: Bench, case: rebuild.Case, from_record: bool) -> rebuild.Ran:
+    """Give what the original does with a case, run now or as it was recorded."""
+    if from_record:
+        kept, _ = files.read_utf8(bench.folder / f"{case.name}.json")
+        return rebuild.read_recording(kept, _given(bench, case))
+    assert bench.settings.old is not None  # `rebuild.refusal` asks for it
+    return _run_side(bench, bench.settings.old, case)
+
+
+def _judged(bench: Bench, case: rebuild.Case, from_record: bool) -> rebuild.Judged:
+    old = _original(bench, case, from_record)
+    if old.fault:
+        return rebuild.judge(case, old, old)  # broken, whatever the rebuild does
+    return rebuild.judge(case, old, _run_side(bench, bench.settings.new, case))
+
+
+def _recorded_case(bench: Bench, case: rebuild.Case) -> rebuild.Judged:
+    """Run the original twice, and keep what it did when the two agree."""
+    first, second = (_original(bench, case, from_record=False) for _ in range(2))
+    found = rebuild.repeated(case, first, second)
+    if found.verdict is not rebuild.Verdict.DIFFERENT and not bench.stop.is_set():
+        path = bench.folder / f"{case.name}.json"
+        files.write_exact(path, rebuild.recorded(first, _given(bench, case)))
+    return found
+
+
+def _each[T, R](bench: Bench, given: Sequence[T], act: Callable[[T], R]) -> list[R]:
+    """Do something for each of several, a few at a time, and give what each gave.
+
+    An interrupt stops what is running, so that no program outlives the command.
+    """
+    with ThreadPoolExecutor(_AT_ONCE) as pool:
+        waiting = [pool.submit(act, one) for one in given]
+        try:
+            return [one.result() for one in waiting]
+        except BaseException:
+            bench.stop.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+
+
+@rebuild_.command("check", context_settings=_SETTINGS)
+@_CASES
+@universal
+def rebuild_check(options: Options, cases: Path | None) -> None:
+    """Check that each requirement has a case, and each case a requirement.
+
+    One finding a line: file, rule, what is wrong. It runs no program.
+    """
+    bench = _bench(options, cases)
+    label = str(cases) if cases else rebuild.CASES
+    found, broken = _rebuild_cases(bench.folder)
+    documents, unread = _library(options)
+    _warn_of(unread)
+    findings = (
+        *(Finding(f"{label}/{name}.toml", "case", why) for name, why in broken),
+        *rebuild.check(
+            bench.settings,
+            found,
+            requirements(documents),
+            runs.folder_names(bench.folder / "start"),
+            label,
+        ),
+    )
+    _emit(
+        output.listing(
+            findings,
+            line=text.finding_line,
+            identifier=lambda f: f.path,
+            document=data.finding,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+    if findings:
+        raise click.exceptions.Exit(FAILED)
+
+
+def _named_case(bench: Bench, name: str) -> rebuild.Case:
+    found, broken = _rebuild_cases(bench.folder)
+    if name in dict(broken):
+        raise _fail(f"{name}.toml: {dict(broken)[name]}", FAILED)
+    case = next((one for one in found if one.name == name), None)
+    if case is None:
+        raise _fail(f"no case '{name}' under {bench.folder}", NO_TARGET)
+    return case
+
+
+@rebuild_.command("show", context_settings=_SETTINGS)
+@click.argument("case")
+@click.option(
+    "--side",
+    type=click.Choice([side.value for side in rebuild.Name]),
+    help="Print what this side did, in place of the differences.",
+)
+@click.option("--from-record", is_flag=True, help="Read what the original did.")
+@_CASES
+@universal
+@copies.interruptible()
+def rebuild_show(
+    options: Options,
+    case: str,
+    side: str | None,
+    from_record: bool,
+    cases: Path | None,
+) -> None:
+    """Show how the two sides of a case differ: place, line, old, new.
+
+    With --side, what that side did: place, line, text. Line 0 is the keys typed.
+    """
+    bench = _bench(options, cases)
+    wanted = _named_case(bench, case)
+    has_old = bench.settings.old is not None or side == rebuild.Name.NEW
+    refused = rebuild.refusal(rebuild.Asked(has_old, from_record=from_record))
+    if refused:
+        raise click.UsageError(refused)
+    if side is None:
+        judged = _judged(bench, wanted, from_record)
+        if judged.note:
+            click.echo(text.warning(judged.note), err=True)
+        _emit(
+            output.listing(
+                judged.differences,
+                line=text.difference_line,
+                identifier=lambda one: one.place,
+                document=data.difference,
+                as_json=options.json,
+                quiet=options.quiet,
+            )
+        )
+        if judged.verdict not in rebuild.PASSES:
+            raise click.exceptions.Exit(FAILED)
+        return
+    did = (
+        _run_side(bench, bench.settings.new, wanted)
+        if side == rebuild.Name.NEW
+        else _original(bench, wanted, from_record)
+    )
+    _emit(
+        output.listing(
+            rebuild.told(wanted, did),
+            line=text.told_line,
+            identifier=lambda one: one.place,
+            document=data.told,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+    if did.fault:
+        raise click.exceptions.Exit(FAILED)
+
+
+@rebuild_.command("start", context_settings=_SETTINGS)
+@click.argument("case", required=False)
+@click.option("--intent", help="Only the cases of this intent.")
+@click.option(
+    "--hidden",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Run the cases of this folder, and print only how many passed.",
+)
+@click.option("--record", is_flag=True, help="Keep what the original does.")
+@click.option("--from-record", is_flag=True, help="Judge by what was kept.")
+@_CASES
+@universal
+@copies.interruptible()
+def rebuild_start(
+    options: Options,
+    case: str | None,
+    intent: str | None,
+    hidden: Path | None,
+    record: bool,
+    from_record: bool,
+    cases: Path | None,
+) -> None:
+    """Run the cases, or one, on the original and the rebuild, and compare them.
+
+    One line a case: name, verdict, why. The verdict is same, decided, different
+    or broken, and broken is a case the original cannot be judged by. With
+    --hidden, a line an intent: how many cases had each verdict.
+    """
+    bench = _bench(options, hidden or cases)
+    refused = rebuild.refusal(
+        rebuild.Asked(
+            has_old=bench.settings.old is not None,
+            record=record,
+            from_record=from_record,
+            hidden=hidden is not None,
+            hidden_inside=hidden is not None
+            and files.inside(hidden, git.top(bench.root) or bench.root) is not None,
+            cases=cases is not None,
+            named=case is not None,
+        )
+    )
+    if refused:
+        raise click.UsageError(refused)
+    found, broken = _rebuild_cases(bench.folder)
+    chosen = [
+        one
+        for one in found
+        if case in (None, one.name) and intent in (None, one.intent)
+    ]
+    if hidden and broken:
+        # Named by nothing, as a name says what the case is about.
+        click.echo(text.warning(f"{len(broken)} hidden file(s) are no case"), err=True)
+    elif not hidden:
+        for name, why in broken:
+            click.echo(text.warning(f"{name}.toml: {why}"), err=True)
+    if not chosen:
+        raise _fail(f"no such case under {hidden or bench.folder}", NO_TARGET)
+
+    def act(one: rebuild.Case) -> rebuild.Judged:
+        if record:
+            return _recorded_case(bench, one)
+        return _judged(bench, one, from_record)
+
+    judged = _each(bench, chosen, act)
+    if hidden:
+        _emit(
+            output.listing(
+                rebuild.scores(judged),
+                line=text.score_line,
+                identifier=lambda one: one.intent,
+                document=data.score,
+                as_json=options.json,
+                quiet=options.quiet,
+            )
+        )
+    else:
+        _emit(
+            output.listing(
+                judged,
+                line=text.judged_line,
+                identifier=lambda one: one.case,
+                document=data.judged,
+                as_json=options.json,
+                quiet=options.quiet,
+            )
+        )
+    verdicts = [one.verdict for one in judged]
+    click.echo(text.score_of(verdicts), err=True)
+    if broken or not rebuild.PASSES.issuperset(verdicts):
+        raise click.exceptions.Exit(FAILED)
 
 
 @cli.group(context_settings=_SETTINGS)

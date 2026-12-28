@@ -1,0 +1,15 @@
+about = "Two parcels at home, one of just 500 grams and one a gram over"
+proves = ["postage.R1", "postage.R3", "postage.R4", "postage.R5"]
+program = "postage"
+date = 2017-03-15
+steps = [
+    "1<ENTER>",
+    "0500<ENTER>",
+    "h<ENTER>",
+    "y<ENTER>",
+    "1<ENTER>",
+    "0501<ENTER>",
+    "H<ENTER>",
+    "Y<ENTER>",
+    "x<ENTER>",
+]

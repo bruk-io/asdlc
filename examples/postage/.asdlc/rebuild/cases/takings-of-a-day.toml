@@ -1,0 +1,10 @@
+about = "Parcels of both zones are counted, added up and printed"
+proves = ["takings.R1", "takings.R3"]
+program = "takings"
+
+[files]
+"sent.txt" = """
+20170315H050000250
+20170315A999912375
+20170315H125000530
+"""

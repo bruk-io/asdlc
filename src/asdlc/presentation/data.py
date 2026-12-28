@@ -7,6 +7,7 @@ from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure
 from asdlc.domain.policies import Policy
+from asdlc.domain.rebuild import Difference, Judged, Score, Told, Verdict
 from asdlc.domain.requirements import Requirement
 from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
@@ -128,3 +129,31 @@ def suite(found: Suite) -> dict[str, object]:
         "models": list(found.models),
         "plugin_versions": list(found.plugins),
     }
+
+
+def difference(found: Difference) -> dict[str, object]:
+    return {
+        "place": found.place,
+        "line": found.line,
+        "old": found.old,
+        "new": found.new,
+    }
+
+
+def told(found: Told) -> dict[str, object]:
+    return {"place": found.place, "line": found.line, "text": found.text}
+
+
+def judged(found: Judged) -> dict[str, object]:
+    return {
+        "case": found.case,
+        "intent": found.intent,
+        "verdict": found.verdict,
+        "note": found.note,
+        "differences": [difference(one) for one in found.differences],
+    }
+
+
+def score(found: Score) -> dict[str, object]:
+    counts = zip(Verdict, found.counts, strict=True)
+    return {"intent": found.intent, **{verdict.value: n for verdict, n in counts}}

@@ -1,0 +1,21 @@
+about = "A weight typed over the zeros, with a letter, too many digits, Escape and Backspace"
+proves = ["postage.R2"]
+program = "postage"
+date = 2017-03-15
+steps = [
+    "1<ENTER>",
+    "a",
+    "125",
+    "<ENTER>",
+    "<ESC>",
+    "h<ENTER>",
+    "<ESC>",
+    "<ENTER>",
+    "1<ENTER>",
+    "12579",
+    "<BS>",
+    "<ENTER>",
+    "a<ENTER>",
+    "y<ENTER>",
+    "X<ENTER>",
+]

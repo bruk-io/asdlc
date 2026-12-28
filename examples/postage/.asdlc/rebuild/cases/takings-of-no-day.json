@@ -1,0 +1,12 @@
+{
+ "given": "b86409a8f211aab4",
+ "end": "exit 4",
+ "fault": "",
+ "screens": [],
+ "outputs": {
+  "output": "PARCELS 0000\n",
+  "errors": "",
+  "file takings.txt": "Home        0.00\nAbroad      0.00\n",
+  "printed 1": "Home        0.00\nAbroad      0.00\n"
+ }
+}

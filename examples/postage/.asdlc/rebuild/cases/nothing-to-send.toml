@@ -1,0 +1,5 @@
+about = "A wrong choice, and a parcel with no weight"
+proves = ["postage.R1", "postage.R5"]
+program = "postage"
+date = 2017-03-15
+steps = ["7<ENTER>", "<ENTER>", "1<ENTER>", "<ENTER>", "x<ENTER>"]
