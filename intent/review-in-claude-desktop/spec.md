@@ -1,6 +1,6 @@
 ---
 kind: spec
-policies: []
+policies: [claudecode-authoring:authoring-hooks, claudecode-authoring:authoring-memory, claudecode-authoring:choosing-extension-types]
 ---
 # Spec: Review intents and other asdlc documents in Claude Desktop
 
@@ -52,6 +52,8 @@ The reason is a comment on the pull request. The item reads as sent back until i
 
 ### R15: In Claude Code, an `asdlc` command that merges an item is refused without a person's grant, as `gh pr merge` is
 
+It is also refused when the hook that judges it cannot run.
+
 ### R16: Nothing a document or a comment holds can run as code in the view, load anything from the network, or press a button
 
 ### R17: The app learns of documents and changes them only by running `asdlc`
@@ -81,7 +83,7 @@ A request that is not signed in as the one GitHub account the deployment names g
 | `asdlc branch list` | lists the items (R1) |
 | `asdlc branch show <branch>` | gives an item's documents, commit, changes from `main`, findings, checks and comments (R2, R5, R10) |
 | `asdlc document show <path>` | gives a document on `main` (R3) |
-| `asdlc branch set <branch> --accepted --commit <sha>` | merges the item when its branch is still at that commit (R8, R9, R10) |
+| `asdlc branch set <branch> --merged --commit <sha>` | merges the item when its branch is still at that commit (R8, R9, R10) |
 | `asdlc branch set <branch> --message <text>`, with `--sent-back` to send it back | comments (R11, R12) |
 
 - The two `show` commands give the text with its marks and links worked out: where each starts and ends, its kind, and what it points at (R4, R6, R7). `src/asdlc/domain/marks.py` (new) works them out, using the headings and properties `src/asdlc/domain/documents.py` already parses and its `fences`. So the view holds no rules about documents.
@@ -89,11 +91,11 @@ A request that is not signed in as the one GitHub account the deployment names g
 - `src/asdlc/io/github.py` gains one pull request in full, its comments, and the merge. They use REST, as listing does, so they work where GraphQL is blocked. The merge sends the commit, and GitHub refuses when the branch has moved (R9). It makes a merge commit, which is what `src/asdlc/domain/tasks.py` reads to tell what is merged. Comments go through the `comment` that is there.
 - Documents are read from git's refs after a fetch, as `document_texts_at` in `src/asdlc/io/git.py` does, never by switching branch (R18).
 - Sending back is a comment whose last line names the commit, `asdlc: sent back <sha>`. It is not a GitHub "request changes" review, because GitHub does not let the account that opened a pull request review it that way, and agents open them under the owner's account. It does not make the pull request a draft either, because only GraphQL can.
-- `src/asdlc/domain/merge.py` reads `asdlc branch set` with `--accepted` as a merge, so the gate in front of Claude's Bash commands refuses it without a grant (R15).
+- `src/asdlc/domain/merge.py` reads `asdlc branch set` with `--merged` as a merge, so the gate in front of Claude's Bash commands refuses it without a grant (R15). The flag holds the word `merge` on purpose: when the gate cannot run `asdlc`, `plugins/asdlc/scripts/run-gate` refuses only a command in which it finds `merge`, `push` or the like, and would let an `--accepted` through. No hook is added and `hooks.json` does not change.
 
-*The app.* `apps/review/` (new), a Python package of its own with the MCP Python SDK (`mcp`), which supports Python 3.15. It is separate because click is the only runtime dependency `asdlc` may have. It runs `asdlc` as a program and imports nothing from it.
+*The app.* It is an MCP server because it has to draw in Claude Desktop, where there is no shell. Claude Code goes on using the `asdlc` command and needs no server. `apps/review/` (new), a Python package of its own with the MCP Python SDK (`mcp`), which supports Python 3.15. It is separate because click is the only runtime dependency `asdlc` may have. It runs `asdlc` as a program and imports nothing from it.
 
-- Tools Claude can see: one that opens the app on the list or on an item, one that gives the list as text, and one that gives a document as text. Each answers in text too (R14).
+- Tools Claude can see: one that opens the app on the list or on an item, one that gives the list as text, and one that gives a document as text. Each answers in text too (R14), and with one list or one document at a time, so an answer stays small.
 - Tools only the view can call: accept, comment and send back, marked `visibility: ["app"]`. The MCP Apps specification says a host must not put such a tool in the agent's list. The server also refuses them when the client has not said it supports MCP Apps (R13, R14).
 - The view is one HTML file with its script and styles inside it, built from TypeScript with `@modelcontextprotocol/ext-apps`. The specification's default policy for a view allows no network, and the app asks for nothing wider (R16). Every piece of a document is set as text, never as HTML, and HTML written in a document is shown as it is written. Links to GitHub are opened by asking Claude Desktop to (R7).
 - On the owner's machine Claude Desktop starts it over stdio, with the path of a checkout. `asdlc` uses the owner's own `git` and `gh` sign-in (R8, R19).
@@ -101,7 +103,7 @@ A request that is not signed in as the one GitHub account the deployment names g
 
 *Deployed.* A container holding the app, `asdlc`, `git` and `gh`, which clones the repository when it starts and keeps nothing that is not on GitHub. It speaks Streamable HTTP. On Cloudflare that is a Cloudflare Container with a Worker in front. The app cannot run in a Worker alone: `asdlc` starts `git` and `gh` as programs and needs Python 3.15, and Python Workers run on Pyodide, at 3.14 at the newest. Sign-in is OAuth with GitHub, and only the account the deployment names is let in (R22). Merges use that person's own token, limited to the repository and kept as a secret of the deployment.
 
-**Checks.** Decisions get unit tests in `tests/domain`, commands get tests in `tests/`, and the app gets tests of its own against a stand-in `asdlc`. CI runs them all and checks that the built view matches its source. `README.md` says how to set the app up, and `CLAUDE.md` gains its layout and commands.
+**Checks.** Decisions get unit tests in `tests/domain`, commands get tests in `tests/`, and the app gets tests of its own against a stand-in `asdlc`. CI runs them all and checks that the built view matches its source. `README.md` says how to set the app up, and `apps/review/README.md` (new) how it is laid out. `CLAUDE.md` gains one line, the command that checks the app, and nothing that can be read from the code.
 
 ## How each constraint in the intent is met
 
@@ -157,8 +159,3 @@ The app leaves the reason on the pull request and starts no agent. A session tha
 - owner: Bruk Habtu
 
 Claude reaches a remote server from Anthropic's cloud, so the deployment needs a public address, and it holds a token that can merge. R22 is what protects it. Proposed: a token limited to the one repository, a review of the sign-in before the first deployment, and Cloudflare Containers as the first target, which needs a paid Workers plan. The owner can name another host when that milestone starts.
-
-### C7: The policies in use could not be read
-- owner: Bruk Habtu
-
-`asdlc policy list` names eight, and the plugin that holds them was not installed in the session that wrote this, so none was applied: `claudecode-authoring:authoring-agents`, `claudecode-authoring:authoring-hooks`, `claudecode-authoring:authoring-memory`, `claudecode-authoring:authoring-mods`, `claudecode-authoring:authoring-rules`, `claudecode-authoring:authoring-skills`, `claudecode-authoring:choosing-extension-types` and `claudecode-authoring:wrapping-api-calls`. Bruk Habtu is the declared owner of each. Proposed: read them against this spec in a session that has the plugin before the plan is written.
