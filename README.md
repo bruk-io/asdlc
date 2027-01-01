@@ -6,6 +6,8 @@ Anthropic's [AI-native SDLC playbook](https://academy.claude.com/courses/ai-nati
 
 An intent, its spec, its plan and its tasks are Markdown files in the repository. Each is added by a pull request and accepted by a person merging it. Nothing stores a status: draft, accepted, replaced and built are all read from the files and from git.
 
+To change asdlc itself, start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Quickstart
 
 From installing to a first change and a first measurement. Before the first step, have:
@@ -143,6 +145,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `pre-push`, `revoke`, `write`) | Runs a hook on what it reads from standard input: a Claude Code tool call, or for `pre-push` the refs git names |
 | `asdlc hook new` | A git hook's name (`pre-push`) | Optional: installs a git hook that runs the guard for pushes made by hand |
 | `asdlc eval list`, `eval start`, `eval show` | none; a case's name, or none; none | The cases, a run of them (it spends money), and the pass rate over time |
+| `asdlc eval new` | The new case's name | Drafts a case from a merged pull request, for a person to read over. `--pr` |
 | `asdlc measure list`, `measure show` | none; an indicator's name | The course's indicators, and the changes behind one. `--since` |
 | `asdlc version` | none | The version |
 
@@ -340,19 +343,13 @@ Both run on your machine and need no CI.
 
 The first full run of this repository's five replayed tasks passed four (80%) on `claude-opus-5-6` and cost $4.23. It is one run of each, so it says little about how much the rate moves.
 
-## Code
+## Contributing
 
-The repository is a marketplace. `plugins/asdlc/` is the plugin it lists: its manifest, skills, hooks, the script that installs `asdlc` when a session starts, and the hooks module behind `/asdlc`, with its types. `src/asdlc/` is a Python package in three layers: `domain` decides, `io` reads and writes files, git and GitHub, and `presentation` words the answer. `domain` and `io` import nothing from each other. `cli.py` is the app layer that joins them, and a test fails if any other module does. `just check` runs `asdlc document check` on the example, formatting, ruff, mypy in strict mode over `src/` and the Python tests, and not the hooks module's TypeScript tests, which `claude plugin test plugins/asdlc` runs. CI runs what `just check` does, the guard, the manifest checks and those TypeScript tests on each pull request.
-
-This repository declares the authoring plugin's skills as its own policies, in `.asdlc/policies.md`, and `.claude/settings.json` names the marketplace they come from and enables the plugin. Enabling it does not install it: each contributor runs this once, in their checkout, and starts a new session. Until then a spec written here says which policies could not be read.
-
-```
-claude plugin install claudecode-authoring@knowhere --scope project
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to set up a clone, make a change, check it and get it reviewed. [CLAUDE.md](CLAUDE.md) has the layout of the code and its conventions.
 
 ## What is built, and what is not
 
-Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the loop workflow, four templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
+Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the loop workflow, five templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
 
 Not built yet:
 
