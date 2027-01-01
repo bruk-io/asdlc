@@ -2,6 +2,8 @@
 
 A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. It is built on one rule: a document is accepted when it is on `main`.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) says how a change is set up, made, checked and merged here, and [REVIEW.md](REVIEW.md) holds the rules a review applies.
+
 ## Commands
 
 - `just check` - `asdlc document check` on the example, formatting, ruff, mypy in strict mode over `src/` and every Python test. It does not run the hooks module's TypeScript tests. Exits non-zero on any failure. Run it before saying any change is done, and paste its result. It runs the tests in parallel, on up to eight workers.
