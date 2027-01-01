@@ -48,11 +48,15 @@ It is told what to change and nothing about how this repository works.
 
 It says so before the first step of making a change, and says which `asdlc` command does each step.
 
+### R15: `CONTRIBUTING.md` says that a contributor needs push access to this repository
+
+Decided by Bruk. `asdlc task start` pushes a branch to `origin`, so the process cannot be followed from a fork.
+
 ## Design
 
 **`CONTRIBUTING.md` (new).** Four sections, in the order a contributor needs them: set up, make a change, check it, get it reviewed. It links to what is written elsewhere and does not repeat it. The layout, the conventions, the command's grammar and when to run evals stay in `CLAUDE.md`. The rules of a review stay in `REVIEW.md`.
 
-- **Set up.** The programs are `git`, `uv`, `just`, `gh` and Claude Code. uv fetches Python 3.15. The tests of the loop workflow also need `node` and `jq`, and are skipped without them. The step that installs the `claudecode-authoring` plugin moves here from the README's `## Code`.
+- **Set up.** It opens with the push access R15 asks for. The programs are `git`, `uv`, `just`, `gh` and Claude Code. uv fetches Python 3.15. The tests of the loop workflow also need `node` and `jq`, and are skipped without them. The step that installs the `claudecode-authoring` plugin moves here from the README's `## Code`.
 - **Make a change.** It opens with the rule in R14: an intent, its spec, its plan and its tasks are each merged before what builds on them, and `asdlc` makes each document and its branch. Then it walks one change through, from `asdlc intent new` to `asdlc task stop`, and says when a small intent is built on `change/<slug>` instead. The branches are the ones `rule` and `prerequisite` in `src/asdlc/domain/guard.py` know. A branch they do not name, such as `fix/<name>`, may change anything except the asdlc documents. It is for a small fix, which the process itself lets through with no document, and `asdlc branch check` still judges it.
 - **Check it.** The list comes from `.github/workflows/ci.yml` and the `justfile`. CI runs four things that `just check` does not: `asdlc document check` on this repository's own documents, `asdlc branch check`, `claude plugin validate` on the marketplace and on the plugin, and `claude plugin test plugins/asdlc`.
 - **Get it reviewed.** The ruleset on `main` requires a pull request, the CI check named `check`, and a branch that is up to date with `main`. It requires no approval. A person merges, with a merge commit, which is the only kind the repository's settings allow.
@@ -98,8 +102,3 @@ In the cloud container this spec was written in, `just check` on `main` failed 4
 - owner: Bruk Habtu
 
 `pull-request-review.R10` has `CLAUDE.md` say when a pull request is reviewed, and its task is not built. Proposal: `CONTRIBUTING.md` says what a review applies and who merges, and leaves the timing to that task.
-
-### C5: Nobody has said whether people without push access can contribute
-- owner: Bruk Habtu
-
-The repository is public, and every recent pull request came from its owner. `asdlc task start` pushes a branch to `origin`, which a contributor working from a fork cannot do in this repository. Proposal: the docs are written for someone who can push here, and say so.
