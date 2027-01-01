@@ -139,7 +139,7 @@ def open_pulls(root: Path) -> tuple[PullRow, ...] | None:
 
 
 def _link(answer: str) -> str:
-    """Read the link from the pull request REST gave back; empty when there is none."""
+    """Read the link from the one thing REST gave back; empty when there is none."""
     try:
         opened = json.loads(answer)
     except ValueError:
@@ -274,6 +274,32 @@ def merged_pull(root: Path, number: int) -> tuple[str, str, str, str] | None:
         _field(row, "body"),
         merge,
     )
+
+
+def page(root: Path) -> str | None:
+    """Give the address of the repository's page; None when GitHub did not say."""
+    answer = _answer(root, "api", "repos/{owner}/{repo}")
+    return None if answer is None else _link(answer) or None
+
+
+def _pull_page(root: Path, number: int) -> str | None:
+    """Give a pull request's page; empty when there is none, None when not known."""
+    ran = _run(root, "api", f"{_PULLS}/{number}")
+    if ran.ok:
+        return _link(ran.out) or None
+    return "" if _NOT_FOUND.search(ran.err) else None
+
+
+def pull_pages(root: Path, numbers: Iterable[int]) -> dict[int, str | None]:
+    """Give the page of each pull request named by its number.
+
+    It is empty for a number that is no pull request's, and None for one GitHub
+    did not answer for.
+    """
+    asked = sorted(numbers)
+    with ThreadPoolExecutor(_AT_ONCE) as pool:
+        read = list(pool.map(lambda number: _pull_page(root, number), asked))
+    return dict(zip(asked, read, strict=True))
 
 
 # One thing on a timeline: GitHub's name for it, when, who, a commit's id,

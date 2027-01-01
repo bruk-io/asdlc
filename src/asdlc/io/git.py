@@ -382,6 +382,16 @@ def documents_on(root: Path, ref: str) -> frozenset[str]:
     return frozenset(_names(done.stdout)) if done.returncode == 0 else frozenset()
 
 
+def paths_on(root: Path, ref: str) -> frozenset[str]:
+    """List every file at a ref, by its path from the repository's root."""
+    done = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "--full-tree", "--name-only", "-z"]
+        + [ref],
+        capture_output=True,
+    )
+    return frozenset(_names(done.stdout)) if done.returncode == 0 else frozenset()
+
+
 def paths_held(root: Path) -> frozenset[str] | None:
     """List the paths under `intent/` and `.asdlc/` that commits have held.
 

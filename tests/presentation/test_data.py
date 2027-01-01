@@ -1,6 +1,8 @@
 """The `--json` shapes: a field renamed or dropped is seen here."""
 
+from asdlc.domain.documents import parse
 from asdlc.domain.evals import Case, Outcome, Result, Suite
+from asdlc.domain.marks import Sort, Span, Target
 from asdlc.domain.measures import Change
 from asdlc.presentation import data
 
@@ -58,3 +60,34 @@ def test_the_shapes_of_what_task_start_and_stop_made():
         "pull_request": "url",
     }
     assert data.stopped("url", "draft") == {"pull_request": "url", "outcome": "draft"}
+
+
+def test_the_shape_of_a_document_with_its_marks_and_links():
+    path, text = "intent/claims/tasks/01-a/task.md", "# Task: the title\n"
+    document, _ = parse(path, text)
+    assert document is not None
+    link = Span(2, 6, Sort.REQUIREMENT, Target("intent/claims/spec.md", "R1"))
+
+    found = data.document_in_full(document, text, [Span(0, 1, Sort.PROPERTY), link])
+
+    assert found == {
+        "path": path,
+        "kind": "task",
+        "intent": "claims",
+        "task": "01-a",
+        "title": "the title",
+        "text": text,
+        "spans": [
+            {"start": 0, "end": 1, "kind": "property", "target": None},
+            {
+                "start": 2,
+                "end": 6,
+                "kind": "requirement",
+                "target": {
+                    "document": "intent/claims/spec.md",
+                    "heading": "R1",
+                    "url": None,
+                },
+            },
+        ],
+    }
