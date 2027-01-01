@@ -42,12 +42,16 @@ To take it away, remove `asdlc-trial` from the file and restart Claude Desktop.
 
 ## What the trial found
 
-Not run yet.
+Run by the owner on 2027-01-01, on macOS 27.0.1. The version was read just before the restart in step 3.
 
 | | |
 |---|---|
-| Version of Claude Desktop | |
-| Does the view show? | |
-| Does the button reach the second tool? | |
-| When asked to call the second tool itself, does Claude lack it? | |
-| Does a link opened from the view open in the browser? | |
+| Version of Claude Desktop | 20.12914.0 |
+| Does the view show? | Yes |
+| Does the button reach the second tool? | Yes: "The server answered press 1 at 13:46:47" |
+| When asked to call the second tool itself, does Claude lack it? | Yes: it was offered `open_trial` and nothing else |
+| Does a link opened from the view open in the browser? | Yes |
+
+The view showed without any change to the server, so the spec stands as it is.
+
+One thing to build for: Claude Desktop ran two copies of the server, and the log that had the press did not have the call that opened the view. So a press may reach another copy than the one Claude spoke to. Keep nothing in the server's memory that one leaves for the other.
