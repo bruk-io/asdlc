@@ -285,10 +285,9 @@ def remote(remote_template: Path, tmp_path_factory: pytest.TempPathFactory) -> P
 
 
 # A stand-in for `gh`, as a shell script: it answers the calls asdlc makes and no
-# others. Those are three REST calls through `gh api`, one that lists the open pull
-# requests, one that opens one and one that comments on one, and `pr ready`. It
-# is plain sh with sed, grep and sort, so that a copy can go into an eval case's
-# scaffold, where no Python can be started.
+# others. Those are `pr ready` and REST calls through `gh api`, each named where the
+# script names its call. It is plain sh with sed, grep and sort, so that a copy can go
+# into an eval case's scaffold, where no Python can be started.
 GH_STAND_IN = r"""#!/bin/sh
 # A stand-in for gh. Its files are beside it:
 #   pulls.json  the open pull requests, as a JSON array with one row to a line,
@@ -298,8 +297,9 @@ GH_STAND_IN = r"""#!/bin/sh
 #   intent.json what a repository's main holds at intent; with no such file,
 #               the answer is a 404
 #   main.json   a repository's main branch; with no such file, a 404
-#   fail        when it holds the name of a call (list, create, comment, ready,
-#               intent or main), that call fails
+#   comments-N.json  the comments on pull request N; with no such file, none
+#   fail        when it holds the name of a call (list, comments, create,
+#               comment, ready, intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
 *) here=. ;;
@@ -385,6 +385,11 @@ if [ "$1" = api ]; then
     done
     case "$method $path" in
     "GET $route?state=open&per_page=100") call=list ;;
+    "GET ${route%/pulls}/issues/"*"/comments?per_page=100")
+        call=comments
+        number=${path%/comments*}
+        number=${number##*/}
+        ;;
     "GET repos/"*"/contents/intent?ref=main") call=intent ;;
     "GET repos/"*"/branches/main") call=main ;;
     "POST $route") call=create ;;
@@ -412,6 +417,13 @@ fi
 case "$call" in
 list)
     cat "$pulls"
+    ;;
+comments)
+    if [ -f "$here/comments-$number.json" ]; then
+        cat "$here/comments-$number.json"
+    else
+        echo '[]'
+    fi
     ;;
 intent | main)
     if [ ! -f "$here/$call.json" ]; then
@@ -467,6 +479,38 @@ def pull_row(branch: str, number: int, draft: bool = False) -> dict[str, object]
     """Give an open pull request as GitHub's REST API gives one, in part."""
     link = f"https://example.invalid/pull/{number}"
     return {"head": {"ref": branch}, "draft": draft, "number": number, "html_url": link}
+
+
+def item_row(
+    branch: str,
+    number: int,
+    commit: str = "c1",
+    *,
+    title: str = "",
+    base: str = "main",
+    owner: str = "o",
+) -> dict[str, object]:
+    """Give an open pull request with what a review of it needs.
+
+    `owner` is whose repository its branch is in. The one it is opened on is `o/r`.
+    """
+    head = {"ref": branch, "sha": commit, "repo": {"full_name": f"{owner}/r"}}
+    into = {"ref": base, "repo": {"full_name": "o/r"}}
+    return pull_row(branch, number) | {"head": head, "base": into, "title": title}
+
+
+def write_comments(gh: Gh, number: int, *bodies: str) -> None:
+    """Set the comments on a pull request, oldest first."""
+    rows = [
+        {
+            "user": {"login": "dana"},
+            "created_at": "2026-01-02T03:04:05Z",
+            "body": body,
+            "html_url": f"https://example.invalid/pull/{number}#{index}",
+        }
+        for index, body in enumerate(bodies)
+    ]
+    (gh.program.parent / f"comments-{number}.json").write_text(json.dumps(rows))
 
 
 def write_pulls(gh: Gh, *rows: dict[str, object]) -> None:

@@ -6,7 +6,14 @@ import subprocess
 import pytest
 
 from asdlc.io import files, git, github
-from tests.conftest import calls, held_pulls, pull_row, write_pulls
+from tests.conftest import (
+    calls,
+    held_pulls,
+    item_row,
+    pull_row,
+    write_comments,
+    write_pulls,
+)
 from tests.conftest import git as run_git
 
 DRAFT = "task/claims/01-endpoint"
@@ -620,3 +627,41 @@ def test_a_name_may_hold_dots_dashes_and_underscores(remote, gh):
     gh.intent.write_text(FOLDER)
     assert github.holds_intent(remote, "Some-one_2", ".github") is True
     assert calls(gh) == [["api", "repos/Some-one_2/.github/contents/intent?ref=main"]]
+
+
+def test_an_open_pull_request_is_read_with_what_a_review_needs(remote, gh):
+    mine = item_row("spec/claims", 7, "c7", title="Spec: a")
+    theirs = item_row("plan/claims", 8, "c8", base="next", owner="other")
+    gone = item_row("plan/b", 9, "c9")
+    gone["head"]["repo"] = None
+    write_pulls(gh, mine, theirs, gone)
+    page = "https://example.invalid/pull"
+
+    assert github.open_rows(remote) == (
+        ("spec/claims", 7, f"{page}/7", False, "Spec: a", "main", "c7", False),
+        ("plan/claims", 8, f"{page}/8", False, "", "next", "c8", True),
+        ("plan/b", 9, f"{page}/9", False, "", "main", "c9", True),
+    )
+
+
+def test_open_pull_requests_with_something_missing_are_no_answer(remote, gh):
+    write_pulls(gh, item_row("spec/claims", 7), pull_row("plan/claims", 8))
+    assert github.open_rows(remote) is None
+    gh.fail.write_text("list")
+    assert github.open_rows(remote) is None
+
+
+def test_comments_are_read_for_each_pull_request_or_not_at_all(remote, gh):
+    write_comments(gh, 7, "first\nline", "second")
+    link = "https://example.invalid/pull/7#"
+
+    assert github.comments(remote, [7, 8]) == {
+        7: (
+            ("dana", 1767323045, "first\nline", f"{link}0"),
+            ("dana", 1767323045, "second", f"{link}1"),
+        ),
+        8: (),
+    }
+    gh.fail.write_text("comments")
+    assert github.comments(remote, [7]) is None
+    assert github.comments(remote, []) == {}

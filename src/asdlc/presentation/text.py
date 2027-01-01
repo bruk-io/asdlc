@@ -13,6 +13,7 @@ from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Progress, Requirement, Standing
+from asdlc.domain.review import Item
 from asdlc.domain.tasks import Intent, Pull, Task
 
 
@@ -103,6 +104,10 @@ def task_record(task: Task) -> str:
         *(("depends", other) for other in task.depends),
     ]
     return "\n".join(f"{name}\t{value}" for name, value in fields)
+
+
+def item_line(item: Item) -> str:
+    return f"{item.pull.branch}\t{item.kind}\t{item.state}\t{item.pull.title}"
 
 
 def intent_line(intent: Intent) -> str:

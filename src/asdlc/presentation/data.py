@@ -8,6 +8,7 @@ from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure
 from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Requirement
+from asdlc.domain.review import Item
 from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
 
@@ -80,6 +81,22 @@ def intent(found: Intent) -> dict[str, object]:
         "parent": found.parent or None,
         "stage": found.stage,
         "tasks": [{"id": t.id, "state": t.state} for t in found.tasks],
+    }
+
+
+def item(found: Item) -> dict[str, object]:
+    pull = found.pull
+    return {
+        "branch": pull.branch,
+        "kind": found.kind,
+        "intent": found.intent,
+        "title": pull.title,
+        "state": found.state,
+        "commit": pull.commit,
+        "draft": pull.draft,
+        "fork": pull.fork,
+        "number": pull.number,
+        "pull_request": pull.link,
     }
 
 

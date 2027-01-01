@@ -2,6 +2,7 @@
 
 from asdlc.domain.evals import Case, Outcome, Result, Suite
 from asdlc.domain.measures import Change
+from asdlc.domain.review import Item, Kind, Opened, State
 from asdlc.presentation import data
 
 
@@ -58,3 +59,20 @@ def test_the_shapes_of_what_task_start_and_stop_made():
         "pull_request": "url",
     }
     assert data.stopped("url", "draft") == {"pull_request": "url", "outcome": "draft"}
+
+
+def test_the_shape_of_an_item():
+    pull = Opened("spec/claims", 7, "link", False, "Spec: a", "main", "c1", True)
+
+    assert data.item(Item(pull, Kind.SPEC, "claims", State.SENT_BACK)) == {
+        "branch": "spec/claims",
+        "kind": "spec",
+        "intent": "claims",
+        "title": "Spec: a",
+        "state": "sent back",
+        "commit": "c1",
+        "draft": False,
+        "fork": True,
+        "number": 7,
+        "pull_request": "link",
+    }
