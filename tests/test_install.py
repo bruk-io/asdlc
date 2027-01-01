@@ -267,16 +267,64 @@ def test_the_folders_commit_is_installed_once(tmp_path, stand_in, name):
     assert session_source(tmp_path, "s2") == commit
 
 
+RELEASE = f"v{version('asdlc')}"
+
+
 @pytest.mark.parametrize("name", ["asdlc", "2.0.4-dev", "1" * 11, "g" * 12])
-def test_a_folder_that_names_no_commit_installs_nothing(tmp_path, stand_in, name):
-    plugin = copy_of(tmp_path / "cache" / name)
+def test_a_folder_that_names_no_commit_installs_the_release_once(
+    tmp_path, stand_in, name
+):
+    """As claude.ai leaves it: the folder is named for the plugin.
+
+    This also holds the release the script names to the package's version.
+    """
+    plugin = copy_of(tmp_path / "synced" / name)
     old_layout(tmp_path, SECOND)
 
-    done = install(plugin, tmp_path, stand_in)
+    first = install(plugin, tmp_path, stand_in)
+    again = install(plugin, tmp_path, stand_in, "s2")
 
-    assert (done.returncode, done.stdout) == (1, "")
-    assert "is not named for a commit" in done.stderr
-    assert installs(tmp_path) == []
+    assert (first.returncode, first.stdout) == (0, ""), first.stderr
+    assert (again.returncode, again.stdout) == (0, ""), again.stderr
+    [only] = installs(tmp_path)
+    assert only.endswith(f" git+https://github.com/bruk-io/asdlc@{RELEASE}")
+    assert session_source(tmp_path, "s2") == RELEASE
+    assert is_current(plugin, tmp_path)
+
+
+def name_another_release(plugin: Path) -> None:
+    """Update the plugin in place to a copy whose script names v9.9.9."""
+    script = plugin / "scripts" / "install"
+    text = script.read_text()
+    assert f'release="{RELEASE}"' in text
+    script.write_text(text.replace(f'release="{RELEASE}"', 'release="v9.9.9"'))
+
+
+def test_a_folder_updated_in_place_installs_the_new_release(tmp_path, stand_in):
+    plugin = copy_of(tmp_path / "synced" / "asdlc")
+    install(plugin, tmp_path, stand_in)
+    name_another_release(plugin)
+
+    done = install(plugin, tmp_path, stand_in, "s2")
+
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    assert session_source(tmp_path, "s2") == "v9.9.9"
+    assert is_current(plugin, tmp_path)
+
+
+def test_an_update_in_place_that_cannot_install_keeps_the_command_unmarked(
+    tmp_path, stand_in
+):
+    plugin = copy_of(tmp_path / "synced" / "asdlc")
+    install(plugin, tmp_path, stand_in)
+    name_another_release(plugin)
+    break_uv(tmp_path)
+
+    said = message(install(plugin, tmp_path, stand_in, "s2"))
+
+    assert "from an earlier install" in said
+    assert session_source(tmp_path, "s2") == RELEASE
+    assert not is_current(plugin, tmp_path)
 
 
 @pytest.mark.parametrize("second", [f"cache/{SECOND}", f"other/{FIRST}"])

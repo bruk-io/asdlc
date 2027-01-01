@@ -35,19 +35,22 @@
 # where it is moved or copied to. An eval run cannot start the machine's Python,
 # and uv downloads its own into the run's home, which the run can read.
 #
-# An installed plugin's folder is named for the commit it was copied from, and that
-# commit is what is installed, once. A checkout is installed every time. A new
-# environment is built beside the folder's own and renamed into place when it is
-# complete, so a hook never calls a half-written one. When the install fails, the
-# folder's own environment or the last one installed is used, and the session is
-# told.
+# The folder of a plugin that Claude Code installed is named for the commit it was
+# copied from, and that commit is what is installed, once. The folder of one that
+# came from claude.ai is named for the plugin, and nothing in it says which commit
+# it is a copy of. It gets the release this script names, once. A checkout is
+# installed every time. A new environment is built beside the folder's own and
+# renamed into place when it is complete, so a hook never calls a half-written one.
+# When the install fails, the folder's own environment or the last one installed is
+# used, and the session is told.
 #
 # The folder's `installed` marker, written after an install, says that its command
 # is current. A checkout's source can change under it, so its marker holds a sum of
 # what was installed. A start removes a marker whose sum is not the source's, before
-# it reinstalls, and looks again once it has the lock. An installed plugin's folder
-# does not change, and its marker is empty. Without the marker, `run-gate` refuses
-# a push.
+# it reinstalls, and looks again once it has the lock. A folder named for a commit
+# does not change, and its marker is empty. A folder that is not can be updated in
+# place, so its marker holds the release, and goes when this script names another.
+# Without the marker, `run-gate` refuses a push.
 #
 # `install restore` runs after /clear, which empties what the session's hooks put
 # on PATH. It copies what is installed already for the new session, and fetches
@@ -64,6 +67,9 @@
 set -u
 
 repository="https://github.com/bruk-io/asdlc"
+# The tag to install in a folder that names no commit. A test holds it to the
+# version in pyproject.toml.
+release="v1.0.0"
 
 # Whether $1 is a folder a session start made to hold a session's copy.
 is_session_copy() {
@@ -255,6 +261,7 @@ chosen() {
 root="$(cd "$plugin/../.." 2>/dev/null && pwd)"
 checkout=""
 commit=""
+released=""
 if [ -f "$root/pyproject.toml" ] && [ -d "$root/src/asdlc" ]; then
     checkout="$root"
 elif [ "$mode" != restore ]; then
@@ -265,20 +272,29 @@ elif [ "$mode" != restore ]; then
     case $commit in
     *[!0-9a-f]*) commit="" ;;
     esac
-    [ "${#commit}" -ge 12 ] ||
-        fail "The plugin's folder, $plugin, is not named for a commit. Update or reinstall the plugin"
+    if [ "${#commit}" -lt 12 ]; then
+        commit="$release"
+        released="$release"
+    fi
 fi
 
 mkdir -p "$data/by" || fail "Could not make $data/by"
 # A folder that sessions still start from is not removed below.
 [ ! -d "$own" ] || touch "$own"
 
-# A checkout's marker goes when the source is no longer what was installed.
+# A marker goes when what it stands for is no longer what this start would install:
+# a checkout's when its source has changed, and one that holds a release when this
+# script names another.
 drop_stale_marker() {
-    if [ -n "$checkout" ] && [ "$mode" != restore ] && [ -f "$own/installed" ] &&
-        [ "$(cat "$own/installed")" != "$(sum_of "$checkout")" ]; then
-        rm -f "$own/installed"
+    [ "$mode" != restore ] && [ -f "$own/installed" ] || return 0
+    if [ -n "$checkout" ]; then
+        wanted="$(sum_of "$checkout")"
+    elif [ -n "$released" ]; then
+        wanted="$released"
+    else
+        return 0
     fi
+    [ "$(cat "$own/installed")" = "$wanted" ] || rm -f "$own/installed"
 }
 
 # Before the lock, so that a start which gives up on it leaves no stale marker.
@@ -383,11 +399,15 @@ install_own() {
     }
 }
 
-# Write the folder's marker: for a checkout, the sum of the copy that was built.
+# Write the folder's marker: for a checkout, the sum of the copy that was built, and
+# for a folder that names no commit, the release.
 mark_installed() {
     if [ -n "$checkout" ]; then
         # Moved into place, so that no start reads a marker without its sum.
         sum_of "$data/source" >"$own/installed.new" &&
+            mv "$own/installed.new" "$own/installed"
+    elif [ -n "$released" ]; then
+        printf '%s\n' "$released" >"$own/installed.new" &&
             mv "$own/installed.new" "$own/installed"
     else
         touch "$own/installed"
