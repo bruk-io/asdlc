@@ -19,6 +19,8 @@ In scope is what a contributor needs to set up, make a change, check it and get 
 
 Out of scope are the rest of the README's user guide, `docs/`, `fun/build-log/`, the skills and the existing documents under `intent/`.
 
+Bruk suggested: "I think it might make sense to have a contributing md". There is no `CONTRIBUTING.md` today.
+
 ## Proposed outcome
 
 - A person or an AI agent new to the repository can get from a clone to a pull request that passes CI using only the docs.
