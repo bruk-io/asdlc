@@ -263,6 +263,8 @@ Then start a new session. With auto-update turned on for the marketplace (`/plug
 
 To tell which commit a copy is, read its version in `claude plugin list`, or the name of its folder under `~/.claude/plugins/cache/asdlc/asdlc/`. Both start with the first 12 characters of the commit.
 
+A copy from claude.ai shows its commit in neither place, and nothing else in it does. To tell which release its command is, ask Claude to run `asdlc version` in a session: `1.0.0` is the release `v1.0.0`. The copy's hooks and skills can be newer than that release.
+
 ### Recovering from a bad copy
 
 A broken hook can refuse every merge and push, or stop a session. Run these in a terminal, outside Claude Code:
