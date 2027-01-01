@@ -25,7 +25,7 @@ cd asdlc
 just check
 ```
 
-Run them as an ordinary user. Two of the tests in `tests/test_install.py` take away the permission to read a file or change a folder, and root is not held to either.
+Run them as an ordinary user. Two of the tests in `tests/test_install.py` fail for root, because they take away the permission to read a file or change a folder, and root is not held to either.
 
 If you work in Claude Code, install two plugins and then start a new session. The first is asdlc itself, whose skills write the documents and build the tasks:
 
@@ -61,7 +61,7 @@ Each step below is a pull request of its own, and waits for the one above it to 
 Two kinds of change take a shorter path:
 
 - **A small intent** still has an intent and a spec. Once the spec is on `main`, run `asdlc branch new change/<slug>` and then `asdlc plan new <slug>`. Commit the plan first and the code after it, and open one pull request for both.
-- **A small fix**, such as a typo or a one-line bug, needs no document. Run `asdlc branch new fix/<name>`. A branch like this may change anything except the documents under `intent/`.
+- **A small fix**, such as a typo, a change of wording or a one-line bug, needs no document. Run `asdlc branch new fix/<name>`, make the fix and commit it, then push the branch and open a pull request. A branch like this may change anything except the documents under `intent/`.
 
 To end an intent that will not be finished, run `asdlc intent close <slug>`. The README lists every branch and what each one waits for under [The chain](README.md#the-chain).
 
