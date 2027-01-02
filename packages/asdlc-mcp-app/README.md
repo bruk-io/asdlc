@@ -6,7 +6,7 @@ The server is still the trial described at the end. Its view draws a document, a
 
 ## Run its checks
 
-`just check-app`, from anywhere in the repository. It needs Node 22.18 or later.
+`just check-app`, from anywhere in the repository. It needs Node 22.22.2 or a later LTS release.
 
 `.python-version` asks for Python 3.14. On the 3.15 beta, `cryptography`, which `mcp` needs, does not import.
 
