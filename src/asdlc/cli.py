@@ -2295,6 +2295,21 @@ def _no_answer(root: Path, what: str) -> click.exceptions.Exit:
     return _fail(f"{github.program(root)} did not give {what}", FAILED)
 
 
+def _no_item(name: str) -> click.exceptions.Exit:
+    return _fail(
+        f"no documents wait on a branch '{name}'. 'asdlc branch list' lists the "
+        "branches they wait on",
+        NO_TARGET,
+    )
+
+
+def _reviewed(root: Path) -> tuple[review.Opened, ...]:
+    rows = github.open_rows(root)
+    if rows is None:
+        raise _no_answer(root, "the open pull requests")
+    return review.reviewed(review.Opened(*row) for row in rows)
+
+
 @branch.command("list", context_settings=_SETTINGS)
 @universal
 def branch_list(options: Options) -> None:
@@ -2305,10 +2320,7 @@ def branch_list(options: Options) -> None:
     a new commit. Exits 1 when GitHub gives no answer.
     """
     root, _ = _repository(options)
-    rows = github.open_rows(root)
-    if rows is None:
-        raise _no_answer(root, "the open pull requests")
-    pulls = review.reviewed(review.Opened(*row) for row in rows)
+    pulls = _reviewed(root)
     comments = github.comments(root, [pull.number for pull in pulls])
     if comments is None:
         raise _no_answer(root, "the comments on every pull request")
@@ -2344,6 +2356,44 @@ def branch_new(options: Options, name: str) -> None:
         raise _fail(f"git would not create '{name}'. Does it already exist?", FAILED)
     _note(options, f"created '{name}' from {ref}")
     click.echo(json.dumps(name) if options.json else name)
+
+
+@branch.command("set", context_settings=_SETTINGS)
+@click.argument("name")
+@click.option("--message", help="A comment to put on the branch's pull request.")
+@click.option(
+    "--sent-back", is_flag=True, help="Send the documents back, for that reason."
+)
+@universal
+def branch_set(
+    options: Options, name: str, message: str | None, sent_back: bool
+) -> None:
+    """Comment on documents that wait for a person, or send them back.
+
+    The target is a branch `asdlc branch list` gives. Prints the link of its pull
+    request. One that is sent back reads so until its branch has a new commit.
+    """
+    if reason := review.unclear(message, sent_back):
+        raise click.UsageError(reason)
+    root, _ = _repository(options)
+    item = review.find(review.items(_reviewed(root), {}), name)
+    if item is None:
+        raise _no_item(name)
+    body = message or ""
+    if sent_back:
+        body = review.sending_back(body, item.pull.commit)
+    posted = github.comment(root, item.pull.number, body)
+    if not posted.ok:
+        raise _fail(f"the comment was not posted: {posted.err}", FAILED)
+    _emit(
+        output.single(
+            text=item.pull.link,
+            identifier=name,
+            document=data.remarked(item, sent_back),
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 def _lint_hook() -> None:

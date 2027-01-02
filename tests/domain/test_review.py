@@ -2,7 +2,17 @@ import dataclasses
 
 import pytest
 
-from asdlc.domain.review import Kind, Opened, State, items, reviewed, sent_back
+from asdlc.domain.review import (
+    Kind,
+    Opened,
+    State,
+    find,
+    items,
+    reviewed,
+    sending_back,
+    sent_back,
+    unclear,
+)
 
 PULL = Opened("spec/claims", 7, "link", False, "Spec: a", "main", "c1", False)
 
@@ -62,3 +72,35 @@ def test_an_item_reads_as_sent_back_until_its_branch_has_a_new_commit():
 )
 def test_only_a_comments_last_line_sends_an_item_back(comment, expected):
     assert sent_back("c1", ["first", comment, "last"]) is expected
+
+
+def test_of_two_branches_of_one_name_the_repositorys_own_is_found():
+    fork = dataclasses.replace(PULL, number=3, fork=True)
+    found = items([fork, PULL, pull("plan/claims", 9)], {})
+
+    assert find(found, "spec/claims").pull == PULL
+    assert find(found[:1], "spec/claims").pull == fork
+    assert find(found, "spec/other") is None
+
+
+def test_the_comment_that_sends_an_item_back_is_read_as_one():
+    body = sending_back("Say why.\n", "c1")
+
+    assert body == "Say why.\n\nasdlc: sent back c1"
+    assert sent_back("c1", [body])
+    assert not sent_back("c2", [body])
+
+
+@pytest.mark.parametrize(
+    ("message", "back", "reason"),
+    [
+        (None, False, "nothing to do: give --message"),
+        (None, True, "an item is sent back with a reason: give it with --message"),
+        ("", False, "the message has nothing in it"),
+        (" \n", True, "the message has nothing in it"),
+        ("why", False, ""),
+        ("why", True, ""),
+    ],
+)
+def test_what_cannot_be_asked_of_any_item_is_refused(message, back, reason):
+    assert unclear(message, back) == reason
