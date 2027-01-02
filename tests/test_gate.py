@@ -20,6 +20,8 @@ PLUGIN = ROOT / "plugins" / "asdlc"
 GATE = PLUGIN / "scripts" / "run-gate"
 CHOOSE = PLUGIN / "scripts" / "command"
 
+ASDLC_MERGE = "asdlc branch set spec/a --merged --commit c1"
+
 
 def run_gate(
     command: str, cwd: Path, data: Path, hook: str = "merge"
@@ -123,7 +125,7 @@ def own_folder(data: Path) -> Path:
 
 
 @pytest.mark.parametrize("installed", [None, "exit 1"], ids=["missing", "failing"])
-@pytest.mark.parametrize("command", ["gh pr merge 5", "git push"])
+@pytest.mark.parametrize("command", ["gh pr merge 5", "git push", ASDLC_MERGE])
 def test_a_merge_or_push_is_refused_when_asdlc_cannot_judge_it(
     repository, tmp_path_factory, installed, command
 ):
@@ -135,6 +137,20 @@ def test_a_merge_or_push_is_refused_when_asdlc_cannot_judge_it(
 
     assert done.returncode == 2
     assert "refused" in done.stderr
+
+
+def test_a_merge_by_asdlc_is_refused_without_a_grant(repository, tmp_path_factory):
+    data = tmp_path_factory.mktemp("data")
+    real = Path(sys.executable).parent / "asdlc"
+    install(data, f'exec "{real}" "$@"', own_folder(data))
+    (own_folder(data) / "installed").touch()
+
+    done = run_gate(ASDLC_MERGE, repository, data)
+    answer = json.loads(done.stdout)["hookSpecificOutput"]
+
+    assert answer["permissionDecision"] == "deny"
+    assert "/asdlc:allow-merge" in answer["permissionDecisionReason"]
+    assert run_gate("asdlc branch list", repository, data).stdout == ""
 
 
 def test_another_command_is_let_through_so_the_install_can_be_repaired(

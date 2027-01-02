@@ -31,10 +31,30 @@ def acts(line: str, branch: str = "task/x", destination: str = "") -> set[Act]:
         ),
         "gh api graphql -f query='mutation { mergeBranch(input: {}) { x } }'",
         "gh api repos/o/r/merges --input body.json",
+        "asdlc branch set spec/a --merged --commit c1",
+        "asdlc branch set --commit c1 --merged spec/a",
+        "asdlc branch --root x set spec/a --json --merged",
+        "uv run asdlc branch set spec/a --merged --commit c1",
+        "cd x && .venv/bin/asdlc branch set spec/a --merged --commit c1",
+        "uvx --from /a/asdlc asdlc branch set spec/a --merged --commit c1",
     ],
 )
 def test_each_way_of_merging(line):
     assert acts(line) == {Act.MERGE}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "asdlc branch set spec/a --message merged",
+        "asdlc branch set spec/a --message why --sent-back",
+        "asdlc branch show spec/a --merged",
+        "asdlc branch list",
+        "echo branch set --merged",
+    ],
+)
+def test_another_asdlc_command_is_no_merge(line):
+    assert acts(line) == set()
 
 
 @pytest.mark.parametrize(

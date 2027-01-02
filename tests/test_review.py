@@ -370,3 +370,59 @@ def test_an_item_whose_commit_is_not_to_be_had_is_a_failure(remote, gh):
 
     assert (shown.exit_code, shown.stdout) == (1, "")
     assert "could not fetch commit cccc" in shown.stderr
+
+
+def merge(remote: Path, commit: str):
+    flags = ("--merged", "--commit", commit, "--json", "--root", remote)
+    return run("branch", "set", "spec/claims", *flags)
+
+
+def merges(gh) -> list[list[str]]:
+    return [call for call in calls(gh) if "PUT" in call]
+
+
+def test_an_item_is_merged_at_the_commit_that_was_read(remote, gh):
+    write_pulls(gh, item_row("spec/claims", 7, "c7"))
+    done = merge(remote, "c7")
+
+    assert done.exit_code == 0
+    assert json.loads(done.stdout)["merge"] == "merged"
+    [asked] = merges(gh)
+    assert asked[3:] == [
+        "repos/{owner}/{repo}/pulls/7/merge",
+        *("-f", "sha=c7", "-f", "merge_method=merge"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("row", "checks", "why"),
+    [
+        ({"commit": "c8"}, {}, "its branch has moved since c7"),
+        ({"clean": False}, {}, "it conflicts with main"),
+        ({}, {"ci": "failure"}, "the check 'ci' ended as failure"),
+    ],
+)
+def test_an_item_that_cannot_be_merged_is_left(remote, gh, row, checks, why):
+    write_pulls(gh, item_row("spec/claims", 7, **({"commit": "c7"} | row)))
+    write_checks(gh, **checks)
+    done = merge(remote, "c7")
+
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert f"nothing was merged: {why}" in done.stderr
+    assert merges(gh) == []
+
+
+def test_what_github_says_when_it_refuses_a_merge_is_passed_on(remote, gh):
+    write_pulls(gh, item_row("spec/claims", 7, "c7"))
+    gh.fail.write_text("merge")
+    done = merge(remote, "c7")
+
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "nothing was merged: gh stand-in: told to fail on merge" in done.stderr
+
+
+def test_no_shorter_spelling_of_the_merge_flag_is_taken(remote, gh):
+    flags = ("--merge", "--commit", "c7", "--root", remote)
+    done = run("branch", "set", "spec/claims", *flags)
+
+    assert done.exit_code == 2
