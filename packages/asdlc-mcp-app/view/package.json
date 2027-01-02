@@ -1,0 +1,25 @@
+{
+  "name": "asdlc-mcp-app-view",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "check": "tsc && node --test 'src/*.test.ts' && node build.ts --check"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "micromark": "4.0.3",
+    "micromark-extension-gfm-table": "2.1.2"
+  },
+  "devDependencies": {
+    "@types/jsdom": "30.0.0",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "jsdom": "31.3.0",
+    "micromark-util-types": "2.0.3",
+    "typescript": "7.1.2"
+  }
+}
