@@ -297,7 +297,8 @@ GH_STAND_IN = r"""#!/bin/sh
 #   intent.json what a repository's main holds at intent; with no such file,
 #               the answer is a 404
 #   main.json   a repository's main branch; with no such file, a 404
-#   fail        when it holds the name of a call (list, pull, page, create,
+#   comments-N.json  the comments on pull request N; with no such file, none
+#   fail        when it holds the name of a call (list, comments, pull, page, create,
 #               comment, ready, intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
@@ -384,6 +385,11 @@ if [ "$1" = api ]; then
     done
     case "$method $path" in
     "GET $route?state=open&per_page=100") call=list ;;
+    "GET ${route%/pulls}/issues/"*"/comments?per_page=100")
+        call=comments
+        number=${path%/comments*}
+        number=${number##*/}
+        ;;
     "GET ${route%/pulls}") call=page ;;
     "GET $route/"*)
         call=pull
@@ -416,6 +422,13 @@ fi
 case "$call" in
 list)
     cat "$pulls"
+    ;;
+comments)
+    if [ -f "$here/comments-$number.json" ]; then
+        cat "$here/comments-$number.json"
+    else
+        echo '[]'
+    fi
     ;;
 page)
     echo '{"html_url": "https://example.invalid"}'
@@ -480,6 +493,38 @@ def pull_row(branch: str, number: int, draft: bool = False) -> dict[str, object]
     """Give an open pull request as GitHub's REST API gives one, in part."""
     link = f"https://example.invalid/pull/{number}"
     return {"head": {"ref": branch}, "draft": draft, "number": number, "html_url": link}
+
+
+def item_row(
+    branch: str,
+    number: int,
+    commit: str = "c1",
+    *,
+    title: str = "",
+    base: str = "main",
+    owner: str = "o",
+) -> dict[str, object]:
+    """Give an open pull request with what a review of it needs.
+
+    `owner` is whose repository its branch is in. The one it is opened on is `o/r`.
+    """
+    head = {"ref": branch, "sha": commit, "repo": {"full_name": f"{owner}/r"}}
+    into = {"ref": base, "repo": {"full_name": "o/r"}}
+    return pull_row(branch, number) | {"head": head, "base": into, "title": title}
+
+
+def write_comments(gh: Gh, number: int, *bodies: str) -> None:
+    """Set the comments on a pull request, oldest first."""
+    rows = [
+        {
+            "user": {"login": "dana"},
+            "created_at": "2026-01-02T03:04:05Z",
+            "body": body,
+            "html_url": f"https://example.invalid/pull/{number}#{index}",
+        }
+        for index, body in enumerate(bodies)
+    ]
+    (gh.program.parent / f"comments-{number}.json").write_text(json.dumps(rows))
 
 
 def write_pulls(gh: Gh, *rows: dict[str, object]) -> None:

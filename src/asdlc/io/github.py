@@ -124,6 +124,76 @@ def _pulls(answer: str) -> tuple[PullRow, ...] | None:
     return None if None in pulls else tuple(pull for pull in pulls if pull)
 
 
+# An open pull request and what a review of it needs: what a `PullRow` holds, then
+# its title, the branch it is to be merged into, the newest commit of its own
+# branch, and whether that branch is in another repository.
+type OpenRow = tuple[str, int, str, bool, str, str, str, bool]
+
+
+def _open_row(row: object) -> OpenRow | None:
+    """Read an open pull request; None when GitHub left out what names it."""
+    pull = _pull(row)
+    base, commit = _field(row, "base", "ref"), _field(row, "head", "sha")
+    if pull is None or not pull[1] or not base or not commit:
+        return None
+    # A fork that was deleted has no repository, so it is not this one either.
+    here = _field(row, "base", "repo", "full_name")
+    fork = _field(row, "head", "repo", "full_name") != here
+    return (*pull, _field(row, "title"), base, commit, fork)
+
+
+def _open_answer(root: Path) -> str | None:
+    return _answer(root, "api", "--paginate", f"{_PULLS}?state=open&per_page=100")
+
+
+def open_rows(root: Path) -> tuple[OpenRow, ...] | None:
+    """List the open pull requests with what a review needs; None with no answer."""
+    answer = _open_answer(root)
+    listed = None if answer is None else _pages(answer)
+    if listed is None:
+        return None
+    found = [read for row in listed if (read := _open_row(row))]
+    return tuple(found) if len(found) == len(listed) else None
+
+
+# A comment on a pull request: who wrote it, when, its text and its link.
+type CommentRow = tuple[str, int, str, str]
+
+
+def _comments(root: Path, number: int) -> tuple[CommentRow, ...] | None:
+    route = f"repos/{{owner}}/{{repo}}/issues/{number}/comments?per_page=100"
+    answer = _answer(root, "api", "--paginate", route)
+    rows = None if answer is None else _pages(answer)
+    if rows is None:
+        return None
+    return tuple(
+        (
+            _field(row, "user", "login"),
+            _time(_field(row, "created_at")) or 0,
+            _field(row, "body"),
+            _field(row, "html_url"),
+        )
+        for row in rows
+    )
+
+
+def comments(
+    root: Path, numbers: Iterable[int]
+) -> dict[int, tuple[CommentRow, ...]] | None:
+    """Give each pull request's comments, oldest first.
+
+    None when those of any one could not be read. A comment on a line of the code
+    is not among them: GitHub keeps those apart.
+    """
+    asked = list(numbers)
+    with ThreadPoolExecutor(_AT_ONCE) as pool:
+        read = list(pool.map(lambda number: _comments(root, number), asked))
+    found = [each for each in read if each is not None]
+    if len(found) != len(read):
+        return None
+    return dict(zip(asked, found, strict=True))
+
+
 def open_pulls(root: Path) -> tuple[PullRow, ...] | None:
     """List the open pull requests, each as `(branch, number, link, draft or not)`.
 
@@ -134,7 +204,7 @@ def open_pulls(root: Path) -> tuple[PullRow, ...] | None:
     has no GitHub remote, or what it printed is not the list asked for: the
     caller then knows the answer is missing, not empty.
     """
-    answer = _answer(root, "api", "--paginate", f"{_PULLS}?state=open&per_page=100")
+    answer = _open_answer(root)
     return None if answer is None else _pulls(answer)
 
 
