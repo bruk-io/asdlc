@@ -268,6 +268,23 @@ def comment(root: Path, number: int, body: str) -> Ran:
     return _run(root, "api", "-X", "POST", route, "-F", "body=@-", stdin=body)
 
 
+def merge(root: Path, number: int, commit: str) -> Ran:
+    """Merge a pull request with a merge commit, when its branch is at `commit`.
+
+    GitHub compares the two itself and refuses when the branch has moved. When it
+    worked, `out` is the merge commit and nothing else.
+    """
+    route = f"{_PULLS}/{number}/merge"
+    fields = ("-f", f"sha={commit}", "-f", "merge_method=merge")
+    ran = _run(root, "api", "-X", "PUT", route, *fields)
+    if not ran.ok:
+        return Ran(False, "", ran.err)
+    try:
+        return Ran(True, _field(json.loads(ran.out), "sha"), ran.err)
+    except ValueError:
+        return Ran(True, "", ran.err)
+
+
 def set_ready(root: Path, number: int, ready: bool) -> Ran:
     """Mark a pull request ready for review, or make it a draft again.
 

@@ -138,6 +138,20 @@ def _runs_grant_hook(words: Sequence[str]) -> bool:
     )
 
 
+def _asdlc_merges(words: Sequence[str]) -> bool:
+    """Say whether a command runs `asdlc branch set` with `--merged`.
+
+    `asdlc` can be any of the words, as in `uv run asdlc`, and flags can stand
+    between the others.
+    """
+    names = [word.rpartition("/")[2] for word in words]
+    if "asdlc" not in names:
+        return False
+    rest = iter(words[names.index("asdlc") + 1 :])
+    # Each is looked for after the one before it.
+    return all(word in rest for word in ("branch", "set", "--merged"))
+
+
 def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
     """Say what one command does that needs a grant; None when it does nothing such.
 
@@ -149,6 +163,8 @@ def act(words: Sequence[str], branch: str, destination: str) -> Act | None:
         return None
     program, args = words[0].rpartition("/")[2], words[1:]
     if program == "gh" and _gh_merges(args):
+        return Act.MERGE
+    if _asdlc_merges(words):
         return Act.MERGE
     if program == "claude" and any(GRANT_COMMAND in word for word in args):
         return Act.GRANT

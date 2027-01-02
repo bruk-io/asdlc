@@ -6,7 +6,7 @@ last line names the commit that was read, so a new commit ends it by itself.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from asdlc.domain.documents import Document, Finding
@@ -77,13 +77,28 @@ def sending_back(message: str, commit: str) -> str:
     return f"{message.rstrip()}\n\n{_SENT_BACK}{commit}"
 
 
-def unclear(message: str | None, back: bool) -> str:
+def unclear(message: str | None, back: bool, merged: bool, commit: str | None) -> str:
     """Say why what is asked of an item cannot be done whatever the item is, if so."""
+    if merged and (back or message is not None):
+        return "--merged goes with neither --message nor --sent-back"
+    if merged and not commit:
+        return "an item is merged at the commit that was read: give it with --commit"
+    if merged:
+        return ""
+    if commit is not None:
+        return "--commit goes with --merged"
     if message is None:
         if back:
             return "an item is sent back with a reason: give it with --message"
-        return "nothing to do: give --message"
+        return "nothing to do: give --message, or --merged with --commit"
     return "" if message.strip() else "the message has nothing in it"
+
+
+def unmerged(newest: str, read: str, blocked: Sequence[str]) -> str:
+    """Say why an item is not merged at the commit that was read; empty when it is."""
+    if read != newest:
+        return f"its branch has moved since {read}, and is at {newest}"
+    return ", and ".join(blocked)
 
 
 def sent_back(commit: str, comments: Iterable[str]) -> bool:
@@ -108,6 +123,11 @@ def items(
             state = State.SENT_BACK if back else State.WAITING
             found.append(Item(pull, *adds, state))
     return tuple(found)
+
+
+def stated(item: Item, back: bool) -> Item:
+    """Give an item with the state its comments say."""
+    return replace(item, state=State.SENT_BACK if back else State.WAITING)
 
 
 def find(found: Iterable[Item], branch: str) -> Item | None:

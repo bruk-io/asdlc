@@ -300,7 +300,7 @@ GH_STAND_IN = r"""#!/bin/sh
 #   comments-N.json  the comments on pull request N; with no such file, none
 #   checks.json the check runs of every commit; with no such file, none
 #   fail        when it holds the name of a call (list, comments, checks, pull, page,
-#               create, comment, ready, intent or main), that call fails
+#               create, comment, ready, merge, intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
 *) here=. ;;
@@ -401,6 +401,7 @@ if [ "$1" = api ]; then
         ;;
     "GET repos/"*"/contents/intent?ref=main") call=intent ;;
     "GET repos/"*"/branches/main") call=main ;;
+    "PUT $route/"*"/merge") call=merge ;;
     "POST $route") call=create ;;
     "POST ${route%/pulls}/issues/"*"/comments")
         call=comment
@@ -456,6 +457,9 @@ intent | main)
         exit 1
     fi
     cat "$here/$call.json"
+    ;;
+merge)
+    echo '{"sha": "merged", "merged": true}'
     ;;
 create)
     [ -n "$head" ] || refuse "a pull request needs head"

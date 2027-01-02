@@ -2393,6 +2393,31 @@ def _proposed(
     return proposed, others, about(findings, slug)
 
 
+def _standing(
+    root: Path, name: str
+) -> tuple[review.Item, tuple[review.Check, ...], tuple[str, ...]]:
+    """Read the item on a branch as it is now, its checks and what blocks its merge.
+
+    Its state is not read, as that is in its comments.
+    """
+    found = review.find(review.items(_reviewed(root), {}), name)
+    if found is None:
+        raise _no_item(name)
+    number = found.pull.number
+    row = github.open_row(root, number)
+    if row is None:
+        raise _no_answer(root, f"pull request #{number}")
+    opened, clean = review.Opened(*row[0]), row[1]
+    item = review.find(review.items([opened], {}), name)
+    if item is None:
+        raise _no_item(name)
+    runs = github.check_runs(root, [opened.commit])[opened.commit]
+    if runs is None:
+        raise _no_answer(root, f"the checks of pull request #{number}")
+    checks = review.latest(runs)
+    return item, checks, review.blocked(opened.draft, clean, checks)
+
+
 @branch.command("show", context_settings=_SETTINGS)
 @click.argument("name")
 @universal
@@ -2405,35 +2430,22 @@ def branch_show(options: Options, name: str) -> None:
     the comments. With --json each document has its marks and links.
     """
     root, _ = _repository(options)
-    found = review.find(review.items(_reviewed(root), {}), name)
-    if found is None:
-        raise _no_item(name)
-    number = found.pull.number
-    row = github.open_row(root, number)
+    item, checks, blocked = _standing(root, name)
+    number = item.pull.number
     comments = github.comments(root, [number])
-    if row is None:
-        raise _no_answer(root, f"pull request #{number}")
     if comments is None:
         raise _no_answer(root, f"the comments on pull request #{number}")
-    opened, clean = review.Opened(*row[0]), row[1]
-    runs = github.check_runs(root, [opened.commit])[opened.commit]
-    if runs is None:
-        raise _no_answer(root, f"the checks of pull request #{number}")
     said = tuple(review.Comment(*each) for each in comments[number])
-    written = {number: [each.text for each in said]}
-    item = review.find(review.items([opened], written), name)
-    if item is None:
-        raise _no_item(name)
-    documents, others, findings = _proposed(options, opened, item.intent)
-    checks = review.latest(runs)
+    back = review.sent_back(item.pull.commit, [each.text for each in said])
+    documents, others, findings = _proposed(options, item.pull, item.intent)
     shown = review.Opening(
-        item=item,
+        item=review.stated(item, back),
         documents=documents,
         others=others,
         findings=findings,
         checks=checks,
         comments=said,
-        blocked=review.blocked(opened.draft, clean, checks),
+        blocked=blocked,
     )
     _emit(
         output.single(
@@ -2471,32 +2483,53 @@ def branch_new(options: Options, name: str) -> None:
 @click.option(
     "--sent-back", is_flag=True, help="Send the documents back, for that reason."
 )
+@click.option("--merged", is_flag=True, help="Merge the branch into main.")
+@click.option("--commit", help="The commit that was read, which is what is merged.")
 @universal
 def branch_set(
-    options: Options, name: str, message: str | None, sent_back: bool
+    options: Options,
+    name: str,
+    message: str | None,
+    sent_back: bool,
+    merged: bool,
+    commit: str | None,
 ) -> None:
-    """Comment on documents that wait for a person, or send them back.
+    """Merge a branch whose documents wait for a person, send it back or comment.
 
     The target is a branch `asdlc branch list` gives. Prints the link of its pull
     request. One that is sent back reads so until its branch has a new commit.
+
+    With --merged its documents are accepted: they are merged into main. Nothing is
+    merged when the branch has moved past --commit, or for any reason `asdlc branch
+    show` gives. In Claude Code it is refused until a person allows merges.
     """
-    if reason := review.unclear(message, sent_back):
+    if reason := review.unclear(message, sent_back, merged, commit):
         raise click.UsageError(reason)
     root, _ = _repository(options)
-    item = review.find(review.items(_reviewed(root), {}), name)
-    if item is None:
-        raise _no_item(name)
-    body = message or ""
-    if sent_back:
-        body = review.sending_back(body, item.pull.commit)
-    posted = github.comment(root, item.pull.number, body)
-    if not posted.ok:
-        raise _fail(f"the comment was not posted: {posted.err}", FAILED)
+    merge = ""
+    if merged:
+        item, _, blocked = _standing(root, name)
+        if reason := review.unmerged(item.pull.commit, commit or "", blocked):
+            raise _fail(f"nothing was merged: {reason}", FAILED)
+        done = github.merge(root, item.pull.number, item.pull.commit)
+        if not done.ok:
+            raise _fail(f"nothing was merged: {done.err}", FAILED)
+        merge = done.out
+    else:
+        found = review.find(review.items(_reviewed(root), {}), name)
+        if found is None:
+            raise _no_item(name)
+        item, body = found, message or ""
+        if sent_back:
+            body = review.sending_back(body, item.pull.commit)
+        posted = github.comment(root, item.pull.number, body)
+        if not posted.ok:
+            raise _fail(f"the comment was not posted: {posted.err}", FAILED)
     _emit(
         output.single(
             text=item.pull.link,
             identifier=name,
-            document=data.remarked(item, sent_back),
+            document=data.answered(item, sent_back, merge),
             as_json=options.json,
             quiet=options.quiet,
         )

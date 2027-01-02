@@ -15,6 +15,7 @@ from asdlc.domain.review import (
     sending_back,
     sent_back,
     unclear,
+    unmerged,
 )
 
 PULL = Opened("spec/claims", 7, "link", False, "Spec: a", "main", "c1", False)
@@ -94,19 +95,44 @@ def test_the_comment_that_sends_an_item_back_is_read_as_one():
     assert not sent_back("c2", [body])
 
 
+ALONE = "--merged goes with neither --message nor --sent-back"
+
+
 @pytest.mark.parametrize(
-    ("message", "back", "reason"),
+    ("message", "back", "merged", "commit", "reason"),
     [
-        (None, False, "nothing to do: give --message"),
-        (None, True, "an item is sent back with a reason: give it with --message"),
-        ("", False, "the message has nothing in it"),
-        (" \n", True, "the message has nothing in it"),
-        ("why", False, ""),
-        ("why", True, ""),
+        (
+            *(None, False, False, None),
+            "nothing to do: give --message, or --merged with --commit",
+        ),
+        (
+            *(None, True, False, None),
+            "an item is sent back with a reason: give it with --message",
+        ),
+        ("", False, False, None, "the message has nothing in it"),
+        (" \n", True, False, None, "the message has nothing in it"),
+        ("why", False, False, None, ""),
+        ("why", True, False, None, ""),
+        ("why", False, False, "c1", "--commit goes with --merged"),
+        ("why", False, True, "c1", ALONE),
+        (None, True, True, "c1", ALONE),
+        (
+            *(None, False, True, None),
+            "an item is merged at the commit that was read: give it with --commit",
+        ),
+        (None, False, True, "c1", ""),
     ],
 )
-def test_what_cannot_be_asked_of_any_item_is_refused(message, back, reason):
-    assert unclear(message, back) == reason
+def test_what_cannot_be_asked_of_any_item_is_refused(
+    message, back, merged, commit, reason
+):
+    assert unclear(message, back, merged, commit) == reason
+
+
+def test_an_item_is_merged_only_as_it_was_read_and_when_nothing_blocks_it():
+    assert unmerged("c1", "c1", ()) == ""
+    assert unmerged("c2", "c1", ()) == "its branch has moved since c1, and is at c2"
+    assert unmerged("c1", "c1", ("a", "b")) == "a, and b"
 
 
 @pytest.mark.parametrize(

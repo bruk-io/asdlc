@@ -134,12 +134,13 @@ def item(found: Item) -> dict[str, object]:
     }
 
 
-def remarked(found: Item, back: bool) -> dict[str, object]:
-    """Say what was commented on, and the commit that was sent back if one was."""
+def answered(found: Item, back: bool, merge: str) -> dict[str, object]:
+    """Say what a person answered: the commit sent back, or the merge, if either."""
     return {
         "branch": found.pull.branch,
         "pull_request": found.pull.link,
         "sent_back": found.pull.commit if back else None,
+        "merge": merge or None,
     }
 
 
