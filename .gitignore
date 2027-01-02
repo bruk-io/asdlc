@@ -9,3 +9,4 @@ plugins/asdlc/evals/results/
 .asdlc/eval-results.jsonl
 .claude/worktrees/
 .DS_Store
+node_modules/

@@ -63,7 +63,7 @@ def test_the_first_tool_names_a_view_that_can_be_read(start: Start) -> None:
     uri = tools["open_trial"]["_meta"]["ui"]["resourceUri"]
     [view] = ask("resources/read", uri=uri)["contents"]
     assert view["mimeType"] == MIME
-    assert "press_trial_button" in view["text"]
+    assert "No document is open." in view["text"]
     assert "csp" not in view.get("_meta", {}).get("ui", {})
 
 
