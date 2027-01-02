@@ -1520,3 +1520,45 @@ def test_the_paths_on_a_ref_are_those_of_the_whole_repository(repository):
         "intent/claims/intent.md",
     }
     assert git.paths_on(repository, "gone") == frozenset()
+
+
+def test_a_pull_requests_commit_is_brought_in_and_no_ref_is_written(remote):
+    other = second_clone(remote)
+    commit_files(other, {"a.txt": "a\n"}, "proposed")
+    run_git(other, "push", "-q", "origin", "HEAD:refs/pull/7/head")
+    commit = run_git(other, "rev-parse", "HEAD").strip()
+    refs = run_git(remote, "for-each-ref")
+
+    assert not git.fetch_pull(remote, 8, commit, 20)
+    assert git.fetch_pull(remote, 7, commit, 20)
+    assert not git.fetch_pull(remote, 7, "c" * 40, 20)
+    assert run_git(remote, "for-each-ref") == refs
+    assert not (remote / ".git" / "FETCH_HEAD").exists()
+
+
+def test_what_a_commit_changed_in_a_file_is_since_it_left_main(repository):
+    commit_files(repository, {"d/a[1].md": "a\nb\n"}, "a file")
+    run_git(repository, "switch", "-q", "-c", "later")
+    commit_files(repository, {"d/a[1].md": "a\nc", "new.md": "n\n"}, "revised")
+    run_git(repository, "switch", "-q", "main")
+    commit_files(repository, {"d/a[1].md": "main moved on\n"}, "after")
+
+    def change(path: str) -> str:
+        return git.file_change(repository, "main", "later", path)
+
+    hunk = "@@ -1,2 +1,2 @@\n a\n-b\n+c\n\\ No newline at end of file\n"
+    assert change("d/a[1].md") == hunk
+    assert change("new.md") == ""
+    assert change("intent/claims/intent.md") == ""
+
+
+def test_the_skills_at_a_commit_are_those_with_a_skill_file(repository):
+    skills = {
+        f"{folder}.claude/skills/{path}": "s\n"
+        for folder in ("", "app/")
+        for path in (f"a{folder[:1]}/SKILL.md", "b/notes.md", "c/deep/SKILL.md")
+    }
+    commit_files(repository, skills, "skills")
+
+    assert git.skills_on(repository, "main") == {"a"}
+    assert git.skills_on(repository, "main", "app/") == {"aa"}

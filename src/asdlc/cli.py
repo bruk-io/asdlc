@@ -15,7 +15,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -348,14 +348,19 @@ class Accepted:
     at: tuple[Path, str] | None = None  # the repository and the ref; None for files
 
 
+def _prefix(options: Options, root: Path) -> str:
+    """Give the folder `--root` is, as `Accepted` holds it."""
+    below = files.inside(options.root, root)
+    return "" if below in (None, ".") else f"{below}/"
+
+
 def _accepted(options: Options) -> Accepted:
     """Read the documents `_remote_library` gives, as text."""
     found = _main(options)
     if found is None:
         return Accepted(*files.document_texts(options.root))
     root, ref = found
-    below = files.inside(options.root, root)
-    prefix = "" if below in (None, ".") else f"{below}/"
+    prefix = _prefix(options, root)
     return Accepted(*git.document_texts_at(root, ref, prefix), prefix, found)
 
 
@@ -1475,16 +1480,19 @@ def document_list(options: Options) -> None:
     )
 
 
-def _known(read: Accepted, documents: Sequence[Document], written: str) -> marks.Known:
-    """Find what a document on main can point at, asking GitHub where the pages are.
+def _known(
+    read: Accepted, documents: Sequence[Document], written: Iterable[str]
+) -> marks.Known:
+    """Find what the texts can point at, asking GitHub where the pages are.
 
-    GitHub is asked for the pull requests the text names and no others.
+    GitHub is asked for the pull requests the texts name and no others.
     """
     if read.at is None:
         return marks.Known(documents)
     root, ref = read.at
     page = github.page(root)
-    pulls = github.pull_pages(root, marks.pulls_named(written)) if page else {}
+    named = {number for each in written for number in marks.pulls_named(each)}
+    pulls = github.pull_pages(root, named) if page else {}
     if page is None or None in pulls.values():
         click.echo(text.links_left_out(github.program(root)), err=True)
     return marks.Known(
@@ -1518,7 +1526,7 @@ def document_show(options: Options, path: str) -> None:
     written = dict(read.texts)[path]
     spans: tuple[marks.Span, ...] = ()
     if options.json and not options.quiet:
-        spans = marks.spans(path, written, _known(read, documents, written))
+        spans = marks.spans(path, written, _known(read, documents, [written]))
     _emit(
         output.single(
             text=written.removesuffix("\n"),
@@ -2333,6 +2341,105 @@ def branch_list(options: Options) -> None:
             line=text.item_line,
             identifier=lambda i: i.pull.branch,
             document=data.item,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+
+
+def _proposed(
+    options: Options, pull: review.Opened, slug: str
+) -> tuple[tuple[review.Proposed, ...], tuple[str, ...], tuple[Finding, ...]]:
+    """Read what an item changes at its commit: documents, other files and findings."""
+    root, ref = _repository(options)
+    deadline = _fetched(options, must=True)
+    limit = deadline - time.monotonic()
+    if not git.fetch_pull(root, pull.number, pull.commit, limit):
+        raise _fail(
+            f"could not fetch commit {pull.commit} of pull request #{pull.number}. "
+            "If its branch has just moved, run this again",
+            FAILED,
+        )
+    changed, said = git.changed_since(root, ref, pull.commit)
+    if said is not None:
+        raise _fail(undiffed(pull.branch, ref, said), FAILED)
+    prefix = _prefix(options, root)
+    texts, unreadable = git.document_texts_at(root, pull.commit, prefix)
+    listed, undecodable = git.utf8_at(root, pull.commit, f"{prefix}{policies.PATH}")
+    documents, findings = library_under_policies(
+        texts,
+        listed,
+        git.skills_on(root, pull.commit, prefix),
+        unreadable,
+        list_undecodable=undecodable,
+    )
+    written = dict(texts)
+    mine = [d for d in documents if f"{prefix}{d.path}" in changed]
+    known = marks.Known(documents)
+    if options.json:
+        read = Accepted(texts, unreadable, prefix, (root, ref))
+        known = _known(read, documents, [written[d.path] for d in mine])
+    proposed = tuple(
+        review.Proposed(
+            d,
+            written[d.path],
+            marks.spans(d.path, written[d.path], known) if options.json else (),
+            git.file_change(root, ref, pull.commit, f"{prefix}{d.path}"),
+        )
+        for d in mine
+    )
+    shown = {f"{prefix}{d.path}" for d in mine}
+    others = tuple(path for path in changed if path not in shown)
+    return proposed, others, about(findings, slug)
+
+
+@branch.command("show", context_settings=_SETTINGS)
+@click.argument("name")
+@universal
+def branch_show(options: Options, name: str) -> None:
+    """Show a branch whose documents wait for a person, with all that is in them.
+
+    The target is a branch `asdlc branch list` gives. Prints its newest commit, why
+    it cannot be merged, its checks, what is wrong with its documents, every other
+    file it changes, each document whole and what changed in an accepted one, and
+    the comments. With --json each document has its marks and links.
+    """
+    root, _ = _repository(options)
+    found = review.find(review.items(_reviewed(root), {}), name)
+    if found is None:
+        raise _no_item(name)
+    number = found.pull.number
+    row = github.open_row(root, number)
+    comments = github.comments(root, [number])
+    if row is None:
+        raise _no_answer(root, f"pull request #{number}")
+    if comments is None:
+        raise _no_answer(root, f"the comments on pull request #{number}")
+    opened, clean = review.Opened(*row[0]), row[1]
+    runs = github.check_runs(root, [opened.commit])[opened.commit]
+    if runs is None:
+        raise _no_answer(root, f"the checks of pull request #{number}")
+    said = tuple(review.Comment(*each) for each in comments[number])
+    written = {number: [each.text for each in said]}
+    item = review.find(review.items([opened], written), name)
+    if item is None:
+        raise _no_item(name)
+    documents, others, findings = _proposed(options, opened, item.intent)
+    checks = review.latest(runs)
+    shown = review.Opening(
+        item=item,
+        documents=documents,
+        others=others,
+        findings=findings,
+        checks=checks,
+        comments=said,
+        blocked=review.blocked(opened.draft, clean, checks),
+    )
+    _emit(
+        output.single(
+            text=text.opening(shown),
+            identifier=name,
+            document=data.opening(shown),
             as_json=options.json,
             quiet=options.quiet,
         )

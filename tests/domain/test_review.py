@@ -3,11 +3,14 @@ import dataclasses
 import pytest
 
 from asdlc.domain.review import (
+    Check,
     Kind,
     Opened,
     State,
+    blocked,
     find,
     items,
+    latest,
     reviewed,
     sending_back,
     sent_back,
@@ -104,3 +107,48 @@ def test_the_comment_that_sends_an_item_back_is_read_as_one():
 )
 def test_what_cannot_be_asked_of_any_item_is_refused(message, back, reason):
     assert unclear(message, back) == reason
+
+
+@pytest.mark.parametrize(
+    ("draft", "clean", "checks", "reasons"),
+    [
+        (False, True, [("a", "success"), ("b", "skipped"), ("c", "neutral")], ()),
+        (False, True, [], ()),
+        (True, True, [], ("it is a draft",)),
+        (False, False, [], ("it conflicts with main",)),
+        (False, None, [], ("GitHub has not said yet whether it conflicts with main",)),
+        (False, True, [("a", "failure")], ("the check 'a' ended as failure",)),
+        (False, True, [("a", "cancelled")], ("the check 'a' ended as cancelled",)),
+        (False, True, [("a", "")], ("the check 'a' has not finished",)),
+        (
+            *(True, False, [("a", "success"), ("b", "")]),
+            (
+                *("it is a draft", "it conflicts with main"),
+                "the check 'b' has not finished",
+            ),
+        ),
+    ],
+)
+def test_each_reason_an_item_cannot_be_merged_is_given(draft, clean, checks, reasons):
+    assert blocked(draft, clean, [Check(*each) for each in checks]) == reasons
+
+
+@pytest.mark.parametrize(
+    ("runs", "ended"),
+    [
+        ([("a", "failure", 1, 1), ("a", "success", 2, 1)], "success"),
+        ([("a", "success", 2, 1), ("a", "failure", 1, 1)], "success"),
+        ([("a", "success", 1, 1), ("a", "failure", 2, 2)], "failure"),
+        ([("a", "success", 1, 1), ("a", "", 0, 1)], ""),
+        ([("a", "failure", 1, 1), ("a", "success", 1, 2)], "failure"),
+        ([("a", "success", 1, 1), ("a", "failure", 1, 2)], "failure"),
+    ],
+)
+def test_a_check_is_as_its_latest_run_left_it(runs, ended):
+    assert latest(runs) == (Check("a", ended),)
+
+
+def test_checks_of_other_names_are_each_given():
+    runs = [("b", "failure", 1, 1), ("a", "success", 2, 1)]
+
+    assert latest(runs) == (Check("a", "success"), Check("b", "failure"))

@@ -13,7 +13,7 @@ from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
 from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Progress, Requirement, Standing
-from asdlc.domain.review import Item
+from asdlc.domain.review import Item, Opening
 from asdlc.domain.tasks import Intent, Pull, Task
 
 
@@ -120,6 +120,37 @@ def task_record(task: Task) -> str:
 
 def item_line(item: Item) -> str:
     return f"{item.pull.branch}\t{item.kind}\t{item.state}\t{item.pull.title}"
+
+
+def opening(found: Opening) -> str:
+    """Give an item in full: a field per line, then each text under a line naming it."""
+    pull = found.item.pull
+    fields = [
+        ("branch", pull.branch),
+        ("kind", found.item.kind),
+        ("intent", found.item.intent),
+        ("title", pull.title),
+        ("state", found.item.state),
+        ("commit", pull.commit),
+        ("pull request", pull.link),
+        *(("cannot be merged", reason) for reason in found.blocked),
+        *(
+            ("check", f"{check.name}\t{check.conclusion or 'not finished'}")
+            for check in found.checks
+        ),
+        *(("finding", finding_line(one)) for one in found.findings),
+        *(("other file", path) for path in found.others),
+    ]
+    texts = []
+    for each in found.documents:
+        texts.append(f"document\t{each.document.path}\n{each.text.rstrip('\n')}")
+        if each.change:
+            texts.append(f"change\t{each.document.path}\n{each.change.rstrip('\n')}")
+    for comment in found.comments:
+        when = datetime.fromtimestamp(comment.when, UTC).strftime("%Y-%m-%d %H:%M")
+        texts.append(f"comment\t{comment.author}\t{when}\n{comment.text}")
+    lines = "\n".join(f"{name}\t{value}" for name, value in fields)
+    return "\n\n".join((lines, *texts))
 
 
 def intent_line(intent: Intent) -> str:

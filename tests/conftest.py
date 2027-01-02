@@ -298,8 +298,9 @@ GH_STAND_IN = r"""#!/bin/sh
 #               the answer is a 404
 #   main.json   a repository's main branch; with no such file, a 404
 #   comments-N.json  the comments on pull request N; with no such file, none
-#   fail        when it holds the name of a call (list, comments, pull, page, create,
-#               comment, ready, intent or main), that call fails
+#   checks.json the check runs of every commit; with no such file, none
+#   fail        when it holds the name of a call (list, comments, checks, pull, page,
+#               create, comment, ready, intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
 *) here=. ;;
@@ -390,6 +391,9 @@ if [ "$1" = api ]; then
         number=${path%/comments*}
         number=${number##*/}
         ;;
+    "GET ${route%/pulls}/commits/"*"/check-runs?filter=all&per_page=100")
+        call=checks
+        ;;
     "GET ${route%/pulls}") call=page ;;
     "GET $route/"*)
         call=pull
@@ -428,6 +432,13 @@ comments)
         cat "$here/comments-$number.json"
     else
         echo '[]'
+    fi
+    ;;
+checks)
+    if [ -f "$here/checks.json" ]; then
+        cat "$here/checks.json"
+    else
+        echo '{"total_count": 0, "check_runs": []}'
     fi
     ;;
 page)
@@ -503,14 +514,27 @@ def item_row(
     title: str = "",
     base: str = "main",
     owner: str = "o",
+    clean: bool | None = True,
 ) -> dict[str, object]:
     """Give an open pull request with what a review of it needs.
 
     `owner` is whose repository its branch is in. The one it is opened on is `o/r`.
+    `clean` is whether GitHub says it merges without a conflict.
     """
     head = {"ref": branch, "sha": commit, "repo": {"full_name": f"{owner}/r"}}
     into = {"ref": base, "repo": {"full_name": "o/r"}}
-    return pull_row(branch, number) | {"head": head, "base": into, "title": title}
+    about = {"title": title, "state": "open", "mergeable": clean}
+    return pull_row(branch, number) | {"head": head, "base": into, **about}
+
+
+def write_checks(gh: Gh, **conclusions: str | None) -> None:
+    """Set the check runs of every commit, by name; None is one still running."""
+    runs = [
+        {"id": at, "name": name, "conclusion": ended, "check_suite": {"id": 1}}
+        for at, (name, ended) in enumerate(conclusions.items())
+    ]
+    answer = {"total_count": len(runs), "check_runs": runs}
+    (gh.program.parent / "checks.json").write_text(json.dumps(answer))
 
 
 def write_comments(gh: Gh, number: int, *bodies: str) -> None:
