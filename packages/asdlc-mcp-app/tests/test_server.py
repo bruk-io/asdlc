@@ -21,7 +21,14 @@ FOR_THE_VIEW = {
     "view_documents": {"repository": "claims"},
     "view_document": {"repository": "claims", "path": SPEC},
 }
-EVERY = FOR_CLAUDE | FOR_THE_VIEW
+ITEM = {"repository": "claims", "branch": "spec/claims"}
+ACTS = {
+    "accept_item": ITEM | {"commit": "a5b27ba"},
+    "comment_on_item": ITEM | {"message": "--Why two?\nI ask."},
+    "send_item_back": ITEM | {"reason": "Say why."},
+}
+READS = FOR_CLAUDE | FOR_THE_VIEW
+EVERY = READS | ACTS
 
 
 def printed(name: str):
@@ -32,7 +39,7 @@ def text(answer: dict) -> str:
     return "\n".join(part["text"] for part in answer["content"])
 
 
-def test_claude_sees_three_tools_and_every_tool_only_reads(start: Start) -> None:
+def test_claude_sees_three_tools_and_they_only_read(start: Start) -> None:
     tools = {tool["name"]: tool for tool in start(SHOWS_VIEWS)("tools/list")["tools"]}
     hidden = {
         name
@@ -40,16 +47,17 @@ def test_claude_sees_three_tools_and_every_tool_only_reads(start: Start) -> None
         if tool.get("_meta", {}).get("ui", {}).get("visibility") == ["app"]
     }
     assert set(tools) - hidden == set(FOR_CLAUDE)
-    assert hidden == set(FOR_THE_VIEW)
-    assert all(tool["annotations"]["readOnlyHint"] for tool in tools.values())
+    assert hidden == set(FOR_THE_VIEW | ACTS)
+    reads = {name for name, t in tools.items() if t["annotations"]["readOnlyHint"]}
+    assert reads == set(READS)
     assert all("repository" in t["inputSchema"]["properties"] for t in tools.values())
 
 
-def test_no_tool_asks_asdlc_for_more_than_to_list_or_show(
+def test_no_tool_that_reads_asks_asdlc_for_more_than_to_list_or_show(
     start: Start, asdlc: StandIn
 ) -> None:
     ask = start(SHOWS_VIEWS)
-    for name, arguments in EVERY.items():
+    for name, arguments in READS.items():
         assert not ask("tools/call", name=name, arguments=arguments).get("isError")
     ask("tools/call", name="read_document", arguments={"path": SPEC, "branch": "b"})
     assert {call[1] for call in asdlc.calls()} == {"list", "show"}
@@ -160,3 +168,60 @@ def test_a_failure_is_said_in_words_and_is_no_empty_list(
     assert refused() == "Error: GitHub did not give the list"
     (asdlc.folder / "asdlc").unlink()
     assert "program asdlc was not found" in refused()
+
+
+@pytest.mark.parametrize(
+    ("tool", "flags"),
+    [
+        ("accept_item", ["--merged", "--commit=a5b27ba"]),
+        ("comment_on_item", ["--message=--Why two?\nI ask."]),
+        ("send_item_back", ["--sent-back", "--message=Say why."]),
+    ],
+)
+def test_a_button_runs_one_command_with_what_the_owner_gave(
+    start: Start, asdlc: StandIn, tool: str, flags: list[str]
+) -> None:
+    answer = start(SHOWS_VIEWS)("tools/call", name=tool, arguments=ACTS[tool])
+    [[noun, verb, _, _, _, *sent]] = asdlc.calls()
+    assert [noun, verb, *sent] == ["branch", "set", *flags, "--", "spec/claims"]
+    assert answer["structuredContent"]["done"] == printed("branch-set")
+
+
+@pytest.mark.parametrize("name", ACTS)
+def test_with_no_views_nothing_is_done(start: Start, asdlc: StandIn, name: str) -> None:
+    answer = start({})("tools/call", name=name, arguments=ACTS[name])
+    assert answer["isError"]
+    assert "Nothing was done" in text(answer)
+    assert not (asdlc.folder / "calls").exists()
+
+
+@pytest.mark.parametrize("given", [{}, {"commit": ""}, {"commit": " "}])
+def test_nothing_is_accepted_with_no_commit(
+    start: Start, asdlc: StandIn, given: dict
+) -> None:
+    answer = start(SHOWS_VIEWS)(
+        "tools/call", name="accept_item", arguments=ITEM | given
+    )
+    assert answer["isError"]
+    assert not (asdlc.folder / "calls").exists()
+
+
+def test_the_view_can_tell_that_a_branch_has_moved(
+    start: Start, asdlc: StandIn
+) -> None:
+    ask = start(SHOWS_VIEWS)
+    fails = asdlc.folder / "fails"
+
+    def refused() -> dict:
+        arguments = ACTS["accept_item"]
+        answer = ask("tools/call", name="accept_item", arguments=arguments)
+        assert answer["isError"]
+        assert fails.read_text() in text(answer)
+        return answer.get("structuredContent", {})
+
+    fails.write_text("nothing was merged: its branch has moved since a, and is at b")
+    assert refused()["moved"]
+    fails.write_text("nothing was merged: gh: Head branch was modified. (HTTP 409)")
+    assert refused()["moved"]
+    fails.write_text("nothing was merged: the check 'slow' has not finished")
+    assert refused() == {}

@@ -19,6 +19,10 @@ from asdlc_mcp_app.command import Answer, Failed, Programs, run
 
 VIEW = "ui://asdlc/review.html"
 _READS = ToolAnnotations(read_only_hint=True)
+_ACTS = ToolAnnotations(read_only_hint=False)
+
+# How asdlc, and GitHub through it, say that a branch is not at the commit to merge.
+_MOVED = ("its branch has moved since", "Head branch was modified")
 
 type Row = dict[str, Any]
 
@@ -195,6 +199,63 @@ def build(settings: Settings) -> MCPServer:
     def view_document(repository: str, path: str) -> CallToolResult:
         """Give the view one document on main, with its marks and links."""
         return for_view(repository, "document", _row, "document", "show", "--", path)
+
+    def act(ctx: Context, repository: str, branch: str, *flags: str) -> CallToolResult:
+        """Run `asdlc branch set`, for an owner who pressed a button in the view.
+
+        Raises:
+            Failed: the client shows no views, so nobody pressed one.
+        """
+        if not client_supports_apps(ctx):
+            raise Failed(
+                "Nothing was done. Only the owner accepts, comments on or sends back "
+                "an item, with a button in the review app, and this client cannot "
+                f"show it. They can do it on GitHub, on the pull request of {branch}."
+            )
+        answer = ask(repository, "branch", "set", *flags, "--", branch)
+        data = {
+            "repository": own,
+            "done": _row(answer),
+            "warning": answer.warning or None,
+        }
+        return _result("Done.", data=data)
+
+    @apps.tool(resource_uri=VIEW, visibility=["app"], annotations=_ACTS)
+    def accept_item(
+        ctx: Context, repository: str, branch: str, commit: str
+    ) -> CallToolResult:
+        """Accept an item: merge it into main at the commit the owner was shown.
+
+        When its branch has moved since, nothing is merged and `moved` is true.
+        """
+
+        def accept() -> CallToolResult:
+            if not commit.strip():
+                raise Failed("Nothing was merged: the commit that was read is missing.")
+            return act(ctx, repository, branch, "--merged", f"--commit={commit}")
+
+        answer = _said(accept)
+        said = "".join(
+            part.text for part in answer.content if isinstance(part, TextContent)
+        )
+        if answer.is_error and any(words in said for words in _MOVED):
+            answer.structured_content = {"repository": own, "moved": True}
+        return answer
+
+    @apps.tool(resource_uri=VIEW, visibility=["app"], annotations=_ACTS)
+    def comment_on_item(
+        ctx: Context, repository: str, branch: str, message: str
+    ) -> CallToolResult:
+        """Put the owner's comment on an item's pull request."""
+        return _said(lambda: act(ctx, repository, branch, f"--message={message}"))
+
+    @apps.tool(resource_uri=VIEW, visibility=["app"], annotations=_ACTS)
+    def send_item_back(
+        ctx: Context, repository: str, branch: str, reason: str
+    ) -> CallToolResult:
+        """Send an item back, with the owner's reason as a comment."""
+        flags = ("--sent-back", f"--message={reason}")
+        return _said(lambda: act(ctx, repository, branch, *flags))
 
     server = MCPServer("asdlc-mcp-app", extensions=[apps])
     server.add_tool(list_items, title="List what waits", annotations=_READS)
