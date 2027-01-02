@@ -6,6 +6,16 @@ check:
     uv run mypy
     uv run pytest -q -n auto
 
+# everything for the app in packages/asdlc-mcp-app, and that its view.html is what view/ builds
+[working-directory: 'packages/asdlc-mcp-app']
+check-app:
+    uv run ruff format --check .
+    uv run ruff check .
+    uv run mypy
+    uv run pytest -q
+    npm --prefix view ci --no-audit --no-fund
+    npm --prefix view run check
+
 # the tests alone, one at a time unless told otherwise: `just test -n auto`
 test *args:
     uv run pytest {{args}}

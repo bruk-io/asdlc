@@ -6,6 +6,7 @@ kind: plan
 ## Files that change
 
 - .github/workflows/ci.yml
+- .gitignore
 - CLAUDE.md
 - README.md
 - justfile
@@ -41,9 +42,13 @@ kind: plan
 - packages/asdlc-mcp-app/tests/test_signin.py (new)
 - packages/asdlc-mcp-app/view/package.json (new)
 - packages/asdlc-mcp-app/view/package-lock.json (new)
+- packages/asdlc-mcp-app/view/tsconfig.json (new)
+- packages/asdlc-mcp-app/view/build.ts (new)
 - packages/asdlc-mcp-app/view/index.html (new)
 - packages/asdlc-mcp-app/view/src/app.ts (new)
+- packages/asdlc-mcp-app/view/src/markdown.ts (new)
 - packages/asdlc-mcp-app/view/src/render.ts (new)
+- packages/asdlc-mcp-app/view/src/style.css (new)
 - packages/asdlc-mcp-app/view/src/app.test.ts (new)
 - packages/asdlc-mcp-app/view/src/render.test.ts (new)
 - packages/asdlc-mcp-app/deploy/Dockerfile (new)

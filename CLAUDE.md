@@ -7,6 +7,7 @@ A Claude Code plugin implementing Anthropic's AI-native SDLC playbook. It is bui
 ## Commands
 
 - `just check` - `asdlc document check` on the example, formatting, ruff, mypy in strict mode over `src/` and every Python test. It does not run the hooks module's TypeScript tests. Exits non-zero on any failure. Run it before saying any change is done, and paste its result. It runs the tests in parallel, on up to eight workers.
+- `just check-app` - the checks of `packages/asdlc-mcp-app`, which `just check` does not run. CI does. It fails when `view.html` is not what `view/` builds.
 - `claude plugin test plugins/asdlc` - the hooks module's TypeScript tests. CI runs them and `just check` does not: run it after changing `plugins/asdlc/hooks/` or `plugins/asdlc/types/`, or a `--json` shape that `/asdlc` reads.
 - `uv run pytest tests/test_cli.py` - one file's tests, or one test with `-k`, one at a time.
 - `uv run asdlc requirement list --root examples/claims` - try a command against the worked example.
