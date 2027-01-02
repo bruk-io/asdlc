@@ -1,40 +1,228 @@
-"""A trial: does Claude Desktop show a local view, and does its button work?
+"""The MCP server: the tools Claude has, those the view has, and the view itself.
 
-One tool opens the view. The other is marked for the view alone, so a host must
-not offer it to Claude.
+A tool runs `asdlc` and passes on what it prints. Claude Desktop can run more than
+one copy of the server, so nothing is kept from one call for the next.
 """
 
-from datetime import datetime
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.resources import files
-from itertools import count
+from pathlib import Path
+from typing import Any
 
 from mcp.server.apps import Apps, client_supports_apps
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-VIEW = "ui://asdlc/trial.html"
+from asdlc_mcp_app.command import Answer, Failed, Programs, run
+
+VIEW = "ui://asdlc/review.html"
+_READS = ToolAnnotations(read_only_hint=True)
+
+type Row = dict[str, Any]
 
 
-def build() -> MCPServer:
-    """Make the server, with the count of presses it has answered at none."""
+@dataclass(frozen=True)
+class Settings:
+    """What the app is set up with: a checkout, and where the programs are."""
+
+    repository: Path
+    programs: Programs = Programs()
+
+
+def _result(*texts: str, data: Row | None = None) -> CallToolResult:
+    content = [TextContent(type="text", text=text) for text in texts if text]
+    return CallToolResult(content=list(content), structured_content=data)
+
+
+def _said(answer: Callable[[], CallToolResult]) -> CallToolResult:
+    """Give an answer, or the words that say why there is none."""
+    try:
+        return answer()
+    except Failed as failed:
+        text = TextContent(type="text", text=str(failed))
+        return CallToolResult(content=[text], is_error=True)
+
+
+def _rows(answer: Answer) -> list[Row]:
+    if not isinstance(answer.found, list):
+        raise Failed("asdlc did not print a list.")
+    return answer.found
+
+
+def _row(answer: Answer) -> Row:
+    if not isinstance(answer.found, dict):
+        raise Failed("asdlc did not print one record.")
+    return answer.found
+
+
+def _listed(name: str, items: list[Row]) -> str:
+    """Word the list of items, one to a line."""
+    if not items:
+        return f"No documents wait for the owner in {name}."
+    lines = (
+        f"- {item['branch']} ({item['kind']}, {item['state']}): {item['title']} "
+        f"{item['pull_request']}"
+        for item in items
+    )
+    return "\n".join([f"Documents that wait for the owner in {name}:", *lines])
+
+
+def build(settings: Settings) -> MCPServer:
+    """Make the server for one checkout."""
     apps = Apps()
-    presses = count(1)
     html = files("asdlc_mcp_app").joinpath("view.html").read_text(encoding="utf-8")
-    apps.add_html_resource(VIEW, html, name="asdlc trial", prefers_border=True)
+    apps.add_html_resource(VIEW, html, name="asdlc review", prefers_border=True)
+    own = settings.repository.name
 
-    @apps.tool(resource_uri=VIEW, title="Open the asdlc trial view")
-    def open_trial(ctx: Context) -> str:
-        """Open the asdlc trial view, which has one button and one link."""
-        supports = "says" if client_supports_apps(ctx) else "does not say"
-        return f"The trial view was asked for. This client {supports} it shows views."
+    def ask(repository: str, noun: str, verb: str, *rest: str) -> Answer:
+        """Run `asdlc` on the repository a call names, or the only one there is."""
+        if repository not in ("", own):
+            raise Failed(f"There is no repository '{repository}' here. There is {own}.")
+        return run(settings.programs, settings.repository, noun, verb, *rest)
 
-    @apps.tool(resource_uri=VIEW, visibility=["app"], title="Answer the trial button")
-    def press_trial_button() -> str:
-        """Answer a press of the button in the trial view."""
-        return f"The server answered press {next(presses)} at {datetime.now():%H:%M:%S}"
+    @apps.tool(resource_uri=VIEW, title="Review documents", annotations=_READS)
+    def open_review(
+        ctx: Context, repository: str = "", branch: str = ""
+    ) -> CallToolResult:
+        """Show the owner the app where they review asdlc documents.
 
-    return MCPServer("asdlc-mcp-app", extensions=[apps])
+        It opens on the list of what waits for them or, when `branch` is one that
+        `list_items` gives, on the documents of that branch. Only the owner can
+        accept, comment on or send back documents, in the app. `repository` can be
+        left out when there is only one.
+        """
+
+        def open_() -> CallToolResult:
+            answer = ask(repository, "branch", "list")
+            items = _rows(answer)
+            listed = _listed(own, items)
+            if branch and branch not in [item["branch"] for item in items]:
+                raise Failed(f"{branch} does not wait for the owner.\n{listed}")
+            if not client_supports_apps(ctx):
+                return _result(listed, answer.warning)
+            where = f"on {branch}" if branch else "on the list"
+            return _result(
+                f"The review app is open for the owner, {where}.",
+                listed,
+                answer.warning,
+                data={
+                    "repository": own,
+                    "branch": branch or None,
+                    "items": items,
+                    "warning": answer.warning or None,
+                },
+            )
+
+        return _said(open_)
+
+    def list_items(repository: str = "") -> CallToolResult:
+        """List the branches whose asdlc documents wait for the owner.
+
+        Each is an intent, a spec, a plan, tasks or a closing that is not on `main`
+        yet, and is waiting or was sent back.
+        """
+
+        def read() -> CallToolResult:
+            answer = ask(repository, "branch", "list")
+            return _result(_listed(own, _rows(answer)), answer.warning)
+
+        return _said(read)
+
+    def read_document(
+        path: str, repository: str = "", branch: str = ""
+    ) -> CallToolResult:
+        """Read one asdlc document, whole, as it is written.
+
+        `path` is such as `intent/<slug>/spec.md`. It is read on `main` or, when
+        `branch` is one that `list_items` gives, as that branch proposes it. A path
+        the branch does not have is answered with those it does.
+        """
+
+        def read() -> CallToolResult:
+            if not branch:
+                answer = ask(repository, "document", "show", "--", path)
+                return _result(_row(answer)["text"], answer.warning)
+            answer = ask(repository, "branch", "show", "--", branch)
+            documents = {each["path"]: each for each in _row(answer)["documents"]}
+            if path not in documents:
+                raise Failed(
+                    f"{branch} has no document '{path}'. It has: "
+                    f"{', '.join(documents) or 'none'}."
+                )
+            return _result(documents[path]["text"], answer.warning)
+
+        return _said(read)
+
+    def for_view(
+        repository: str,
+        key: str,
+        read: Callable[[Answer], object],
+        noun: str,
+        verb: str,
+        *rest: str,
+    ) -> CallToolResult:
+        """Give the view what a command printed, under `key`."""
+
+        def give() -> CallToolResult:
+            answer = ask(repository, noun, verb, *rest)
+            data = {
+                "repository": own,
+                key: read(answer),
+                "warning": answer.warning or None,
+            }
+            return _result(f"The {key} for the view.", data=data)
+
+        return _said(give)
+
+    @apps.tool(resource_uri=VIEW, visibility=["app"], annotations=_READS)
+    def view_items(repository: str) -> CallToolResult:
+        """Give the view the items of a repository."""
+        return for_view(repository, "items", _rows, "branch", "list")
+
+    @apps.tool(resource_uri=VIEW, visibility=["app"], annotations=_READS)
+    def view_item(repository: str, branch: str) -> CallToolResult:
+        """Give the view one item in full."""
+        return for_view(repository, "item", _row, "branch", "show", "--", branch)
+
+    @apps.tool(resource_uri=VIEW, visibility=["app"], annotations=_READS)
+    def view_documents(repository: str) -> CallToolResult:
+        """Give the view every document on main."""
+        return for_view(repository, "documents", _rows, "document", "list")
+
+    @apps.tool(resource_uri=VIEW, visibility=["app"], annotations=_READS)
+    def view_document(repository: str, path: str) -> CallToolResult:
+        """Give the view one document on main, with its marks and links."""
+        return for_view(repository, "document", _row, "document", "show", "--", path)
+
+    server = MCPServer("asdlc-mcp-app", extensions=[apps])
+    server.add_tool(list_items, title="List what waits", annotations=_READS)
+    server.add_tool(read_document, title="Read a document", annotations=_READS)
+    return server
+
+
+def settings(args: list[str] | None = None) -> Settings:
+    """Read how the app is set up from its command line."""
+    parser = argparse.ArgumentParser(
+        prog="asdlc-mcp-app",
+        description="Serve asdlc documents for review in Claude Desktop, over stdio.",
+    )
+    parser.add_argument(
+        "--repository",
+        type=Path,
+        required=True,
+        help="the full path of a checkout of the repository to review",
+    )
+    for name in ("asdlc", "git", "gh"):
+        parser.add_argument(
+            f"--{name}", default=name, help=f"the full path of {name}, if not on PATH"
+        )
+    given = parser.parse_args(args)
+    programs = Programs(given.asdlc, given.git, given.gh)
+    return Settings(given.repository.expanduser().resolve(), programs)
 
 
 def main() -> None:
     """Serve over stdio."""
-    build().run("stdio")
+    build(settings()).run("stdio")

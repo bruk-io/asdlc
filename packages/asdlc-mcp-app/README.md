@@ -2,7 +2,18 @@
 
 An MCP server that shows asdlc documents for review in Claude Desktop. It is a Python package of its own: it has its own dependencies, lockfile, environment and tests, and imports nothing from `asdlc`.
 
-The server is still the trial described at the end. Its view draws a document, and no tool gives it one yet.
+The tools are in place. The view still draws one document only, and does not use them yet.
+
+## The server
+
+`asdlc-mcp-app --repository <checkout>` serves over stdio. It learns everything by running `asdlc`, and `src/asdlc_mcp_app/command.py` is the only module that starts a program.
+
+| Flag | What it says |
+|---|---|
+| `--repository` | the full path of a checkout of the repository to review |
+| `--asdlc`, `--git`, `--gh` | the full path of each program, for when it is not on `PATH`. An app started from the macOS Dock does not get the shell's `PATH` |
+
+Claude sees three tools, which only read: `open_review`, `list_items` and `read_document`. The view has four more, which Claude does not see: `view_items`, `view_item`, `view_documents` and `view_document`. Each gives what `asdlc` printed with `--json`, unchanged. In a client that shows no views, `open_review` answers with the list as text.
 
 ## Run its checks
 
