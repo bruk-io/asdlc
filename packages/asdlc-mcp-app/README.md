@@ -2,7 +2,7 @@
 
 An MCP server that shows asdlc documents for review in Claude Desktop. It is a Python package of its own: it has its own dependencies, lockfile, environment and tests, and imports nothing from `asdlc`.
 
-The tools are in place. The view still draws one document only, and does not use them yet.
+[Review in Claude Desktop](../../README.md#review-in-claude-desktop) in the root README says how to set it up. It reads, and has no button yet that accepts a document, comments on one or sends one back.
 
 ## The server
 
@@ -27,6 +27,8 @@ Three more tools act, and only for the view: `accept_item`, `comment_on_item` an
 
 `view/` is TypeScript, and `npm run build` there writes `src/asdlc_mcp_app/view.html`: one file, with its script and styles inside it. That file is committed, so the package needs no Node. Build it again after any change under `view/`.
 
+- `src/app.ts` is the places the owner can be (the list of what waits, one item, the documents on `main`, one of those), what is read for each and the way back. Each place is filled by one of the view's tools. It asks the host to open a page on GitHub, and loads nothing itself.
+- `src/main.ts` connects it to the host, and `src/make.ts` makes elements, with text put in as text.
 - `src/markdown.ts` lays out Markdown, and keeps where in the text each piece was written. Links, images and HTML are not Markdown to it: they are shown as they are written.
 - `src/render.ts` draws a document with the marks and links that `asdlc document show --json` found. It decides none of them.
 - `src/style.css` gives each kind of mark its look.

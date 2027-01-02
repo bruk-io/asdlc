@@ -10,7 +10,7 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const VIEW = at("../src/asdlc_mcp_app/view.html");
 
 const { outputFiles } = await build({
-  entryPoints: [at("src/app.ts")],
+  entryPoints: [at("src/main.ts")],
   bundle: true,
   format: "esm",
   platform: "browser",

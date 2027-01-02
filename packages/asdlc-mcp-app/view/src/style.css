@@ -81,3 +81,71 @@ span.requirement { border-bottom-width: 1px; } /* named, and not to be found */
 .file { text-decoration: underline; }
 .file::after, .pull-request::after { content: "\2197"; font-size: 0.8em; }
 .pull-request { padding: 0 0.45em; border: 1px solid var(--mark); border-radius: 1em; }
+
+/* The view around a document. It scrolls by itself, as the host may give the frame
+   the height of all that is in it. */
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+nav .space { flex: 1; text-align: right; color: var(--quiet); }
+main { max-height: 640px; overflow-y: auto; padding-top: 10px; }
+[data-display="fullscreen"] main { max-height: calc(100vh - 90px); }
+button {
+  padding: 0.25em 0.8em;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button:focus-visible, input:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--requirement);
+  outline-offset: 1px;
+}
+button[aria-current] { border-color: var(--requirement); color: var(--requirement); }
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--requirement);
+  text-align: left;
+  text-decoration: underline;
+}
+button.out::after { content: "\2197"; font-size: 0.8em; }
+input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.4em 0.7em;
+  margin-bottom: 0.8em;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+}
+small, .path { color: var(--quiet); }
+.path { font-family: var(--mono); font-size: 0.88em; }
+.rows { padding: 0; list-style: none; }
+.rows li { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 6px 0; }
+.rows li[hidden] { display: none; }
+.rows small { flex-basis: 100%; }
+.state { padding: 0 0.5em; border: 1px solid currentcolor; border-radius: 1em; font-size: 0.85em; }
+.waiting { color: var(--step); }
+.sent-back { color: var(--question); }
+.box { max-width: 46em; margin-bottom: 0.8em; }
+.box h2 { margin: 0.6em 0 0.3em; border: 0; font-size: 1em; }
+section[data-path] { margin-top: 1.5em; border-top: 3px solid var(--line); }
+.comment { max-width: 46em; padding-left: 1em; border-left: 3px solid var(--line); }
+.said { white-space: pre-wrap; overflow-wrap: break-word; }
+.error { white-space: pre-wrap; color: var(--concern); }
+.warning { color: var(--question); }
+.change span { display: block; }
+.change .added { color: var(--step); background: light-dark(#e6f4ea, #17301f); }
+.change .removed { color: var(--concern); background: light-dark(#fbe9e9, #3a1d1d); }
+.change .place { color: var(--quiet); }

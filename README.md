@@ -235,6 +235,52 @@ Its limits:
 
 The module hooks no tool call, so it cannot answer in place of the guard or the merge gate, and a test holds it to that. `claude plugin test plugins/asdlc` runs its tests. CI does, and `just check` does not.
 
+## Review in Claude Desktop
+
+An app for Claude Desktop that shows the documents that wait for you: an intent, a spec, a plan, tasks or a closing, each whole, with its requirements, questions and ids marked and linked. It also shows what changed in a document that is accepted already, what `asdlc document check` finds, the pull request's checks and its comments, and any document on `main`. It runs on your machine and learns everything from the `asdlc` command. It is in `packages/asdlc-mcp-app/` and is not part of the plugin.
+
+It only reads for now: accept a document on GitHub, by merging its pull request.
+
+You need what the [Quickstart](#quickstart) lists, and [Claude Desktop](https://claude.com/download). In a terminal:
+
+1. Install the command and the app:
+
+   ```
+   uv tool install git+https://github.com/bruk-io/asdlc
+   uv tool install --python 3.14 "git+https://github.com/bruk-io/asdlc#subdirectory=packages/asdlc-mcp-app"
+   ```
+
+2. Print the full path of each program, for the next step. Claude Desktop does not get your terminal's `PATH`, so it needs them:
+
+   ```
+   echo "$(uv tool dir --bin)/asdlc-mcp-app"
+   echo "$(uv tool dir --bin)/asdlc"
+   command -v git gh
+   ```
+
+3. In Claude Desktop, open Settings, then Developer, then **Edit Config**. In the file it shows, `claude_desktop_config.json`, add the app beside any server that is there already, with your paths and the clone to review:
+
+   ```json
+   {
+     "mcpServers": {
+       "asdlc": {
+         "command": "/Users/you/.local/bin/asdlc-mcp-app",
+         "args": [
+           "--repository", "/Users/you/code/your-repository",
+           "--asdlc", "/Users/you/.local/bin/asdlc",
+           "--git", "/usr/bin/git",
+           "--gh", "/opt/homebrew/bin/gh"
+         ]
+       }
+     }
+   }
+   ```
+
+4. Quit Claude Desktop and open it again.
+5. In a new chat, ask "What asdlc documents wait for me?", or "Open the asdlc review".
+
+To update both, run `uv tool upgrade asdlc asdlc-mcp-app` and restart Claude Desktop. When something is missing, the app says which program or setting it is.
+
 ## Who may merge
 
 In a repository with `intent/` on its `main`, Claude cannot merge a pull request or push to `main` until a person allows it. To allow it, type `/asdlc:allow-merge` in the session. The grant lasts until the session ends, and covers the session's main agent only: never a subagent, and never another session. Claude cannot type it: the command is one the model cannot run.
@@ -353,7 +399,7 @@ The first full run of this repository's five replayed tasks passed four (80%) on
 
 ## What is built, and what is not
 
-Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the loop workflow, five templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
+Built: the document format and its lint, scaffold commands, task and intent state read from git, requirements and lineage, the guard, lint after each document edit, the merge gate, `asdlc task start` and `asdlc task stop`, replay evals, the measures, the `/asdlc` progress view, the app for [Claude Desktop](#review-in-claude-desktop), the loop workflow, five templates and a worked example. Five skills, one for each row above, and `allow-merge`, which only a person can load.
 
 Not built yet:
 
