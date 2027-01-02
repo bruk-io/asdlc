@@ -2,7 +2,18 @@ import dataclasses
 
 import pytest
 
-from asdlc.domain.review import Kind, Opened, State, items, reviewed, sent_back
+from asdlc.domain.review import (
+    Check,
+    Kind,
+    Opened,
+    State,
+    blocked,
+    find,
+    items,
+    latest,
+    reviewed,
+    sent_back,
+)
 
 PULL = Opened("spec/claims", 7, "link", False, "Spec: a", "main", "c1", False)
 
@@ -62,3 +73,57 @@ def test_an_item_reads_as_sent_back_until_its_branch_has_a_new_commit():
 )
 def test_only_a_comments_last_line_sends_an_item_back(comment, expected):
     assert sent_back("c1", ["first", comment, "last"]) is expected
+
+
+def test_of_two_branches_of_one_name_the_repositorys_own_is_found():
+    fork = dataclasses.replace(PULL, number=3, fork=True)
+    found = items([fork, PULL, pull("plan/claims", 9)], {})
+
+    assert find(found, "spec/claims").pull == PULL
+    assert find(found[:1], "spec/claims").pull == fork
+    assert find(found, "spec/other") is None
+
+
+@pytest.mark.parametrize(
+    ("draft", "clean", "checks", "reasons"),
+    [
+        (False, True, [("a", "success"), ("b", "skipped"), ("c", "neutral")], ()),
+        (False, True, [], ()),
+        (True, True, [], ("it is a draft",)),
+        (False, False, [], ("it conflicts with main",)),
+        (False, None, [], ("GitHub has not said yet whether it conflicts with main",)),
+        (False, True, [("a", "failure")], ("the check 'a' ended as failure",)),
+        (False, True, [("a", "cancelled")], ("the check 'a' ended as cancelled",)),
+        (False, True, [("a", "")], ("the check 'a' has not finished",)),
+        (
+            *(True, False, [("a", "success"), ("b", "")]),
+            (
+                *("it is a draft", "it conflicts with main"),
+                "the check 'b' has not finished",
+            ),
+        ),
+    ],
+)
+def test_each_reason_an_item_cannot_be_merged_is_given(draft, clean, checks, reasons):
+    assert blocked(draft, clean, [Check(*each) for each in checks]) == reasons
+
+
+@pytest.mark.parametrize(
+    ("runs", "ended"),
+    [
+        ([("a", "failure", 1, 1), ("a", "success", 2, 1)], "success"),
+        ([("a", "success", 2, 1), ("a", "failure", 1, 1)], "success"),
+        ([("a", "success", 1, 1), ("a", "failure", 2, 2)], "failure"),
+        ([("a", "success", 1, 1), ("a", "", 0, 1)], ""),
+        ([("a", "failure", 1, 1), ("a", "success", 1, 2)], "failure"),
+        ([("a", "success", 1, 1), ("a", "failure", 1, 2)], "failure"),
+    ],
+)
+def test_a_check_is_as_its_latest_run_left_it(runs, ended):
+    assert latest(runs) == (Check("a", ended),)
+
+
+def test_checks_of_other_names_are_each_given():
+    runs = [("b", "failure", 1, 1), ("a", "success", 2, 1)]
+
+    assert latest(runs) == (Check("a", "success"), Check("b", "failure"))

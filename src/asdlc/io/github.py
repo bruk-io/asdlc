@@ -156,6 +156,24 @@ def open_rows(root: Path) -> tuple[OpenRow, ...] | None:
     return tuple(found) if len(found) == len(listed) else None
 
 
+def open_row(root: Path, number: int) -> tuple[OpenRow, bool | None] | None:
+    """Read one open pull request, and whether GitHub says it merges cleanly.
+
+    GitHub works that out after it is first asked, and it is None until then. The
+    whole answer is None when GitHub gave none, or the pull request is not open.
+    """
+    answer = _answer(root, "api", f"{_PULLS}/{number}")
+    try:
+        row = json.loads(answer) if answer is not None else None
+    except ValueError:
+        return None
+    read = _open_row(row)
+    if read is None or _field(row, "state") != "open":
+        return None
+    clean = row.get("mergeable") if isinstance(row, dict) else None
+    return read, clean if isinstance(clean, bool) else None
+
+
 # A comment on a pull request: who wrote it, when, its text and its link.
 type CommentRow = tuple[str, int, str, str]
 

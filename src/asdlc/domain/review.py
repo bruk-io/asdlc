@@ -9,9 +9,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from asdlc.domain.documents import Document, Finding
+from asdlc.domain.marks import Span
 from asdlc.domain.merge import MAIN
 
 _SENT_BACK = "asdlc: sent back "
+_PASSED = frozenset({"success", "neutral", "skipped"})
 
 
 class Kind(StrEnum):
@@ -91,3 +94,95 @@ def items(
             state = State.SENT_BACK if back else State.WAITING
             found.append(Item(pull, *adds, state))
     return tuple(found)
+
+
+def find(found: Iterable[Item], branch: str) -> Item | None:
+    """Pick the item on a branch.
+
+    A fork can have a branch of the same name, and this repository's own is the
+    one that is meant.
+    """
+    on_it = (item for item in found if item.pull.branch == branch)
+    return min(on_it, key=lambda item: item.pull.fork, default=None)
+
+
+@dataclass(frozen=True)
+class Check:
+    """One check of a commit, as its latest run left it."""
+
+    name: str
+    conclusion: str  # GitHub's word, and empty while it has not finished
+
+    @property
+    def passed(self) -> bool:
+        return self.conclusion in _PASSED
+
+
+def latest(runs: Iterable[tuple[str, str, int, int]]) -> tuple[Check, ...]:
+    """Give each check as its latest run left it, by name.
+
+    A run is `(name, conclusion, when it started, its check suite's id)`. One that
+    has not finished is the latest whatever its start, which GitHub can leave out.
+    Of two that started together, one that failed is taken.
+    """
+    newest: dict[str, tuple[tuple[bool, int, bool], Check]] = {}
+    for name, conclusion, started, _ in runs:
+        check = Check(name, conclusion)
+        order = (not conclusion, started, not check.passed)
+        if name not in newest or order > newest[name][0]:
+            newest[name] = order, check
+    return tuple(check for _, (_, check) in sorted(newest.items()))
+
+
+def blocked(
+    draft: bool, clean: bool | None, checks: Iterable[Check]
+) -> tuple[str, ...]:
+    """Say why an item cannot be merged: each reason, and none when it can be.
+
+    `clean` is whether GitHub says it merges without a conflict, and None while
+    GitHub has not worked that out, which is not a yes.
+    """
+    reasons = []
+    if draft:
+        reasons.append("it is a draft")
+    if clean is None:
+        reasons.append(f"GitHub has not said yet whether it conflicts with {MAIN}")
+    elif not clean:
+        reasons.append(f"it conflicts with {MAIN}")
+    for check in checks:
+        if not check.conclusion:
+            reasons.append(f"the check '{check.name}' has not finished")
+        elif not check.passed:
+            reasons.append(f"the check '{check.name}' ended as {check.conclusion}")
+    return tuple(reasons)
+
+
+@dataclass(frozen=True)
+class Comment:
+    author: str
+    when: int
+    text: str
+    link: str
+
+
+@dataclass(frozen=True)
+class Proposed:
+    """A document an item adds or revises, as it is at the item's commit."""
+
+    document: Document
+    text: str
+    spans: tuple[Span, ...]
+    change: str  # what differs from the accepted one, and empty for a new one
+
+
+@dataclass(frozen=True)
+class Opening:
+    """An item in full: everything a person needs to accept it or send it back."""
+
+    item: Item
+    documents: tuple[Proposed, ...]
+    others: tuple[str, ...]  # every other file it changes, which nothing here shows
+    findings: tuple[Finding, ...]
+    checks: tuple[Check, ...]
+    comments: tuple[Comment, ...]
+    blocked: tuple[str, ...]  # why it cannot be merged

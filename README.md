@@ -142,6 +142,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc requirement list` | none | The requirements in force, leaving out any that is not on `main`. `--all` adds replaced and retired ones, and lists one that is not on `main` as `not accepted` |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |
 | `asdlc branch list` | none | The branches whose documents wait for a person: every open pull request against `main` that adds an intent, a spec, a plan, tasks or a closing. Each is `waiting`, or `sent back` until it has a new commit |
+| `asdlc branch show` | a branch `branch list` gives | Everything a person needs to accept it or send it back: its newest commit, why it cannot be merged, its checks, what `document check` finds, each document whole, what changed in one that revises an accepted one, any other file it changes, and the comments. `--json` adds each document's marks and links |
 | `asdlc branch new` | The new branch's name | Starts a branch from `main`, and refuses until the document it builds on is merged |
 | `asdlc branch check` | A branch, or none for the current one | Guard: whether the branch changed only what its documents on `main` allow |
 | `asdlc hook run` | A hook's name (`grant`, `guard`, `lint`, `merge`, `pre-push`, `revoke`, `write`) | Runs a hook on what it reads from standard input: a Claude Code tool call, or for `pre-push` the refs git names |

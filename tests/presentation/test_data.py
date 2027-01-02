@@ -4,7 +4,16 @@ from asdlc.domain.documents import parse
 from asdlc.domain.evals import Case, Outcome, Result, Suite
 from asdlc.domain.marks import Sort, Span, Target
 from asdlc.domain.measures import Change
-from asdlc.domain.review import Item, Kind, Opened, State
+from asdlc.domain.review import (
+    Check,
+    Comment,
+    Item,
+    Kind,
+    Opened,
+    Opening,
+    Proposed,
+    State,
+)
 from asdlc.presentation import data
 
 
@@ -108,4 +117,33 @@ def test_the_shape_of_a_document_with_its_marks_and_links():
                 },
             },
         ],
+    }
+
+
+def test_the_shape_of_an_item_in_full_adds_to_that_of_an_item():
+    document, findings = parse("intent/claims/spec.md", "# Spec: a")
+    assert document is not None
+    pull = Opened("spec/claims", 7, "link", False, "Spec: a", "main", "c1", False)
+    item = Item(pull, Kind.SPEC, "claims", State.WAITING)
+    opening = Opening(
+        item=item,
+        documents=(Proposed(document, "# Spec: a", (), "@@ hunk"),),
+        others=("app.py",),
+        findings=findings[:1],
+        checks=(Check("ci", "failure"), Check("slow", "")),
+        comments=(Comment("dana", 9, "why", "link"),),
+        blocked=("a reason",),
+    )
+
+    whole = data.document_in_full(document, "# Spec: a", ())
+    assert data.opening(opening) == data.item(item) | {
+        "blocked": ["a reason"],
+        "documents": [whole | {"change": "@@ hunk"}],
+        "other_files": ["app.py"],
+        "findings": [data.finding(findings[0])],
+        "checks": [
+            {"name": "ci", "conclusion": "failure"},
+            {"name": "slow", "conclusion": None},
+        ],
+        "comments": [{"author": "dana", "when": 9, "text": "why", "link": "link"}],
     }

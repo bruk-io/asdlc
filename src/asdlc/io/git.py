@@ -179,6 +179,28 @@ def fetch_branch(root: Path, branch: str, limit: float) -> bool:
     return done.returncode == 0
 
 
+def fetch_pull(root: Path, number: int, commit: str, limit: float) -> bool:
+    """Bring a commit of a pull request into the clone; False when it is not there.
+
+    GitHub keeps each pull request's newest commit at `refs/pull/<number>/head`,
+    one from a fork too. No ref is written for it, so nothing in the clone names
+    it. It never asks for credentials, as `fetch` does not.
+    """
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        subprocess.run(
+            ["git", "-C", str(root), "fetch", "--no-tags", "--no-write-fetch-head"]
+            + ["origin", f"refs/pull/{number}/head"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            start_new_session=True,
+            timeout=limit,
+        )
+    # Looked for whatever the fetch did: a branch of this repository is in already.
+    return _git(root, "cat-file", "-e", f"{commit}^{{commit}}") is not None
+
+
 def fetch_refspecs(root: Path) -> tuple[str, ...]:
     """Give every refspec the clone fetches `origin` by."""
     listed = _git(root, "config", "--get-all", "remote.origin.fetch") or ""
@@ -392,6 +414,20 @@ def paths_on(root: Path, ref: str) -> frozenset[str]:
     return frozenset(_names(done.stdout)) if done.returncode == 0 else frozenset()
 
 
+def skills_on(root: Path, ref: str, prefix: str = "") -> frozenset[str]:
+    """Name the skills at a ref, as `files.skill_names` names those of a folder.
+
+    `prefix` is as `document_texts_at` takes it.
+    """
+    folder = f"{prefix}.claude/skills/"
+    found = (
+        path.removeprefix(folder).split("/")
+        for path in paths_on(root, ref)
+        if path.startswith(folder)
+    )
+    return frozenset(parts[0] for parts in found if parts[1:] == ["SKILL.md"])
+
+
 def paths_held(root: Path) -> frozenset[str] | None:
     """List the paths under `intent/` and `.asdlc/` that commits have held.
 
@@ -533,6 +569,25 @@ def changed_since(
     if done.returncode != 0:
         return (), done.stderr.decode(errors="replace").strip()
     return _names(done.stdout), None
+
+
+def file_change(root: Path, ref: str, commit: str, path: str) -> str:
+    """Give what a commit changed in a file since it left `ref`, as a diff's hunks.
+
+    The lines git prints above the first `@@` are left out, and a byte that is not
+    UTF-8 is replaced. Empty when the file is as it was, or was not there then.
+    """
+    done = subprocess.run(
+        ["git", "-C", str(root), "diff", "--no-renames", "--no-color", "--no-ext-diff"]
+        + ["--no-textconv", "--diff-filter=M", "--unified=3", f"{ref}...{commit}", "--"]
+        + [f":(top,literal){path}"],
+        capture_output=True,
+    )
+    if done.returncode != 0:
+        return ""
+    printed = done.stdout.decode(errors="replace")
+    _, found, hunks = printed.partition("\n@@ ")
+    return f"@@ {hunks}" if found else ""
 
 
 def file_at(root: Path, ref: str, path: str) -> str | None:

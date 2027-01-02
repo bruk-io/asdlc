@@ -16,6 +16,8 @@ from tests.conftest import (
     item_row,
     pull_row,
     second_clone,
+    task_text,
+    write_checks,
     write_comments,
     write_pulls,
 )
@@ -192,3 +194,124 @@ def test_the_files_are_read_where_there_is_no_repository(example, tmp_path):
 
     assert (shown.exit_code, shown.stderr) == (0, "")
     assert json.loads(shown.stdout)["text"] == (root / path).read_text()
+
+
+def propose(
+    remote: Path, gh, branch: str, texts: dict[str, str], *, owner: str = "o", **about
+) -> str:
+    """Open pull request 7, on a branch the `remote` clone has not got, and give its
+    commit. That of another owner is, as on GitHub, at no branch of this one."""
+    other = second_clone(remote)
+    git(other, "switch", "-q", "-c", branch)
+    commit_files(other, texts, "proposed")
+    git(other, "push", "-q", "origin", "HEAD:refs/pull/7/head")
+    if owner == "o":
+        git(other, "push", "-q", "origin", branch)
+    commit = git(other, "rev-parse", "HEAD").strip()
+    write_pulls(gh, item_row(branch, 7, commit, owner=owner, **about))
+    return commit
+
+
+def show(remote: Path, branch: str) -> dict:
+    return json.loads(run("branch", "show", branch, "--json", "--root", remote).stdout)
+
+
+TASK = "intent/claims/tasks/0{}-b/task.md"
+
+
+@pytest.mark.parametrize("owner", ["o", "fork"])
+def test_an_item_gives_every_document_in_it_and_the_checkout_is_left(remote, gh, owner):
+    texts = {TASK.format(n): task_text(1, "R1", 1, f"task {n}") for n in (3, 4)}
+    commit = propose(remote, gh, "tasks/claims", texts, owner=owner, title="Tasks: a")
+    write_checks(gh, ci="success", slow=None)
+    write_comments(gh, 7, "Why two?\nI ask.")
+    before = standing(remote)
+    found = show(remote, "tasks/claims")
+
+    assert standing(remote) == before
+    assert (found["commit"], found["fork"]) == (commit, owner != "o")
+    assert {d["path"]: d["text"] for d in found["documents"]} == texts
+    assert [d["change"] for d in found["documents"]] == [None, None]
+    assert all(d["spans"] for d in found["documents"])
+    assert (found["other_files"], found["findings"]) == ([], [])
+    assert found["checks"] == [
+        {"name": "ci", "conclusion": "success"},
+        {"name": "slow", "conclusion": None},
+    ]
+    assert found["blocked"] == ["the check 'slow' has not finished"]
+    assert [(c["author"], c["text"]) for c in found["comments"]] == [
+        ("dana", "Why two?\nI ask.")
+    ]
+
+
+def test_a_revision_gives_what_changed_since_the_branch_left_main(remote, gh):
+    later = ACCEPTED[SPEC].replace("### R2: two", "### R2: two, or more")
+    propose(remote, gh, "spec/claims", {SPEC: later, "app.py": "early\n"})
+    found = show(remote, "spec/claims")
+
+    [document] = found["documents"]
+    assert document["text"] == later
+    assert document["change"].splitlines()[-2:] == [
+        "-### R2: two",
+        "+### R2: two, or more",
+    ]
+    assert found["other_files"] == ["app.py"]
+
+
+def test_an_item_gives_the_findings_document_check_gives(remote, gh):
+    texts = {
+        SPEC: ACCEPTED[SPEC].replace(
+            "kind: spec", "kind: spec\npolicies: [here, gone]"
+        ),
+        ".asdlc/policies.md": "# Policies\n\n- here: dana\n- gone: dana\n",
+        ".claude/skills/here/SKILL.md": "a skill\n",
+    }
+    propose(remote, gh, "spec/claims", texts)
+    git(remote.parent / "second", "switch", "-q", "spec/claims")
+    checked = run("document", "check", "--json", "--root", remote.parent / "second")
+    found = show(remote, "spec/claims")["findings"]
+
+    assert found == json.loads(checked.stdout)
+    assert found
+
+
+def test_an_item_as_text_is_a_field_per_line_then_each_text(remote, gh):
+    later = ACCEPTED[SPEC].replace("one", "first")
+    propose(remote, gh, "spec/claims", {SPEC: later}, title="Spec: a", clean=None)
+    write_comments(gh, 7, "asdlc: sent back not-this-one")
+    shown = run("branch", "show", "spec/claims", "--root", remote)
+    fields, document, change, comment = shown.stdout.split("\n\n")
+
+    assert shown.exit_code == 0
+    assert "state\twaiting" in fields.splitlines()
+    assert "cannot be merged\tGitHub has not said yet" in fields
+    assert document == f"document\t{SPEC}\n{later}".rstrip("\n")
+    assert change.startswith(f"change\t{SPEC}\n@@ ")
+    assert comment.startswith("comment\tdana\t2026-01-02 03:04\nasdlc: sent back")
+
+
+@pytest.mark.parametrize("name", ["spec/other", "task/claims/01-endpoint"])
+def test_a_branch_that_is_no_item_matches_nothing(remote, gh, name):
+    write_pulls(gh, item_row("task/claims/01-endpoint", 8))
+    shown = run("branch", "show", name, "--root", remote)
+
+    assert (shown.exit_code, shown.stdout) == (3, "")
+    assert f"no documents wait on a branch '{name}'" in shown.stderr
+
+
+@pytest.mark.parametrize("fails", ["list", "pull", "comments", "checks"])
+def test_an_item_is_not_shown_when_github_gives_no_answer(remote, gh, fails):
+    write_pulls(gh, item_row("spec/claims", 7))
+    gh.fail.write_text(fails)
+    shown = run("branch", "show", "spec/claims", "--json", "--root", remote)
+
+    assert (shown.exit_code, shown.stdout) == (1, "")
+    assert "did not give" in shown.stderr
+
+
+def test_an_item_whose_commit_is_not_to_be_had_is_a_failure(remote, gh):
+    write_pulls(gh, item_row("spec/claims", 7, "c" * 40))
+    shown = run("branch", "show", "spec/claims", "--root", remote)
+
+    assert (shown.exit_code, shown.stdout) == (1, "")
+    assert "could not fetch commit cccc" in shown.stderr

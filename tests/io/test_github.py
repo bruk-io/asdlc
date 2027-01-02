@@ -677,3 +677,13 @@ def test_a_pull_requests_page_is_told_from_none_and_from_no_answer(remote, gh):
     assert github.pull_pages(remote, [7]) == {7: None}
     gh.fail.write_text("page")
     assert github.page(remote) is None
+
+
+@pytest.mark.parametrize("clean", [True, False, None])
+def test_one_open_pull_request_is_read_with_whether_it_merges(remote, gh, clean):
+    row = item_row("spec/claims", 7, clean=clean)
+    write_pulls(gh, row, row | {"number": 8, "state": "closed"})
+
+    assert github.open_row(remote, 7) == (github.open_rows(remote)[0], clean)
+    assert github.open_row(remote, 8) is None
+    assert github.open_row(remote, 9) is None
