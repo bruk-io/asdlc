@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from asdlc.domain.documents import Finding
+from asdlc.domain.documents import Document, Finding
 from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
 from asdlc.domain.measures import Change, Measure, Unit
@@ -27,6 +27,18 @@ def state(requirement: Requirement) -> str:
 
 def finding_line(finding: Finding) -> str:
     return f"{finding.path}\t{finding.rule}\t{finding.message}"
+
+
+def document_line(document: Document) -> str:
+    return f"{document.path}\t{document.kind}\t{document.title}"
+
+
+def links_left_out(program: str) -> str:
+    """Warn that what GitHub did not answer for is shown with no link."""
+    return warning(
+        f"{program} did not answer for every file and pull request the document "
+        "names, so some are not links"
+    )
 
 
 def unreadable_line(finding: Finding, ref: str | None = None) -> str:

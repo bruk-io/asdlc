@@ -25,7 +25,7 @@ from typing import Any, Concatenate, cast
 
 import click
 
-from asdlc.domain import build, evals, policies, roots, scaffold
+from asdlc.domain import build, evals, marks, policies, roots, scaffold
 from asdlc.domain.documents import (
     Document,
     Finding,
@@ -338,6 +338,27 @@ def _brought_in(root: Path, id: str, deadline: float) -> None:
         raise _fail("could not fetch from the remote", FAILED)
 
 
+@dataclass(frozen=True)
+class Accepted:
+    """The text of the documents on the remote's main, and where it was read."""
+
+    texts: tuple[tuple[str, str], ...]
+    unreadable: tuple[tuple[str, str], ...]
+    prefix: str = ""  # the folder `--root` is, from the top of its repository
+    at: tuple[Path, str] | None = None  # the repository and the ref; None for files
+
+
+def _accepted(options: Options) -> Accepted:
+    """Read the documents `_remote_library` gives, as text."""
+    found = _main(options)
+    if found is None:
+        return Accepted(*files.document_texts(options.root))
+    root, ref = found
+    below = files.inside(options.root, root)
+    prefix = "" if below in (None, ".") else f"{below}/"
+    return Accepted(*git.document_texts_at(root, ref, prefix), prefix, found)
+
+
 def _remote_library(
     options: Options,
 ) -> tuple[tuple[Document, ...], tuple[Finding, ...], str | None]:
@@ -349,15 +370,14 @@ def _remote_library(
 
     The last of what is given is the ref that was read, and None for the files.
     """
-    found = _main(options)
-    if found is None:
-        return *_library(options), None
-    root, ref = found
-    below = files.inside(options.root, root)
-    prefix = "" if below in (None, ".") else f"{below}/"
-    texts, unreadable = git.document_texts_at(root, ref, prefix)
-    documents, findings = library(texts, unreadable=unreadable)
-    _note(options, f"read {len(documents)} documents under {prefix}intent at {ref}")
+    read = _accepted(options)
+    documents, findings = library(read.texts, unreadable=read.unreadable)
+    if read.at is None:
+        _note(options, f"read {len(documents)} documents under {options.root}/intent")
+        return documents, findings, None
+    ref = read.at[1]
+    where = f"{read.prefix}intent at {ref}"
+    _note(options, f"read {len(documents)} documents under {where}")
     return documents, findings, ref
 
 
@@ -1434,6 +1454,80 @@ def document_check(options: Options, intent: str | None) -> None:
     )
     if found:
         raise click.exceptions.Exit(FAILED)
+
+
+@document.command("list", context_settings=_SETTINGS)
+@universal
+def document_list(options: Options) -> None:
+    """List the documents on main: path, kind, title."""
+    _fetched(options, must=False)
+    documents, found, ref = _remote_library(options)
+    _name_unreadable(found, ref)
+    _emit(
+        output.listing(
+            documents,
+            line=text.document_line,
+            identifier=lambda d: d.path,
+            document=data.document,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+
+
+def _known(read: Accepted, documents: Sequence[Document], written: str) -> marks.Known:
+    """Find what a document on main can point at, asking GitHub where the pages are.
+
+    GitHub is asked for the pull requests the text names and no others.
+    """
+    if read.at is None:
+        return marks.Known(documents)
+    root, ref = read.at
+    page = github.page(root)
+    pulls = github.pull_pages(root, marks.pulls_named(written)) if page else {}
+    if page is None or None in pulls.values():
+        click.echo(text.links_left_out(github.program(root)), err=True)
+    return marks.Known(
+        documents,
+        marks.file_pages(page, read.prefix, git.paths_on(root, ref)) if page else {},
+        {number: link for number, link in pulls.items() if link},
+    )
+
+
+@document.command("show", context_settings=_SETTINGS)
+@click.argument("path")
+@universal
+def document_show(options: Options, path: str) -> None:
+    """Show one document on main, as it is written.
+
+    The target is its path, such as intent/<slug>/spec.md. With --json it comes
+    with its marks and links: where each starts and ends, its kind, and what it
+    points at.
+    """
+    _fetched(options, must=False)
+    read = _accepted(options)
+    documents, _ = library(read.texts, unreadable=read.unreadable)
+    match = next((d for d in documents if d.path == path), None)
+    if match is None:
+        if path in dict(read.unreadable):
+            raise _fail(f"{path} cannot be read", FAILED)
+        raise _fail(
+            f"no document '{path}' on main. 'asdlc document list' lists them",
+            NO_TARGET,
+        )
+    written = dict(read.texts)[path]
+    spans: tuple[marks.Span, ...] = ()
+    if options.json and not options.quiet:
+        spans = marks.spans(path, written, _known(read, documents, written))
+    _emit(
+        output.single(
+            text=written.removesuffix("\n"),
+            identifier=path,
+            document=data.document_in_full(match, written, spans),
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 @cli.group(context_settings=_SETTINGS)

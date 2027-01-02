@@ -620,3 +620,15 @@ def test_a_name_may_hold_dots_dashes_and_underscores(remote, gh):
     gh.intent.write_text(FOLDER)
     assert github.holds_intent(remote, "Some-one_2", ".github") is True
     assert calls(gh) == [["api", "repos/Some-one_2/.github/contents/intent?ref=main"]]
+
+
+def test_a_pull_requests_page_is_told_from_none_and_from_no_answer(remote, gh):
+    write_pulls(gh, pull_row("spec/claims", 7))
+    page = "https://example.invalid"
+
+    assert github.page(remote) == page
+    assert github.pull_pages(remote, [7, 8]) == {7: f"{page}/pull/7", 8: ""}
+    gh.fail.write_text("pull")
+    assert github.pull_pages(remote, [7]) == {7: None}
+    gh.fail.write_text("page")
+    assert github.page(remote) is None

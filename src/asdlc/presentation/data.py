@@ -2,9 +2,10 @@
 
 from collections.abc import Sequence
 
-from asdlc.domain.documents import Finding
+from asdlc.domain.documents import Document, Finding
 from asdlc.domain.evals import Case, Outcome, Suite
 from asdlc.domain.guard import Ruling
+from asdlc.domain.marks import Span
 from asdlc.domain.measures import Change, Measure
 from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Requirement
@@ -26,6 +27,39 @@ def stopped(link: str, word: str) -> dict[str, str]:
 
 def finding(found: Finding) -> dict[str, str]:
     return {"path": found.path, "rule": found.rule, "message": found.message}
+
+
+def document(found: Document) -> dict[str, object]:
+    return {
+        "path": found.path,
+        "kind": found.kind,
+        "intent": found.slug,
+        "task": found.task,
+        "title": found.title,
+    }
+
+
+def span(found: Span) -> dict[str, object]:
+    """Give a span. Its places count characters, as Unicode code points."""
+    to = found.target
+    return {
+        "start": found.start,
+        "end": found.end,
+        "kind": found.sort,
+        "target": None
+        if to is None
+        else {
+            "document": to.document or None,
+            "heading": to.heading or None,
+            "url": to.url or None,
+        },
+    }
+
+
+def document_in_full(
+    found: Document, text: str, spans: Sequence[Span]
+) -> dict[str, object]:
+    return document(found) | {"text": text, "spans": [span(one) for one in spans]}
 
 
 def policy(found: Policy) -> dict[str, str]:

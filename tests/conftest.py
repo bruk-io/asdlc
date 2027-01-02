@@ -285,10 +285,9 @@ def remote(remote_template: Path, tmp_path_factory: pytest.TempPathFactory) -> P
 
 
 # A stand-in for `gh`, as a shell script: it answers the calls asdlc makes and no
-# others. Those are three REST calls through `gh api`, one that lists the open pull
-# requests, one that opens one and one that comments on one, and `pr ready`. It
-# is plain sh with sed, grep and sort, so that a copy can go into an eval case's
-# scaffold, where no Python can be started.
+# others. Those are `pr ready` and REST calls through `gh api`, each named where the
+# script names its call. It is plain sh with sed, grep and sort, so that a copy can go
+# into an eval case's scaffold, where no Python can be started.
 GH_STAND_IN = r"""#!/bin/sh
 # A stand-in for gh. Its files are beside it:
 #   pulls.json  the open pull requests, as a JSON array with one row to a line,
@@ -298,8 +297,8 @@ GH_STAND_IN = r"""#!/bin/sh
 #   intent.json what a repository's main holds at intent; with no such file,
 #               the answer is a 404
 #   main.json   a repository's main branch; with no such file, a 404
-#   fail        when it holds the name of a call (list, create, comment, ready,
-#               intent or main), that call fails
+#   fail        when it holds the name of a call (list, pull, page, create,
+#               comment, ready, intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
 *) here=. ;;
@@ -385,6 +384,11 @@ if [ "$1" = api ]; then
     done
     case "$method $path" in
     "GET $route?state=open&per_page=100") call=list ;;
+    "GET ${route%/pulls}") call=page ;;
+    "GET $route/"*)
+        call=pull
+        number=${path##*/}
+        ;;
     "GET repos/"*"/contents/intent?ref=main") call=intent ;;
     "GET repos/"*"/branches/main") call=main ;;
     "POST $route") call=create ;;
@@ -412,6 +416,15 @@ fi
 case "$call" in
 list)
     cat "$pulls"
+    ;;
+page)
+    echo '{"html_url": "https://example.invalid"}'
+    ;;
+pull)
+    if ! rows | grep "\"number\": ${number}[,}]"; then
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1
+    fi
     ;;
 intent | main)
     if [ ! -f "$here/$call.json" ]; then

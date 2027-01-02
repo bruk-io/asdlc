@@ -254,49 +254,59 @@ def fences(
     return frozenset(fenced), opened
 
 
-def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...], frozenset[int]]:
-    """Find the cited headings in a body, and the headings that nearly were one.
+def headings(body: str) -> tuple[tuple[int, Item, tuple[int, ...]], ...]:
+    """Find the cited headings in a body, with where each is.
 
-    Give too the indices, in `body.split("\\n")`, of the lines read as properties.
+    Each is given as the index of its line in `body.split("\\n")`, the item, and
+    the indices of the lines read as its properties.
     """
     lines = body.split("\n")
     found = []
-    problems = []
-    read = set()
     fenced, _ = fences(lines)
     for index, line in enumerate(lines):
-        if index in fenced:
-            continue
-        heading = _ITEM.fullmatch(line)
+        heading = None if index in fenced else _ITEM.fullmatch(line)
         if heading is None:
-            if _NEARLY_ITEM.match(line):
-                problems.append(
-                    f"'{line}' looks like a cited heading but is not "
-                    "'### R1: title' (or Q, C, Step)"
-                )
             continue
         at = index + 1
         while at < len(lines) and not lines[at].strip():
             at += 1
         props = {}
         repeated = []
+        read = []
         while at < len(lines) and (prop := _PROP.fullmatch(lines[at])):
             if prop[1] in props and prop[1] not in repeated:
                 repeated.append(prop[1])
             props[prop[1]] = prop[2].strip()
-            read.add(at)
+            read.append(at)
             at += 1
-        mark = Mark(heading[1].strip())
-        found.append(
-            Item(
-                mark,
-                int(heading[2]),
-                heading[3].strip(),
-                frozendict(props),
-                tuple(repeated),
-            )
+        item = Item(
+            Mark(heading[1].strip()),
+            int(heading[2]),
+            heading[3].strip(),
+            frozendict(props),
+            tuple(repeated),
         )
-    return tuple(found), tuple(problems), frozenset(read)
+        found.append((index, item, tuple(read)))
+    return tuple(found)
+
+
+def items(body: str) -> tuple[tuple[Item, ...], tuple[str, ...], frozenset[int]]:
+    """Find the cited headings in a body, and the headings that nearly were one.
+
+    Give too the indices, in `body.split("\\n")`, of the lines read as properties.
+    """
+    lines = body.split("\n")
+    fenced, _ = fences(lines)
+    found = headings(body)
+    cited = {index for index, _, _ in found}
+    problems = tuple(
+        f"'{line}' looks like a cited heading but is not '### R1: title' (or Q, C, "
+        "Step)"
+        for index, line in enumerate(lines)
+        if index not in fenced and index not in cited and _NEARLY_ITEM.match(line)
+    )
+    read = frozenset(at for _, _, props in found for at in props)
+    return tuple(item for _, item, _ in found), problems, read
 
 
 def unread_replaces(body: str, read: frozenset[int]) -> tuple[str, ...]:
