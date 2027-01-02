@@ -25,7 +25,7 @@ from typing import Any, Concatenate, cast
 
 import click
 
-from asdlc.domain import build, evals, marks, policies, roots, scaffold
+from asdlc.domain import build, evals, marks, policies, review, roots, scaffold
 from asdlc.domain.documents import (
     Document,
     Finding,
@@ -2289,6 +2289,42 @@ def branch_check(options: Options, name: str | None) -> None:
     )
     if any(ruling.verdict is Verdict.DENY for ruling in found):
         raise click.exceptions.Exit(FAILED)
+
+
+def _no_answer(root: Path, what: str) -> click.exceptions.Exit:
+    return _fail(f"{github.program(root)} did not give {what}", FAILED)
+
+
+@branch.command("list", context_settings=_SETTINGS)
+@universal
+def branch_list(options: Options) -> None:
+    """List the branches whose documents wait for a person: branch, kind, state, title.
+
+    Each is an open pull request against main that adds an intent, a spec, a plan,
+    tasks or a closing. Its state is `waiting`, or `sent back` until its branch has
+    a new commit. Exits 1 when GitHub gives no answer.
+    """
+    root, _ = _repository(options)
+    rows = github.open_rows(root)
+    if rows is None:
+        raise _no_answer(root, "the open pull requests")
+    pulls = review.reviewed(review.Opened(*row) for row in rows)
+    comments = github.comments(root, [pull.number for pull in pulls])
+    if comments is None:
+        raise _no_answer(root, "the comments on every pull request")
+    written = {
+        number: [body for _, _, body, _ in each] for number, each in comments.items()
+    }
+    _emit(
+        output.listing(
+            review.items(pulls, written),
+            line=text.item_line,
+            identifier=lambda i: i.pull.branch,
+            document=data.item,
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
 
 
 @branch.command("new", context_settings=_SETTINGS)
