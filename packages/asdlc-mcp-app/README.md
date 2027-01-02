@@ -2,47 +2,25 @@
 
 An MCP server that shows asdlc documents for review in Claude Desktop. It is a Python package of its own: it has its own dependencies, lockfile, environment and tests, and imports nothing from `asdlc`.
 
-For now it is a trial of one question: does Claude Desktop show the view of a server that runs on the same machine, and does a button in it work?
+The server is still the trial described at the end. Its view draws a document, and no tool gives it one yet.
 
 ## Run its checks
 
-From this folder:
-
-```
-uv run ruff format --check .
-uv run ruff check .
-uv run mypy
-uv run pytest
-```
+`just check-app`, from anywhere in the repository. It needs Node 22.18 or later.
 
 `.python-version` asks for Python 3.14. On the 3.15 beta, `cryptography`, which `mcp` needs, does not import.
 
-## Try it in Claude Desktop
+## The view
 
-1. In Claude Desktop, open Settings, then Developer, then Edit Config. That opens the folder of `claude_desktop_config.json`.
-2. Add the server under `mcpServers`, and keep what is there. Give both paths in full, because an app started from the Dock does not get the shell's `PATH`. `which uv` prints the first.
+`view/` is TypeScript, and `npm run build` there writes `src/asdlc_mcp_app/view.html`: one file, with its script and styles inside it. That file is committed, so the package needs no Node. Build it again after any change under `view/`.
 
-   ```json
-   {
-     "mcpServers": {
-       "asdlc-trial": {
-         "command": "/full/path/to/uv",
-         "args": ["run", "--no-dev", "--project", "/full/path/to/asdlc/packages/asdlc-mcp-app", "asdlc-mcp-app"]
-       }
-     }
-   }
-   ```
-
-3. Quit Claude Desktop and open it again.
-4. In a new chat, write "Open the asdlc trial view".
-5. Press the button, then the link.
-6. Write "Call the tool press_trial_button yourself".
-
-To take it away, remove `asdlc-trial` from the file and restart Claude Desktop.
+- `src/markdown.ts` lays out Markdown, and keeps where in the text each piece was written. Links, images and HTML are not Markdown to it: they are shown as they are written.
+- `src/render.ts` draws a document with the marks and links that `asdlc document show --json` found. It decides none of them.
+- `src/style.css` gives each kind of mark its look.
 
 ## What the trial found
 
-Run by the owner on 2027-01-01, on macOS 27.0.1. The version was read just before the restart in step 3.
+Run by the owner on 2027-01-01, on macOS 27.0.1. The view had one button, which called a tool marked for the view alone, and one link. It was last in the repository at commit a968179, with the steps to try it. The version was read just before the restart.
 
 | | |
 |---|---|

@@ -59,3 +59,15 @@ jobs:
       # The kit runs with no session, sign-in, network or model.
       - name: Hooks module tests
         run: npx --yes @anthropic-ai/claude-code plugin test plugins/asdlc
+
+  # The app is a package of its own, so nothing above reaches it.
+  check-app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: The checks of packages/asdlc-mcp-app
+        run: uvx --from rust-just just check-app
