@@ -137,6 +137,7 @@ A singular noun, a verb from a closed set, at most one positional (the target), 
 | `asdlc task start` | `<slug>/<task>` | Starts a ready task: moves the checkout it is run in to the task's branch, pushes it, and opens a draft pull request. `--resume` picks up a task that is started already |
 | `asdlc task stop` | `<slug>/<task>` | Runs the checks on a started task, pushes it, comments on its pull request, and marks it ready or a draft |
 | `asdlc document check` | An intent's slug, or none for all | Lint: everything wrong in and between the documents |
+| `asdlc document list`, `document show` | none; a document's path | The documents on `main`, and one of them as it is written. `document show --json` adds its marks and links: where each starts and ends, its kind and what it points at. It asks GitHub for the pages of the files and pull requests the document names |
 | `asdlc policy list` | none | The policies in use, from `.asdlc/policies.md`: name, owner. A retired one is left out |
 | `asdlc requirement list` | none | The requirements in force, leaving out any that is not on `main`. `--all` adds replaced and retired ones, and lists one that is not on `main` as `not accepted` |
 | `asdlc requirement show` | A requirement id | One requirement in full, with what it replaced and what replaced it |

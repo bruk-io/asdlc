@@ -665,3 +665,15 @@ def test_comments_are_read_for_each_pull_request_or_not_at_all(remote, gh):
     gh.fail.write_text("comments")
     assert github.comments(remote, [7]) is None
     assert github.comments(remote, []) == {}
+
+
+def test_a_pull_requests_page_is_told_from_none_and_from_no_answer(remote, gh):
+    write_pulls(gh, pull_row("spec/claims", 7))
+    page = "https://example.invalid"
+
+    assert github.page(remote) == page
+    assert github.pull_pages(remote, [7, 8]) == {7: f"{page}/pull/7", 8: ""}
+    gh.fail.write_text("pull")
+    assert github.pull_pages(remote, [7]) == {7: None}
+    gh.fail.write_text("page")
+    assert github.page(remote) is None

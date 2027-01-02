@@ -1508,3 +1508,15 @@ def test_a_terminated_push_leaves_nothing_of_it_running(remote):
         while time.monotonic() < until:
             os.kill(pid, 0)
             time.sleep(0.05)
+
+
+def test_the_paths_on_a_ref_are_those_of_the_whole_repository(repository):
+    commit_files(repository, {"caf\xe9 a.md": "", "api/a.py": ""}, "more")
+    (repository / "mine.py").write_text("")
+
+    assert git.paths_on(repository / "api", "main") == {
+        "caf\xe9 a.md",
+        "api/a.py",
+        "intent/claims/intent.md",
+    }
+    assert git.paths_on(repository, "gone") == frozenset()

@@ -298,7 +298,7 @@ GH_STAND_IN = r"""#!/bin/sh
 #               the answer is a 404
 #   main.json   a repository's main branch; with no such file, a 404
 #   comments-N.json  the comments on pull request N; with no such file, none
-#   fail        when it holds the name of a call (list, comments, create,
+#   fail        when it holds the name of a call (list, comments, pull, page, create,
 #               comment, ready, intent or main), that call fails
 case $0 in
 */*) here=${0%/*} ;;
@@ -390,6 +390,11 @@ if [ "$1" = api ]; then
         number=${path%/comments*}
         number=${number##*/}
         ;;
+    "GET ${route%/pulls}") call=page ;;
+    "GET $route/"*)
+        call=pull
+        number=${path##*/}
+        ;;
     "GET repos/"*"/contents/intent?ref=main") call=intent ;;
     "GET repos/"*"/branches/main") call=main ;;
     "POST $route") call=create ;;
@@ -423,6 +428,15 @@ comments)
         cat "$here/comments-$number.json"
     else
         echo '[]'
+    fi
+    ;;
+page)
+    echo '{"html_url": "https://example.invalid"}'
+    ;;
+pull)
+    if ! rows | grep "\"number\": ${number}[,}]"; then
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1
     fi
     ;;
 intent | main)
