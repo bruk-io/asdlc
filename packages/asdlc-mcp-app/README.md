@@ -15,6 +15,8 @@ An MCP server that shows asdlc documents for review in Claude Desktop. It is a P
 
 Claude sees three tools, which only read: `open_review`, `list_items` and `read_document`. The view has four more, which Claude does not see: `view_items`, `view_item`, `view_documents` and `view_document`. Each gives what `asdlc` printed with `--json`, unchanged. In a client that shows no views, `open_review` answers with the list as text.
 
+Three more tools act, and only for the view: `accept_item`, `comment_on_item` and `send_item_back`. Each runs one `asdlc branch set`, and refuses in a client that shows no views. `accept_item` merges only the commit the owner was shown, and answers `moved` when the branch has a newer one. The view has no buttons for them yet.
+
 ## Run its checks
 
 `just check-app`, from anywhere in the repository. It needs Node 22.22.2 or a later LTS release.

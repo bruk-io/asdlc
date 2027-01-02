@@ -1,8 +1,9 @@
 """A stand-in for `asdlc`, and the server started as Claude Desktop starts it.
 
 The files in `printed/` are what the real `asdlc` printed with `--json` for
-`branch list`, `branch show spec/claims`, `document list` and
-`document show intent/claims/spec.md`. They were made on 2027-01-02, at commit
+`branch list`, `branch show spec/claims`, `document list`,
+`document show intent/claims/spec.md` and
+`branch set spec/claims --message "Why two?"`. They were made on 2027-01-02, at commit
 d8c6d6a, in a throwaway test at the root of this repository: on the `remote` and `gh`
 fixtures of `tests/conftest.py`, with `propose` of `tests/test_review.py` opening a
 pull request that revises the claims spec. Make them again that way when a shape
