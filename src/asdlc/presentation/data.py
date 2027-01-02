@@ -9,7 +9,7 @@ from asdlc.domain.marks import Span
 from asdlc.domain.measures import Change, Measure
 from asdlc.domain.policies import Policy
 from asdlc.domain.requirements import Requirement
-from asdlc.domain.review import Item
+from asdlc.domain.review import Item, Opening
 from asdlc.domain.tasks import Intent, Task
 from asdlc.presentation.text import state
 
@@ -131,6 +131,32 @@ def item(found: Item) -> dict[str, object]:
         "fork": pull.fork,
         "number": pull.number,
         "pull_request": pull.link,
+    }
+
+
+def opening(found: Opening) -> dict[str, object]:
+    return item(found.item) | {
+        "blocked": list(found.blocked),
+        "documents": [
+            document_in_full(one.document, one.text, one.spans)
+            | {"change": one.change or None}
+            for one in found.documents
+        ],
+        "other_files": list(found.others),
+        "findings": [finding(one) for one in found.findings],
+        "checks": [
+            {"name": one.name, "conclusion": one.conclusion or None}
+            for one in found.checks
+        ],
+        "comments": [
+            {
+                "author": one.author,
+                "when": one.when,
+                "text": one.text,
+                "link": one.link,
+            }
+            for one in found.comments
+        ],
     }
 
 
