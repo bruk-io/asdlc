@@ -134,6 +134,15 @@ def item(found: Item) -> dict[str, object]:
     }
 
 
+def remarked(found: Item, back: bool) -> dict[str, object]:
+    """Say what was commented on, and the commit that was sent back if one was."""
+    return {
+        "branch": found.pull.branch,
+        "pull_request": found.pull.link,
+        "sent_back": found.pull.commit if back else None,
+    }
+
+
 def opening(found: Opening) -> dict[str, object]:
     return item(found.item) | {
         "blocked": list(found.blocked),

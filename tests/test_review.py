@@ -196,6 +196,61 @@ def test_the_files_are_read_where_there_is_no_repository(example, tmp_path):
     assert json.loads(shown.stdout)["text"] == (root / path).read_text()
 
 
+def test_a_comment_is_posted_word_for_word(remote, gh):
+    write_pulls(gh, item_row("spec/claims", 7))
+    words = "@file, `R1`\tand\n\n$(that) \\n"
+    done = run("branch", "set", "spec/claims", "--message", words, "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (0, "https://example.invalid/pull/7\n")
+    route = "repos/{owner}/{repo}/issues/7/comments"
+    assert calls(gh)[-1][-4:] == [route, "-F", "body=@-", words]
+
+
+def test_an_item_sent_back_is_listed_so_until_its_branch_has_a_new_commit(remote, gh):
+    def state() -> str:
+        listed = run("branch", "list", "--json", "--root", remote)
+        return json.loads(listed.stdout)[0]["state"]
+
+    write_pulls(gh, item_row("spec/claims", 7, "c7"))
+    sent = ("--message", "Say why.", "--sent-back", "--json")
+    done = run("branch", "set", "spec/claims", *sent, "--root", remote)
+    posted = calls(gh)[-1][-1]
+    write_comments(gh, 7, posted)
+
+    assert json.loads(done.stdout)["sent_back"] == "c7"
+    assert posted.startswith("Say why.\n")
+    assert state() == "sent back"
+    write_pulls(gh, item_row("spec/claims", 7, "c8"))
+    assert state() == "waiting"
+
+
+@pytest.mark.parametrize(
+    ("name", "flags", "status"),
+    [
+        ("spec/claims", [], 2),
+        ("spec/claims", ["--sent-back"], 2),
+        ("spec/claims", ["--message", " "], 2),
+        ("spec/other", ["--message", "why"], 3),
+        ("task/claims/01-endpoint", ["--message", "why"], 3),
+    ],
+)
+def test_what_is_refused_posts_nothing(remote, gh, name, flags, status):
+    write_pulls(gh, item_row("spec/claims", 7), item_row("task/claims/01-endpoint", 8))
+    done = run("branch", "set", name, *flags, "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (status, "")
+    assert not any("POST" in call for call in calls(gh))
+
+
+def test_what_github_says_when_it_refuses_a_comment_is_passed_on(remote, gh):
+    write_pulls(gh, item_row("spec/claims", 7))
+    gh.fail.write_text("comment")
+    done = run("branch", "set", "spec/claims", "--message", "why", "--root", remote)
+
+    assert (done.exit_code, done.stdout) == (1, "")
+    assert "told to fail on comment" in done.stderr
+
+
 def propose(
     remote: Path, gh, branch: str, texts: dict[str, str], *, owner: str = "o", **about
 ) -> str:

@@ -72,6 +72,20 @@ def reviewed(pulls: Iterable[Opened]) -> tuple[Opened, ...]:
     )
 
 
+def sending_back(message: str, commit: str) -> str:
+    """Word the comment that sends an item back; `sent_back` is what reads it."""
+    return f"{message.rstrip()}\n\n{_SENT_BACK}{commit}"
+
+
+def unclear(message: str | None, back: bool) -> str:
+    """Say why what is asked of an item cannot be done whatever the item is, if so."""
+    if message is None:
+        if back:
+            return "an item is sent back with a reason: give it with --message"
+        return "nothing to do: give --message"
+    return "" if message.strip() else "the message has nothing in it"
+
+
 def sent_back(commit: str, comments: Iterable[str]) -> bool:
     """Say whether a comment sends an item back at the commit it is at now."""
     return any(

@@ -2465,6 +2465,44 @@ def branch_new(options: Options, name: str) -> None:
     click.echo(json.dumps(name) if options.json else name)
 
 
+@branch.command("set", context_settings=_SETTINGS)
+@click.argument("name")
+@click.option("--message", help="A comment to put on the branch's pull request.")
+@click.option(
+    "--sent-back", is_flag=True, help="Send the documents back, for that reason."
+)
+@universal
+def branch_set(
+    options: Options, name: str, message: str | None, sent_back: bool
+) -> None:
+    """Comment on documents that wait for a person, or send them back.
+
+    The target is a branch `asdlc branch list` gives. Prints the link of its pull
+    request. One that is sent back reads so until its branch has a new commit.
+    """
+    if reason := review.unclear(message, sent_back):
+        raise click.UsageError(reason)
+    root, _ = _repository(options)
+    item = review.find(review.items(_reviewed(root), {}), name)
+    if item is None:
+        raise _no_item(name)
+    body = message or ""
+    if sent_back:
+        body = review.sending_back(body, item.pull.commit)
+    posted = github.comment(root, item.pull.number, body)
+    if not posted.ok:
+        raise _fail(f"the comment was not posted: {posted.err}", FAILED)
+    _emit(
+        output.single(
+            text=item.pull.link,
+            identifier=name,
+            document=data.remarked(item, sent_back),
+            as_json=options.json,
+            quiet=options.quiet,
+        )
+    )
+
+
 def _lint_hook() -> None:
     call = read_file_write(sys.stdin)
     if call is None:
